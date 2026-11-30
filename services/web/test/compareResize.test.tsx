@@ -1,13 +1,14 @@
 /*
  * Regression test for the Compare screen losing its form state across the 1024px breakpoint.
  *
- * Both desktop screens swap to the placeholder below 1024px. The form's state must live above
- * that switch, so crossing the breakpoint changes only what is shown and never what the user
- * typed. ComparePage holds it in ComparePage (as NewTransactionPage holds it in
- * NewTransactionPage); when it was held inside the live branch instead, narrowing the window and
- * widening it again silently emptied every field and unticked every policy.
+ * Compare swaps to the placeholder below 1024px. The form's state must live above that switch, so
+ * crossing the breakpoint changes only what is shown and never what the user typed. ComparePage
+ * holds it in ComparePage; when it was held inside the live branch instead, narrowing the window
+ * and widening it again silently emptied every field and unticked every policy.
  *
- * The New transaction case is here too, as the reference behaviour the Compare case must match.
+ * New transaction no longer has that switch — it renders at every width and only rearranges — so
+ * its case below checks the same thing without the placeholder: the form and what was typed
+ * survive a resize in both directions.
  */
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -140,7 +141,7 @@ describe("the Comparison form across the 1024px breakpoint", () => {
 });
 
 describe("the New transaction form across the 1024px breakpoint", () => {
-  it("keeps the typed values, as it already did (the pattern the Compare screen follows)", async () => {
+  it("keeps the form and the typed values at every width", async () => {
     const setWidth = resizableMatchMedia(1280);
     const user = userEvent.setup();
     renderRoute("/transactions/new", { data: "live" });
@@ -148,8 +149,10 @@ describe("the New transaction form across the 1024px breakpoint", () => {
     await screen.findByRole("region", { name: "New transaction form" });
     await fillShared(user, "resize-new-transaction");
 
+    // No placeholder any more: the same form, stacked.
     setWidth(1000);
-    expect(screen.queryByRole("region", { name: "New transaction form" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "New transaction form" })).toBeInTheDocument();
+    expectSharedFields("resize-new-transaction");
 
     setWidth(1280);
     await screen.findByRole("region", { name: "New transaction form" });

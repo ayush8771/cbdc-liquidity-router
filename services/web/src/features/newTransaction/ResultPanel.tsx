@@ -6,7 +6,7 @@ import { LoadingState } from "../../components/ui/LoadingState";
 import { Notice } from "../../components/ui/Notice";
 import { Stat } from "../../components/ui/Stat";
 import { Table, type TableColumn } from "../../components/ui/Table";
-import { formatCorridor, formatPercent, formatUsd } from "../../lib/format";
+import { formatCorridor, formatUsd } from "../../lib/format";
 import type { AllocationView, TransactionDetailView } from "../transactions/detailTypes";
 import { WarningsPanel } from "../transactions/detail/DecisionPanel";
 import type { LiveSubmitResult, UncertainReason } from "./types";
@@ -62,9 +62,11 @@ function RoutedResult({ transaction, live }: { transaction: TransactionDetailVie
           <p className="mt-1">This is a valid routing result, not an error. Nothing was allocated.</p>
         </Notice>
       ) : transaction.outcome === "partial" ? (
+        // The figures themselves are in the Result card and the Routing journey; repeating them here
+        // only gave the same two numbers three times.
         <Notice tone="warning" title="Partially completed">
-          {formatPercent(decision.totals.completionRatio)} of the amount was executed;{" "}
-          {formatUsd(decision.totals.unroutedAmountBasedUsd)} is unrouted. This is a routing result, not an error.
+          Part of the amount could not be routed, because the venues did not have the liquidity for it. This is a
+          routing result, not an error.
         </Notice>
       ) : (
         <Notice tone="success" title="Routed and fully executed">
@@ -72,42 +74,49 @@ function RoutedResult({ transaction, live }: { transaction: TransactionDetailVie
         </Notice>
       )}
 
-      <Card aria-label="Result">
-        <CardHeader
-          title="Result"
-          description={`${transaction.corridor ? formatCorridor(transaction.corridor) : "—"} · ${transaction.senderCountry} to ${transaction.receiverCountry}`}
-          actions={<MandatoryLabel kind="simulated" />}
-        />
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-6">
-          <Stat size="sm" label="Requested" value={formatUsd(transaction.amountUsd)} />
-          <Stat size="sm" label="Executed" value={formatUsd(decision.totals.executedUsd)} />
-          <Stat size="sm" label="Unrouted" value={formatUsd(decision.totals.unroutedAmountBasedUsd)} />
-        </div>
-        <dl className="mt-6 border-t border-line-subtle pt-4 text-ui">
-          <dt className="text-ink-muted">Transaction ID</dt>
-          <dd className="mt-1 break-all font-mono text-meta text-ink-body">{transaction.id}</dd>
-          {live ? (
-            <dd className="mt-3">
-              <ButtonLink to={transactionPath(transaction.id)} variant="secondary" size="sm">
-                View transaction
-              </ButtonLink>
-            </dd>
-          ) : (
-            <dd className="mt-1 text-meta text-ink-muted">
-              Shown as text only: this preview transaction isn&apos;t in the History list.
-            </dd>
-          )}
-        </dl>
-      </Card>
+      {/*
+       * The summary and the allocations side by side from 1280px, so a wide screen doesn't leave a
+       * column of empty space beside a narrow card. They stack below that, where the allocation
+       * table needs the full width.
+       */}
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <Card aria-label="Result">
+          <CardHeader
+            title="Result"
+            description={`${transaction.corridor ? formatCorridor(transaction.corridor) : "—"} · ${transaction.senderCountry} to ${transaction.receiverCountry}`}
+            actions={<MandatoryLabel kind="simulated" />}
+          />
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-6">
+            <Stat size="sm" label="Requested" value={formatUsd(transaction.amountUsd)} />
+            <Stat size="sm" label="Executed" value={formatUsd(decision.totals.executedUsd)} />
+            <Stat size="sm" label="Unrouted" value={formatUsd(decision.totals.unroutedAmountBasedUsd)} />
+          </div>
+          <dl className="mt-6 border-t border-line-subtle pt-4 text-ui">
+            <dt className="text-ink-muted">Transaction ID</dt>
+            <dd className="mt-1 break-all font-mono text-meta text-ink-body">{transaction.id}</dd>
+            {live ? (
+              <dd className="mt-3">
+                <ButtonLink to={transactionPath(transaction.id)} variant="secondary" size="sm">
+                  View transaction
+                </ButtonLink>
+              </dd>
+            ) : (
+              <dd className="mt-1 text-meta text-ink-muted">
+                Shown as text only: this preview transaction isn&apos;t in the History list.
+              </dd>
+            )}
+          </dl>
+        </Card>
 
-      <Card aria-label="Allocations">
-        <CardHeader title="Allocations" description="How the amount was split across bridge venues." />
-        {decision.allocations.length === 0 ? (
-          <p className="text-ui text-ink-muted">Nothing was allocated, because the transaction wasn&apos;t allowed.</p>
-        ) : (
-          <Table caption="Allocations by venue" columns={columns} rows={decision.allocations} getRowKey={(a) => a.bridgeUid} />
-        )}
-      </Card>
+        <Card aria-label="Allocations">
+          <CardHeader title="Allocations" description="How the amount was split across bridge venues." />
+          {decision.allocations.length === 0 ? (
+            <p className="text-ui text-ink-muted">Nothing was allocated, because the transaction wasn&apos;t allowed.</p>
+          ) : (
+            <Table caption="Allocations by venue" columns={columns} rows={decision.allocations} getRowKey={(a) => a.bridgeUid} />
+          )}
+        </Card>
+      </div>
 
       <WarningsPanel decision={decision} />
     </div>

@@ -59,6 +59,11 @@ export type GlobeSceneOptions = {
 export type GlobeScene = {
   /** Stops or starts all motion together: rotation, arcs, signals, pulses. */
   setPaused: (paused: boolean) => void;
+  /**
+   * Brings one connection (by its `GlobeConnection.id`) forward and dims the rest; `null` shows
+   * them all equally. Changing it only writes uniforms, so the scene is never rebuilt.
+   */
+  setHighlight: (connectionId: string | null) => void;
   /** Stops drawing and frees every GPU resource and listener. */
   dispose: () => void;
 };
@@ -68,6 +73,11 @@ const BASE_Z = 3.9;
 const ROTATION_PERIOD_S = 80; // one full turn
 const START_LONGITUDE = -30; // facing the Atlantic: the Americas and Europe in view
 const SIGNALS_PER_ARC = 3;
+const ARC_CORE_ALPHA = 0.95;
+const ARC_GLOW_ALPHA = 0.16;
+// A corridor that isn't the selected one recedes but stays visible: the arcs still show where
+// the other two corridors are, and the selection is also stated in text beside the globe.
+const ARC_DIMMED = 0.22;
 const TRAIL = 3; // points per signal: a head and two fading followers
 const TRAIL_SIZE = [0.05, 0.036, 0.026];
 
@@ -298,14 +308,14 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
 
   // ----- Arcs
   const placeById = new Map(locations.map((l) => [l.id, l]));
-  const arcMaterial = (color: Vector3, progress: Uniform<number>, alpha: number, soft: number) =>
+  const arcMaterial = (color: Vector3, progress: Uniform<number>, alpha: Uniform<number>, soft: number) =>
     new ShaderMaterial({
       vertexShader: PASS_UV_VERT,
       fragmentShader: ARC_FRAG,
       transparent: true,
       blending: AdditiveBlending,
       depthWrite: false,
-      uniforms: { uColor: { value: color }, uProgress: progress, uTime, uAlpha: { value: alpha }, uSoft: { value: soft }, uOpacity },
+      uniforms: { uColor: { value: color }, uProgress: progress, uTime, uAlpha: alpha, uSoft: { value: soft }, uOpacity },
     });
   const arcs = connections.flatMap((conn, index) => {
     const a = placeById.get(conn.from);
@@ -317,12 +327,14 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
       "centripetal",
     );
     const progress: Uniform<number> = { value: 0 };
-    const core = new Mesh(new TubeGeometry(curve, 192, 0.0032, 6, false), arcMaterial(GOLD, progress, 0.95, 0));
-    const glow = new Mesh(new TubeGeometry(curve, 96, 0.0105, 8, false), arcMaterial(GOLD, progress, 0.16, 1));
+    const coreAlpha: Uniform<number> = { value: ARC_CORE_ALPHA };
+    const glowAlpha: Uniform<number> = { value: ARC_GLOW_ALPHA };
+    const core = new Mesh(new TubeGeometry(curve, 192, 0.0032, 6, false), arcMaterial(GOLD, progress, coreAlpha, 0));
+    const glow = new Mesh(new TubeGeometry(curve, 96, 0.0105, 8, false), arcMaterial(GOLD, progress, glowAlpha, 1));
     core.renderOrder = 1;
     glow.renderOrder = 1;
     spinner.add(glow, core);
-    return [{ curve, progress, start: 0.4 + index * 0.11, duration: 0.38 }];
+    return [{ id: conn.id, curve, progress, coreAlpha, glowAlpha, start: 0.4 + index * 0.11, duration: 0.38 }];
   });
 
   // ----- Signals travelling along the arcs
@@ -371,7 +383,16 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
   let tilt = root.rotation.x; // the initial tilt; dragging moves it within the tilt limits
   let dragging = false;
   let fit = 1;
+  let highlight: string | null = null;
   const tmp = new Vector3();
+
+  function applyHighlight() {
+    for (const arc of arcs) {
+      const factor = highlight === null || arc.id === highlight ? 1 : ARC_DIMMED;
+      arc.coreAlpha.value = ARC_CORE_ALPHA * factor;
+      arc.glowAlpha.value = ARC_GLOW_ALPHA * factor;
+    }
+  }
 
   const introT = () => (options.introMs > 0 ? clamp01(introElapsed / options.introMs) : 1);
 
@@ -506,6 +527,12 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
       if (disposed || next === paused) return;
       paused = next;
       sync();
+    },
+    setHighlight(connectionId) {
+      if (disposed || connectionId === highlight) return;
+      highlight = connectionId;
+      applyHighlight();
+      if (!running) render(); // paused or off-screen: no loop is drawing, so draw the change now
     },
     dispose() {
       if (disposed) return;

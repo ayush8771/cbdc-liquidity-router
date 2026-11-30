@@ -4,6 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import * as mockModule from "../src/preview/mockSubmit";
 import { renderRoute } from "./renderRoute";
 
+// The real Globe imports three, which needs WebGL; its loading indicator is a
+// `role="status"` element that would collide with the form's own submit status.
+vi.mock("../src/features/globe/Globe", () => ({
+  Globe: (props: { label: string }) => <div data-testid="globe" role="img" aria-label={props.label} />,
+}));
+
+
 const original = window.matchMedia;
 const realSubmit = mockModule.submitPreviewTransaction;
 let submitSpy: MockInstance<typeof mockModule.submitPreviewTransaction>;
@@ -259,7 +266,10 @@ describe("results", () => {
     await user.click(submitButton());
     expect(screen.getByRole("button", { name: "Routing…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent("Routing the transaction");
+    // Scoped to the Result region: the globe's motion control has its own role="status".
+    expect(within(screen.getByRole("region", { name: "Result" })).getByRole("status")).toHaveTextContent(
+      "Routing the transaction",
+    );
 
     fireEvent.submit(form().querySelector("form")!); // a second submit while the first is running
     expect(submitSpy).toHaveBeenCalledTimes(1);
@@ -485,6 +495,8 @@ describe("reset", () => {
 });
 
 describe("crossing the 1024px breakpoint", () => {
+  // The screen is no longer gated at 1024px: it renders at every width, and crossing the
+  // breakpoint only rearranges it, so nothing typed or returned may be lost.
   /** A matchMedia whose width can change, notifying listeners as a browser does. */
   function controllableWidth(initial: number) {
     let width = initial;
@@ -515,9 +527,11 @@ describe("crossing the 1024px breakpoint", () => {
     await screen.findByText("Routed and fully executed");
     await user.type(screen.getByRole("textbox", { name: "Client reference" }), "PO-7");
 
-    resize(800); // below 1024px: the existing placeholder, unchanged
-    expect(screen.getByText("This screen isn't connected yet")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "New transaction form" })).not.toBeInTheDocument();
+    resize(800); // below 1024px: the same screen, stacked
+    expect(screen.getByRole("region", { name: "New transaction form" })).toBeInTheDocument();
+    expect(screen.queryByText("This screen isn't connected yet")).not.toBeInTheDocument();
+    expect(amountInput()).toHaveValue("100000");
+    expect(screen.getByText("Routed and fully executed")).toBeInTheDocument();
 
     resize(1280);
     expect(amountInput()).toHaveValue("100000");
@@ -528,18 +542,30 @@ describe("crossing the 1024px breakpoint", () => {
 });
 
 describe("NewTransactionPage below 1024px", () => {
-  it.each([1023, 768, 375])("keeps the existing placeholder at %ipx", (width) => {
+  it.each([1023, 768, 375])("shows the real screen, not the placeholder, at %ipx", async (width) => {
     mockWidth(width);
+    const user = userEvent.setup();
     renderRoute("/transactions/new");
     expect(screen.getByRole("heading", { level: 1, name: "New transaction" })).toBeInTheDocument();
-    expect(screen.getByText("This screen isn't connected yet")).toBeInTheDocument();
+    expect(screen.queryByText("This screen isn't connected yet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Endpoints" })).not.toBeInTheDocument();
+    // The mandatory labels and the carry-over note still apply at every width.
     expect(screen.getByText(/Replay transactions don't consume liquidity/)).toBeInTheDocument();
-    const endpoints = screen.getByRole("list", { name: "Endpoints" });
-    expect(endpoints).toHaveTextContent("POST /api/v1/transactions");
-    expect(endpoints).toHaveTextContent("GET /api/v1/replay/calendar");
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "New transaction form" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Preview data — illustrative, not from the API")).not.toBeInTheDocument();
-    expect(submitSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "New transaction form" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Illustrative corridor globe" })).toBeInTheDocument();
+
+    // The form works here, not only on a wide screen.
+    await fillReplay(user);
+    await user.click(submitButton());
+    expect(await screen.findByText("Routed and fully executed")).toBeInTheDocument();
+    expect(submitSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the other placeholder screens keep their gates", () => {
+  it.each(["/compare", "/bridges"])("still shows the placeholder for %s at 768px", (path) => {
+    mockWidth(768);
+    renderRoute(path);
+    expect(screen.getByText("This screen isn't connected yet")).toBeInTheDocument();
   });
 });

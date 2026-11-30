@@ -10,6 +10,13 @@ import { server } from "./msw/server";
 import { errorFixture, submitHandler, type SubmitRequestInfo } from "./msw/submit";
 import { renderRoute, type RenderOptions } from "./renderRoute";
 
+// The real Globe imports three, which needs WebGL; its loading indicator is a
+// `role="status"` element that would collide with the form's own submit status.
+vi.mock("../src/features/globe/Globe", () => ({
+  Globe: (props: { label: string }) => <div data-testid="globe" role="img" aria-label={props.label} />,
+}));
+
+
 const original = window.matchMedia;
 
 function mockWidth(width: number) {
@@ -775,7 +782,7 @@ describe("New transaction (desktop): uncertain outcomes", () => {
   });
 });
 
-describe("preview mode and the narrow layout are unchanged", () => {
+describe("preview mode and the narrow layout", () => {
   it("preview mode shows the preview form and makes no request, even when submitting", async () => {
     mockWidth(1280);
     const fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -814,14 +821,23 @@ describe("preview mode and the narrow layout are unchanged", () => {
     },
   );
 
-  it("below 1024px the page is still the unchanged placeholder, with no request, even in live mode", () => {
+  // The placeholder gate was removed for this screen only: below 1024px it is the real live
+  // form, stacked, and it reads the same three reference endpoints.
+  it("below 1024px the live form loads and submits, with the same requests", async () => {
     mockWidth(800);
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const user = userEvent.setup();
+    const { reference, submits } = recordRequests();
     live();
 
-    expect(screen.getByText("This screen isn't connected yet")).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Endpoints" })).toHaveTextContent("POST /api/v1/transactions");
-    expect(screen.queryByRole("region", { name: "New transaction form" })).not.toBeInTheDocument();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await findForm();
+    expect(screen.queryByText("This screen isn't connected yet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Endpoints" })).not.toBeInTheDocument();
+    await delay(30);
+    expect(reference.sort()).toEqual(["/api/v1/meta", "/api/v1/network", "/api/v1/scenarios"]);
+
+    await fillReplay(user);
+    await user.click(submitButton());
+    expect(await screen.findByText(LIVE_RESULT_LABEL)).toBeInTheDocument();
+    expect(submits).toHaveLength(1);
   });
 });

@@ -13,6 +13,11 @@ type GlobeProps = {
   paused: boolean;
   /** Skip the introduction animation. Read once, when the globe is created. */
   reducedMotion?: boolean;
+  /**
+   * The id of one `connections` entry to bring forward, dimming the others; `null` (the default)
+   * shows them all equally. It is applied to the live scene, so changing it never remounts WebGL.
+   */
+  highlightConnectionId?: string | null;
   /** Text alternative for assistive technology. */
   label: string;
   /** Equirectangular Earth textures; default to the files in public/textures. */
@@ -40,6 +45,7 @@ export function Globe({
   connections,
   paused,
   reducedMotion = false,
+  highlightConnectionId = null,
   label,
   lightsUrl = `${BASE}textures/earth-lights.jpg`,
   landUrl = `${BASE}textures/earth-land.png`,
@@ -49,12 +55,20 @@ export function Globe({
   const sceneRef = useRef<GlobeScene | null>(null);
   const pausedRef = useRef(paused);
   const reducedMotionRef = useRef(reducedMotion);
+  const highlightRef = useRef(highlightConnectionId);
   const [status, setStatus] = useState<GlobeStatus>("loading");
 
   useEffect(() => {
     pausedRef.current = paused;
     sceneRef.current?.setPaused(paused);
   }, [paused]);
+
+  // A uniform write on the existing scene. Deliberately not a dependency of the effect below,
+  // so selecting a corridor never disposes and recreates the WebGL context.
+  useEffect(() => {
+    highlightRef.current = highlightConnectionId;
+    sceneRef.current?.setHighlight(highlightConnectionId);
+  }, [highlightConnectionId]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -91,6 +105,7 @@ export function Globe({
           created.dispose();
           return;
         }
+        created.setHighlight(highlightRef.current);
         scene = created;
         sceneRef.current = created;
         setStatus("ready");

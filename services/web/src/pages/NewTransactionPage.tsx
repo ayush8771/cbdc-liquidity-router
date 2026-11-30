@@ -6,7 +6,9 @@ import { MandatoryLabel } from "../components/labels/MandatoryLabel";
 import { Notice } from "../components/ui/Notice";
 import { PageHeading } from "../components/ui/PageHeading";
 import { StatusIndicator } from "../components/ui/StatusIndicator";
+import { CorridorGlobePanel } from "../features/newTransaction/CorridorGlobePanel";
 import { withoutChangedErrors } from "../features/newTransaction/formErrors";
+import { JourneyTracker } from "../features/newTransaction/JourneyTracker";
 import { ReferenceStatus } from "../features/newTransaction/ReferenceStatus";
 import { ResultPanel } from "../features/newTransaction/ResultPanel";
 import { describeUncertain, submitTransaction } from "../features/newTransaction/submitApi";
@@ -21,20 +23,13 @@ import type {
 } from "../features/newTransaction/types";
 import { describeFailure, initialValues, validateForm } from "../features/newTransaction/validate";
 import { NO_LIQUIDITY_CARRY_OVER } from "../lib/labels";
-import { useMediaQuery } from "../lib/useMediaQuery";
 import { readMockFailure, submitPreviewTransaction } from "../preview/mockSubmit";
 import { PREVIEW_REFERENCE } from "../preview/previewReference";
 import { PreviewNotice } from "../preview/PreviewNotice";
-import { PendingScreen } from "./PendingScreen";
 import { SCREENS, type ScreenSpec } from "./screens";
 
-// Desktop starts at 1024px, the same point as Tailwind's `lg`, the sidebar and the other desktop screens.
-const DESKTOP = "(min-width: 1024px)";
-
 /**
- * The screen's state: the values, errors and last result. It lives in
- * NewTransactionPage, above the 1024px switch, so a window that is resized
- * across the breakpoint doesn't wipe what the user typed or the last result.
+ * The screen's state: the values, errors and last result.
  *
  * A request is never retried automatically, and a second submit is ignored
  * while one is running.
@@ -122,7 +117,7 @@ function useNewTransactionState(live: boolean) {
 }
 
 /**
- * New transaction, from 1024px up. Live by default: the form's options come
+ * New transaction. Live by default: the form's options come
  * from three separate reads (corridors from GET /api/v1/network, scenarios from
  * GET /api/v1/scenarios, policies from GET /api/v1/meta), each with its own
  * loading and error and its own retry, and the submission goes to
@@ -130,7 +125,7 @@ function useNewTransactionState(live: boolean) {
  * and the stand-in submission service are the preview data, nothing is sent to
  * the API, and the failures ?mock=validation|busy|timeout|unavailable|notready|error apply.
  */
-function DesktopNewTransaction({
+function NewTransaction({
   spec,
   state,
   live,
@@ -153,17 +148,29 @@ function DesktopNewTransaction({
         meta={<MandatoryLabel kind="simulated" />}
       />
 
-      {live ? null : <PreviewNotice />}
-      {spec.showCarryOverNote ? <Notice>{NO_LIQUIDITY_CARRY_OVER}</Notice> : null}
-      {failure ? (
-        <Notice title={`Preview failure mode: ${failure}`}>
-          Every submission returns this failure, so you can review how it looks. Remove <code className="text-ink-body">?mock=</code>{" "}
-          from the address to leave this mode.
-        </Notice>
-      ) : null}
+      {/* One quiet group, so three stacked notices don't compete with the form. */}
+      {live && !spec.showCarryOverNote && !failure ? null : (
+        <div className="space-y-3">
+          {live ? null : <PreviewNotice />}
+          {spec.showCarryOverNote ? <Notice>{NO_LIQUIDITY_CARRY_OVER}</Notice> : null}
+          {failure ? (
+            <Notice title={`Preview failure mode: ${failure}`}>
+              Every submission returns this failure, so you can review how it looks. Remove{" "}
+              <code className="text-ink-body">?mock=</code> from the address to leave this mode.
+            </Notice>
+          ) : null}
+        </div>
+      )}
 
-      {/* Stacked up to 1535px, so the form and the result each get the full width; side by side only on very wide screens. */}
-      <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start">
+      {/* The globe opens the screen at full width, where it is big enough to read. */}
+      <CorridorGlobePanel selectedCorridor={values.corridor} />
+
+      {/*
+       * The form and the journey explanation sit side by side only from 1280px. Below that they
+       * stack at full width: at 1024px the form's own two-column fieldsets would otherwise be
+       * squeezed into a 3/5 column and its selects and date inputs would truncate.
+       */}
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         {reference ? (
           <TransactionForm
             values={values}
@@ -179,25 +186,28 @@ function DesktopNewTransaction({
         ) : (
           <ReferenceStatus queries={liveReference.queries} />
         )}
-        <div aria-live="polite">
-          <ResultPanel status={status} result={result} live={live} />
-        </div>
+
+        <JourneyTracker status={status} result={result} />
+      </div>
+
+      {/* The result takes the whole width, so nothing is left beside it once one arrives. */}
+      <div aria-live="polite">
+        <ResultPanel status={status} result={result} live={live} />
       </div>
     </div>
   );
 }
 
 /**
- * New transaction. From 1024px up it shows the form (live, or on the stand-in service in preview mode); below that it
- * renders the existing placeholder screen, unchanged. The form's state is kept
- * here, so crossing the breakpoint only changes what is shown.
+ * New transaction, at every width: the real screen is no longer gated behind
+ * 1024px and the layout stacks instead. The other placeholder screens keep
+ * their own gates.
  */
 export function NewTransactionPage() {
-  const isDesktop = useMediaQuery(DESKTOP);
   const live = useDataMode() === "live";
   const state = useNewTransactionState(live);
   const spec = SCREENS.find((s) => s.path === "/transactions/new");
   if (!spec) throw new Error("The /transactions/new screen spec is missing from SCREENS.");
 
-  return isDesktop ? <DesktopNewTransaction spec={spec} state={state} live={live} /> : <PendingScreen spec={spec} />;
+  return <NewTransaction spec={spec} state={state} live={live} />;
 }
