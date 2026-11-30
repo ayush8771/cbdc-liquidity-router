@@ -20,7 +20,7 @@ export const SCREENS: ScreenSpec[] = [
   {
     path: "/transactions/new",
     eyebrow: "Route",
-    title: "New transaction",
+    title: "Transfer Simulation",
     description:
       "Route a transaction on a historical replay date, a stress scenario or a user-supplied synthetic state, with the policy you choose.",
     endpoints: [

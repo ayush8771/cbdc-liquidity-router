@@ -146,16 +146,16 @@ describe("the New transaction form across the 1024px breakpoint", () => {
     const user = userEvent.setup();
     renderRoute("/transactions/new", { data: "live" });
 
-    await screen.findByRole("region", { name: "New transaction form" });
+    await screen.findByRole("region", { name: "Transfer simulation form" });
     await fillShared(user, "resize-new-transaction");
 
     // No placeholder any more: the same form, stacked.
     setWidth(1000);
-    expect(screen.getByRole("region", { name: "New transaction form" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Transfer simulation form" })).toBeInTheDocument();
     expectSharedFields("resize-new-transaction");
 
     setWidth(1280);
-    await screen.findByRole("region", { name: "New transaction form" });
+    await screen.findByRole("region", { name: "Transfer simulation form" });
     expectSharedFields("resize-new-transaction");
   });
 });

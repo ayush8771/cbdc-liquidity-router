@@ -117,6 +117,15 @@ function useNewTransactionState(live: boolean) {
 }
 
 /**
+ * The corridor of the last routed transaction, or null when there is no routed result. It is the
+ * only thing the result contributes to the globe: it enables the replay of that corridor's arc,
+ * and no amount, allocation, venue or timing crosses over.
+ */
+function routedCorridor(result: LiveSubmitResult | null): string | null {
+  return result?.kind === "routed" ? result.transaction.corridor : null;
+}
+
+/**
  * New transaction. Live by default: the form's options come
  * from three separate reads (corridors from GET /api/v1/network, scenarios from
  * GET /api/v1/scenarios, policies from GET /api/v1/meta), each with its own
@@ -162,32 +171,39 @@ function NewTransaction({
         </div>
       )}
 
-      {/* The globe opens the screen at full width, where it is big enough to read. */}
-      <CorridorGlobePanel selectedCorridor={values.corridor} />
-
       {/*
-       * The form and the journey explanation sit side by side only from 1280px. Below that they
-       * stack at full width: at 1024px the form's own two-column fieldsets would otherwise be
-       * squeezed into a 3/5 column and its selects and date inputs would truncate.
+       * From 1280px the globe holds the left column and the transfer controls sit beside it,
+       * which is the pairing the screen is about: pick a corridor, watch the globe turn to it.
+       * The globe is sticky there, so it stays framed while a long form is filled in.
+       *
+       * Below 1280px the two columns become one and the DOM order takes over: the form first,
+       * then the globe, then the journey. The form is the task; the globe illustrates it. The
+       * order utilities only apply at the width where there are two columns to order.
        */}
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {reference ? (
-          <TransactionForm
-            values={values}
-            errors={errors}
-            reference={reference}
-            submitting={status === "submitting"}
-            formError={formError}
-            focusSignal={focusSignal}
-            onChange={state.handleChange}
-            onSubmit={() => state.handleSubmit(reference)}
-            onReset={state.handleReset}
-          />
-        ) : (
-          <ReferenceStatus queries={liveReference.queries} />
-        )}
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(28rem,34rem)]">
+        <div className="space-y-6 xl:order-2">
+          {reference ? (
+            <TransactionForm
+              values={values}
+              errors={errors}
+              reference={reference}
+              submitting={status === "submitting"}
+              formError={formError}
+              focusSignal={focusSignal}
+              onChange={state.handleChange}
+              onSubmit={() => state.handleSubmit(reference)}
+              onReset={state.handleReset}
+            />
+          ) : (
+            <ReferenceStatus queries={liveReference.queries} />
+          )}
 
-        <JourneyTracker status={status} result={result} />
+          <JourneyTracker status={status} result={result} />
+        </div>
+
+        <div className="xl:sticky xl:top-6 xl:order-1">
+          <CorridorGlobePanel selectedCorridor={values.corridor} resultCorridor={routedCorridor(result)} />
+        </div>
       </div>
 
       {/* The result takes the whole width, so nothing is left beside it once one arrives. */}

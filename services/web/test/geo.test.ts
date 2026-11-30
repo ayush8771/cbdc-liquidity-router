@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { angleBetween, arcPeak, arcPoints, latLonToVec3, slerp, type Vec3 } from "../src/features/globe/geo";
+import { angleBetween, arcPeak, arcPoints, latLonToVec3, midpointLatLon, slerp, type Vec3 } from "../src/features/globe/geo";
 
 const length = (v: Vec3) => Math.hypot(v[0], v[1], v[2]);
 const expectVec = (actual: Vec3, expected: Vec3) => {
@@ -200,5 +200,37 @@ describe("arcPoints", () => {
   it("produces only finite numbers for antipodal endpoints", () => {
     const points = arcPoints([0, 0], [0, 180], 10);
     for (const p of points) for (const c of p) expect(Number.isFinite(c)).toBe(true);
+  });
+});
+
+describe("midpointLatLon", () => {
+  it("halves a simple equatorial span", () => {
+    const mid = midpointLatLon([0, 0], [0, 90]);
+    expect(mid![0]).toBeCloseTo(0, 9);
+    expect(mid![1]).toBeCloseTo(45, 9);
+  });
+
+  it("crosses the antimeridian instead of averaging the longitudes", () => {
+    // Averaging -170 and 170 gives 0, the opposite side of the world. The great-circle
+    // midpoint is 180, and the globe has to turn there to frame both ends.
+    const mid = midpointLatLon([0, -170], [0, 170]);
+    expect(Math.abs(mid![1])).toBeCloseTo(180, 6);
+    expect(mid![0]).toBeCloseTo(0, 9);
+  });
+
+  it("is equidistant from both endpoints, and the same either way round", () => {
+    const gbr: [number, number] = [51.51, -0.13];
+    const phl: [number, number] = [14.6, 120.98];
+    const mid = midpointLatLon(gbr, phl)!;
+    const v = (p: [number, number]) => latLonToVec3(p[0], p[1]);
+    expect(angleBetween(v(mid), v(gbr))).toBeCloseTo(angleBetween(v(mid), v(phl)), 9);
+    const reversed = midpointLatLon(phl, gbr)!;
+    expect(reversed[0]).toBeCloseTo(mid[0], 9);
+    expect(reversed[1]).toBeCloseTo(mid[1], 9);
+  });
+
+  it("has no midpoint for an antipodal pair", () => {
+    expect(midpointLatLon([0, 0], [0, 180])).toBeNull();
+    expect(midpointLatLon([45, 10], [-45, -170])).toBeNull();
   });
 });

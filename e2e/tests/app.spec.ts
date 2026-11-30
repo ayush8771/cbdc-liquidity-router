@@ -79,7 +79,7 @@ test.describe("signed in as the analyst", () => {
     expect(page.url().includes(token)).toBe(false);
   });
 
-  test("the sidebar navigates to History, Network and New transaction", async () => {
+  test("the sidebar navigates to History, Network and Transfer Simulation", async () => {
     await nav(page).getByRole("link", { name: "History" }).click();
     await expect(page).toHaveURL(/\/transactions$/);
     await expect(heading(page, "History")).toBeVisible();
@@ -92,14 +92,14 @@ test.describe("signed in as the analyst", () => {
     await expect(page.getByRole("region", { name: "Single-transfer limit" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Corridor GBR → PHL" })).toBeVisible();
 
-    await nav(page).getByRole("link", { name: "New transaction" }).click();
+    await nav(page).getByRole("link", { name: "Transfer Simulation" }).click();
     await expect(page).toHaveURL(/\/transactions\/new$/);
-    await expect(heading(page, "New transaction")).toBeVisible();
-    await expect(page.getByRole("region", { name: "New transaction form" })).toBeVisible();
+    await expect(heading(page, "Transfer Simulation")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Transfer simulation form" })).toBeVisible();
   });
 
   test("routing a transaction through the form shows a successful result", async () => {
-    const form = page.getByRole("region", { name: "New transaction form" });
+    const form = page.getByRole("region", { name: "Transfer simulation form" });
     await expect(form).toBeVisible();
 
     // The options come from the API; wait for the corridor to be offered.
@@ -113,7 +113,7 @@ test.describe("signed in as the analyst", () => {
     await expect(form.getByLabel("State mode")).toHaveValue("historicalReplay");
 
     const created = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/transactions");
-    await form.getByRole("button", { name: "Route transaction" }).click();
+    await form.getByRole("button", { name: "Simulate Transfer" }).click();
     expect((await created).status()).toBe(201);
 
     const result = page.getByRole("region", { name: "Result" });

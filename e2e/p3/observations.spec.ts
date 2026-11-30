@@ -217,8 +217,8 @@ test.describe("@on the observation panel", () => {
     const second = await signedIn(browser, token);
     try {
       const { page } = second;
-      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "New transaction" }).click();
-      const form = page.getByRole("region", { name: "New transaction form" });
+      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Transfer Simulation" }).click();
+      const form = page.getByRole("region", { name: "Transfer simulation form" });
       await expect(form).toBeVisible();
       await expect(panel(page)).toHaveCount(0);
       const corridor = form.getByLabel("Corridor");
@@ -242,7 +242,7 @@ test.describe("@on the observation panel", () => {
       await expect(form.getByLabel("State mode")).toHaveValue("historicalReplay");
       const sent = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/v1/transactions");
       const created = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/transactions");
-      await form.getByRole("button", { name: "Route transaction" }).click();
+      await form.getByRole("button", { name: "Simulate Transfer" }).click();
       const body = (await sent).postDataJSON();
       expect(Object.keys(body).sort(), "the request carries exactly the form's fields").toEqual(["amountUsd", "policy", "receiverCountry", "senderCountry", "state"]);
       expect(JSON.stringify(body)).not.toMatch(/synthetic|observation|EUR|INR|PHP/i);
@@ -321,7 +321,7 @@ for (const mode of ["off", "preview"] as const) {
       if (mode === "preview") await expect(page.getByText(PREVIEW_NOTICE)).toBeVisible(); // the app really is in preview mode
       else await expect(page.getByText(PREVIEW_NOTICE)).toHaveCount(0);
       await page.waitForTimeout(5000);
-      for (const link of ["History", "Network", "New transaction", "Dashboard"]) {
+      for (const link of ["History", "Network", "Transfer Simulation", "Dashboard"]) {
         await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: link }).click();
         await page.waitForTimeout(500);
       }

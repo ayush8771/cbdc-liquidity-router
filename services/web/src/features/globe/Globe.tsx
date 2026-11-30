@@ -14,10 +14,21 @@ type GlobeProps = {
   /** Skip the introduction animation. Read once, when the globe is created. */
   reducedMotion?: boolean;
   /**
-   * The id of one `connections` entry to bring forward, dimming the others; `null` (the default)
-   * shows them all equally. It is applied to the live scene, so changing it never remounts WebGL.
+   * The id of one `connections` entry to select: its arc comes forward, the others dim, its two
+   * endpoints are emphasised and the globe turns to frame them. `null` (the default) selects
+   * none. It is applied to the live scene, so changing it never remounts WebGL.
    */
   highlightConnectionId?: string | null;
+  /**
+   * Replays the selected connection's arc each time this number changes to a new value above 0.
+   * A counter rather than a boolean, so the same replay can be asked for again.
+   */
+  replaySignal?: number;
+  /**
+   * Called with the replay's progress, 0 to 1, on every frame of it. Read through a ref, so a
+   * new callback on each render never rebuilds the scene.
+   */
+  onReplayProgress?: (progress: number) => void;
   /** Text alternative for assistive technology. */
   label: string;
   /** Equirectangular Earth textures; default to the files in public/textures. */
@@ -46,6 +57,8 @@ export function Globe({
   paused,
   reducedMotion = false,
   highlightConnectionId = null,
+  replaySignal = 0,
+  onReplayProgress,
   label,
   lightsUrl = `${BASE}textures/earth-lights.jpg`,
   landUrl = `${BASE}textures/earth-land.png`,
@@ -56,7 +69,14 @@ export function Globe({
   const pausedRef = useRef(paused);
   const reducedMotionRef = useRef(reducedMotion);
   const highlightRef = useRef(highlightConnectionId);
+  const replayedRef = useRef(replaySignal);
+  const progressRef = useRef(onReplayProgress);
   const [status, setStatus] = useState<GlobeStatus>("loading");
+
+  // Kept in a ref so a new callback on each render never rebuilds the scene.
+  useEffect(() => {
+    progressRef.current = onReplayProgress;
+  }, [onReplayProgress]);
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -69,6 +89,16 @@ export function Globe({
     highlightRef.current = highlightConnectionId;
     sceneRef.current?.setHighlight(highlightConnectionId);
   }, [highlightConnectionId]);
+
+  // A replay is a one-off the user asked for: it is never played for a scene created later, and
+  // never replayed because the component re-rendered.
+  useEffect(() => {
+    if (replaySignal === replayedRef.current) return;
+    replayedRef.current = replaySignal;
+    if (replaySignal > 0 && highlightConnectionId) sceneRef.current?.replayRoute(highlightConnectionId);
+    // highlightConnectionId is read, not watched: only a new replaySignal starts a replay.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replaySignal]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -96,9 +126,13 @@ export function Globe({
           lightsUrl,
           landUrl,
           introMs: reducedMotionRef.current ? 0 : INTRO_MS,
+          reducedMotion: reducedMotionRef.current,
           paused: pausedRef.current,
           onContextLost: () => {
             if (!cancelled) setStatus("unavailable");
+          },
+          onReplayProgress: (progress) => {
+            if (!cancelled) progressRef.current?.(progress);
           },
         });
         if (cancelled) {

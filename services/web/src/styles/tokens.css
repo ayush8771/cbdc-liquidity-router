@@ -85,4 +85,10 @@
 
   /* Shadows — the only elevation: a 1px ring for icon wells. */
   --shadow-subtle: rgba(255, 255, 255, 0.2) 0px 0px 0px 1px;
+
+  /* Motion. The browsers' built-in ease-out is too weak to read as deliberate,
+     so UI motion uses these two curves and nothing else. Never ease-in: it
+     holds back the first frames, which is exactly what the user is watching. */
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1); /* entering, leaving, press feedback */
+  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1); /* moving or morphing on screen */
 }

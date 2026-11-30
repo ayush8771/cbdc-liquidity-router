@@ -36,7 +36,7 @@ import {
   type Texture,
 } from "three";
 import { attachDragRotation, clampTilt } from "./dragRotation";
-import { arcPoints, latLonToVec3 } from "./geo";
+import { arcPoints, latLonToVec3, midpointLatLon } from "./geo";
 import type { GlobeConnection, GlobeLocation } from "./types";
 
 export type GlobeSceneOptions = {
@@ -50,20 +50,35 @@ export type GlobeSceneOptions = {
   landUrl: string;
   /** Length of the introduction in milliseconds; 0 skips it. */
   introMs: number;
+  /** When true, the camera never travels: framing a connection snaps instead. */
+  reducedMotion?: boolean;
   /** Whether to start paused. */
   paused: boolean;
   /** Called if the browser takes the WebGL context away. */
   onContextLost?: () => void;
+  /**
+   * Called on every frame of a replay with its progress, 0 to 1, and once more with 1 when it
+   * finishes. The caller decides what to do with it; the scene keeps no walkthrough state.
+   */
+  onReplayProgress?: (progress: number) => void;
 };
 
 export type GlobeScene = {
   /** Stops or starts all motion together: rotation, arcs, signals, pulses. */
   setPaused: (paused: boolean) => void;
   /**
-   * Brings one connection (by its `GlobeConnection.id`) forward and dims the rest; `null` shows
-   * them all equally. Changing it only writes uniforms, so the scene is never rebuilt.
+   * Selects one connection (by its `GlobeConnection.id`), or `null` for none. The selected arc
+   * comes forward and the rest dim, its two endpoints are emphasised and the others recede, and
+   * the globe turns to frame both endpoints and then holds them in view. Only uniforms and the
+   * rotation change, so the scene is never rebuilt and the WebGL context is never replaced.
    */
   setHighlight: (connectionId: string | null) => void;
+  /**
+   * Replays the selected connection's arc: it redraws from origin to destination once. Purely
+   * geographic — it carries no amount, venue, timing or settlement meaning. It runs even while
+   * the globe is paused, and the globe goes back to its previous state when it finishes.
+   */
+  replayRoute: (connectionId: string) => void;
   /** Stops drawing and frees every GPU resource and listener. */
   dispose: () => void;
 };
@@ -78,6 +93,13 @@ const ARC_GLOW_ALPHA = 0.16;
 // A corridor that isn't the selected one recedes but stays visible: the arcs still show where
 // the other two corridors are, and the selection is also stated in text beside the globe.
 const ARC_DIMMED = 0.22;
+// A marker that isn't an endpoint of the selected corridor recedes the same way its arc does.
+const MARKER_DIMMED = 0.3;
+const MARKER_ENDPOINT_SCALE = 1.7;
+// Moving the globe to frame a corridor is on-screen movement over a long distance: the strong
+// ease-in-out, and the 500-800ms band for an authored transition rather than the <300ms UI band.
+const FOCUS_MS = 760;
+const REPLAY_MS = 1800;
 const TRAIL = 3; // points per signal: a head and two fading followers
 const TRAIL_SIZE = [0.05, 0.036, 0.026];
 
@@ -173,10 +195,11 @@ const ARC_FRAG = /* glsl */ `
 const HALO_FRAG = /* glsl */ `
   uniform vec3 uColor;
   uniform float uOpacity;
+  uniform float uBoost;
   varying vec2 vUv;
   void main() {
     float d = length(vUv - 0.5) * 2.0;
-    gl_FragColor = vec4(uColor, pow(1.0 - smoothstep(0.0, 1.0, d), 2.2) * 0.7 * uOpacity);
+    gl_FragColor = vec4(uColor, pow(1.0 - smoothstep(0.0, 1.0, d), 2.2) * 0.7 * uOpacity * uBoost);
   }
 `;
 
@@ -285,25 +308,31 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
   const coreGeometry = new SphereGeometry(0.014, 20, 14);
   const coreMaterial = new MeshBasicMaterial({ color: 0xffffff });
   const haloGeometry = new CircleGeometry(0.07, 40);
-  const haloMaterial = new ShaderMaterial({
-    vertexShader: PASS_UV_VERT,
-    fragmentShader: HALO_FRAG,
-    transparent: true,
-    blending: AdditiveBlending,
-    depthWrite: false,
-    uniforms: { uColor: { value: CREAM }, uOpacity },
-  });
+  // One material per marker, not one shared: an endpoint of the selected corridor has to be able
+  // to take its own colour and brightness while the other four recede.
   const markers = locations.map((loc, index) => {
     const normal = new Vector3(...latLonToVec3(loc.lat, loc.lon));
     const core = new Mesh(coreGeometry, coreMaterial);
     core.position.copy(normal).multiplyScalar(1.004);
     core.renderOrder = 2;
-    const halo = new Mesh(haloGeometry, haloMaterial);
+    const colour: Uniform<Vector3> = { value: CREAM };
+    const boost: Uniform<number> = { value: 1 };
+    const halo = new Mesh(
+      haloGeometry,
+      new ShaderMaterial({
+        vertexShader: PASS_UV_VERT,
+        fragmentShader: HALO_FRAG,
+        transparent: true,
+        blending: AdditiveBlending,
+        depthWrite: false,
+        uniforms: { uColor: colour, uOpacity, uBoost: boost },
+      }),
+    );
     halo.position.copy(normal).multiplyScalar(1.006);
     halo.quaternion.copy(new Quaternion().setFromUnitVectors(Z, normal));
     halo.renderOrder = 2;
     spinner.add(core, halo);
-    return { core, halo, phase: index * 1.3, appearAt: 0.3 + index * 0.06 };
+    return { id: loc.id, core, halo, colour, boost, emphasis: 1, phase: index * 1.3, appearAt: 0.3 + index * 0.06 };
   });
 
   // ----- Arcs
@@ -334,7 +363,7 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
     core.renderOrder = 1;
     glow.renderOrder = 1;
     spinner.add(glow, core);
-    return [{ id: conn.id, curve, progress, coreAlpha, glowAlpha, start: 0.4 + index * 0.11, duration: 0.38 }];
+    return [{ id: conn.id, from: conn.from, to: conn.to, curve, progress, coreAlpha, glowAlpha, start: 0.4 + index * 0.11, duration: 0.38 }];
   });
 
   // ----- Signals travelling along the arcs
@@ -384,14 +413,46 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
   let dragging = false;
   let fit = 1;
   let highlight: string | null = null;
+  // While a corridor is framed the globe holds it in view instead of drifting on; clearing the
+  // selection gives the automatic rotation back. Dragging always wins over both.
+  let holding = false;
+  let focusT = 1; // 1 = settled; below 1, the camera is travelling
+  let focusFrom = { spin: 0, tilt: 0 };
+  let focusTo = { spin: 0, tilt: 0 };
+  let replayArc: (typeof arcs)[number] | null = null;
+  let replayT = 1;
+  let replaying = false;
   const tmp = new Vector3();
 
   function applyHighlight() {
+    const selected = highlight === null ? null : arcs.find((a) => a.id === highlight) ?? null;
     for (const arc of arcs) {
-      const factor = highlight === null || arc.id === highlight ? 1 : ARC_DIMMED;
+      const factor = selected === null || arc === selected ? 1 : ARC_DIMMED;
       arc.coreAlpha.value = ARC_CORE_ALPHA * factor;
       arc.glowAlpha.value = ARC_GLOW_ALPHA * factor;
     }
+    for (const marker of markers) {
+      const endpoint = selected !== null && (marker.id === selected.from || marker.id === selected.to);
+      // Origin gold, destination cream. The colours are a second signal only: the panel beside the
+      // globe names which place is the origin and which is the destination in words.
+      marker.colour.value = endpoint && marker.id === selected?.from ? GOLD : CREAM;
+      marker.boost.value = selected === null || endpoint ? 1 : MARKER_DIMMED;
+      marker.emphasis = endpoint ? MARKER_ENDPOINT_SCALE : 1;
+    }
+  }
+
+  /** Where the globe has to be turned to for both of a connection's endpoints to face the camera. */
+  function frameTarget(arc: (typeof arcs)[number]): { spin: number; tilt: number } | null {
+    const a = placeById.get(arc.from);
+    const b = placeById.get(arc.to);
+    if (!a || !b) return null;
+    const mid = midpointLatLon([a.lat, a.lon], [b.lat, b.lon]);
+    if (mid === null) return null; // antipodal: no midpoint frames both
+    const [lat, lon] = mid;
+    let target = MathUtils.degToRad(-90 - lon);
+    // The nearest equivalent angle, so the globe takes the short way round.
+    target += Math.round((spin - target) / (Math.PI * 2)) * Math.PI * 2;
+    return { spin: target, tilt: clampTilt(MathUtils.degToRad(lat)) };
   }
 
   const introT = () => (options.introMs > 0 ? clamp01(introElapsed / options.introMs) : 1);
@@ -409,12 +470,15 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
     markers.forEach((m) => {
       const grow = easeOutCubic((t - m.appearAt) / 0.25);
       const pulse = 1 + 0.18 * Math.sin(time * 2.2 + m.phase);
-      m.core.scale.setScalar(Math.max(grow, 0.0001));
-      m.halo.scale.setScalar(Math.max(grow * pulse, 0.0001));
+      m.core.scale.setScalar(Math.max(grow * m.emphasis, 0.0001));
+      m.halo.scale.setScalar(Math.max(grow * pulse * m.emphasis, 0.0001));
     });
     arcs.forEach((arc) => {
       arc.progress.value = easeInOutCubic((t - arc.start) / arc.duration) * 1.03;
     });
+    // The replay redraws one arc from its origin; the signals already clip to the arc's progress,
+    // so they follow the line out instead of being drawn ahead of it.
+    if (replayArc) replayArc.progress.value = easeInOutCubic(replayT) * 1.03;
 
     signals.forEach((sig, si) => {
       const u = (time / sig.period + sig.phase) % 1;
@@ -438,9 +502,27 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
   function step(dt: number) {
     time += dt;
     if (introElapsed < options.introMs) introElapsed += dt * 1000;
+    if (replayT < 1) replayT = Math.min(1, replayT + (dt * 1000) / REPLAY_MS);
     const speed = 1 + 3 * (1 - easeOutCubic(introT())); // spins faster while the globe arrives
-    if (!dragging) spin += ((Math.PI * 2) / ROTATION_PERIOD_S) * dt * speed; // the pointer owns the spin while grabbed
+    if (dragging) {
+      // The pointer owns the rotation while grabbed; onRotate has already moved it.
+    } else if (focusT < 1) {
+      focusT = Math.min(1, focusT + (dt * 1000) / FOCUS_MS);
+      const e = easeInOutCubic(focusT);
+      spin = focusFrom.spin + (focusTo.spin - focusFrom.spin) * e;
+      tilt = focusFrom.tilt + (focusTo.tilt - focusFrom.tilt) * e;
+    } else if (!holding) {
+      spin += ((Math.PI * 2) / ROTATION_PERIOD_S) * dt * speed;
+    }
     apply();
+    // The focus travel and the replay keep the loop alive even while the globe is paused; when
+    // the last of them finishes, it goes back to whatever the pause state asks for.
+    if (replaying) options.onReplayProgress?.(replayT);
+    if (replayT >= 1 && replayArc) {
+      replayArc = null;
+      replaying = false;
+    }
+    if (paused && !busy()) sync();
   }
 
   function render() {
@@ -454,7 +536,9 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
     render();
   }
 
-  const shouldRun = () => !paused && pageVisible && inView && !contextLost && !disposed;
+  /** A one-off animation the user asked for, which outranks the paused state. */
+  const busy = () => focusT < 1 || replayT < 1;
+  const shouldRun = () => (!paused || busy()) && pageVisible && inView && !contextLost && !disposed;
   function sync() {
     const want = shouldRun();
     if (want && !running) {
@@ -482,10 +566,22 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
 
   const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
   resizeObserver?.observe(container);
+  // Whether any part of the introduction has actually been on screen.
+  let introSeen = false;
   const intersectionObserver =
     typeof IntersectionObserver !== "undefined"
       ? new IntersectionObserver((entries) => {
           inView = entries.some((e) => e.isIntersecting);
+          if (inView) {
+            introSeen = true;
+          } else if (!introSeen && introElapsed < options.introMs) {
+            // Created below the fold: nobody can watch an introduction that starts at nothing,
+            // and leaving it unplayed leaves a blank card until it is scrolled to. Put the globe
+            // straight into its settled state instead, so it is simply there when it is reached.
+            introElapsed = options.introMs;
+            apply();
+            render();
+          }
           sync();
         })
       : null;
@@ -507,6 +603,7 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
     getSize: () => ({ width: canvas.clientWidth, height: canvas.clientHeight }),
     onStart: () => {
       dragging = true;
+      focusT = 1; // the pointer takes over from a camera move in progress
     },
     onRotate: (dYaw, dPitch) => {
       spin += dYaw;
@@ -532,7 +629,45 @@ export async function createGlobeScene(options: GlobeSceneOptions): Promise<Glob
       if (disposed || connectionId === highlight) return;
       highlight = connectionId;
       applyHighlight();
+      if (replaying) {
+        // A replay of the corridor that is being left would finish on an arc nobody is looking
+        // at any more, and leave the walkthrough stranded mid-step.
+        replayArc = null;
+        replayT = 1;
+        replaying = false;
+        options.onReplayProgress?.(1);
+      }
+
+      const arc = connectionId === null ? null : arcs.find((a) => a.id === connectionId) ?? null;
+      const target = arc ? frameTarget(arc) : null;
+      holding = target !== null;
+      if (target === null) {
+        focusT = 1; // nothing selected: the automatic rotation picks up from where it is
+      } else if (options.reducedMotion || paused || !pageVisible || !inView) {
+        // No camera travel for someone who asked for less motion, and none the user can't see.
+        spin = target.spin;
+        tilt = target.tilt;
+        focusT = 1;
+      } else {
+        focusFrom = { spin, tilt };
+        focusTo = target;
+        focusT = 0;
+      }
+      apply();
+      sync();
       if (!running) render(); // paused or off-screen: no loop is drawing, so draw the change now
+    },
+    replayRoute(connectionId) {
+      if (disposed) return;
+      const arc = arcs.find((a) => a.id === connectionId);
+      if (!arc) return;
+      replayArc = arc;
+      replayT = 0;
+      replaying = true;
+      options.onReplayProgress?.(0);
+      apply();
+      sync();
+      if (!running) render();
     },
     dispose() {
       if (disposed) return;

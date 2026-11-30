@@ -149,7 +149,7 @@ function NarrowHistory() {
               title="No transactions yet"
               actions={
                 <ButtonLink to="/transactions/new" variant="primary">
-                  New transaction
+                  Simulate a transfer
                 </ButtonLink>
               }
             >

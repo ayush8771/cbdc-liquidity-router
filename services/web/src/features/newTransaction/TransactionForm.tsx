@@ -25,7 +25,7 @@ type TransactionFormProps = {
   onReset: () => void;
   /**
    * Other screens that take the same transaction fields (Compare) swap in their own policy
-   * control and button wording. Left out, the form is exactly the New Transaction form.
+   * control and button wording. Left out, the form is exactly the Transfer Simulation form.
    */
   policyField?: ReactNode;
   submitLabel?: string;
@@ -51,9 +51,9 @@ export function TransactionForm({
   onSubmit,
   onReset,
   policyField,
-  submitLabel = "Route transaction",
-  submittingLabel = "Routing…",
-  cardLabel = "New transaction form",
+  submitLabel = "Simulate Transfer",
+  submittingLabel = "Simulating…",
+  cardLabel = "Transfer simulation form",
 }: TransactionFormProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const set = (patch: Partial<FormValues>) => onChange({ ...values, ...patch });

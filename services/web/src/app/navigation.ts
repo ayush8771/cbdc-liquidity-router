@@ -10,7 +10,7 @@ export type NavEntry = {
 // endpoint (contract §3.1). Transaction detail is reached from History.
 export const NAVIGATION: NavEntry[] = [
   { to: "/", label: "Dashboard", icon: "dashboard" },
-  { to: "/transactions/new", label: "New transaction", icon: "route" },
+  { to: "/transactions/new", label: "Transfer Simulation", icon: "route" },
   { to: "/transactions", label: "History", icon: "history" },
   { to: "/compare", label: "Compare policies", icon: "compare" },
   { to: "/network", label: "Network", icon: "network" },

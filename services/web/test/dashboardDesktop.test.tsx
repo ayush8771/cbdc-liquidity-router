@@ -337,8 +337,8 @@ describe("Dashboard states", () => {
     mockWidth(1280);
     renderRoute("/?state=empty");
     expect(screen.getByText("No transactions yet")).toBeInTheDocument();
-    // Scoped to the page content: the sidebar has its own New transaction link.
-    expect(within(screen.getByRole("main")).getByRole("link", { name: "New transaction" })).toHaveAttribute("href", "/transactions/new");
+    // Scoped to the page content: the sidebar has its own link to the same screen.
+    expect(within(screen.getByRole("main")).getByRole("link", { name: "Simulate a transfer" })).toHaveAttribute("href", "/transactions/new");
   });
 
   it("shows the loading state", () => {

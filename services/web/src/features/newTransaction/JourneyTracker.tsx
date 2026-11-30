@@ -34,10 +34,12 @@ const STATE_WORD: Record<StageState, string> = {
   unknown: "unknown",
 };
 
-function StageRow({ stage, last }: { stage: JourneyStage; last: boolean }) {
+function StageRow({ stage, last, index }: { stage: JourneyStage; last: boolean; index: number }) {
   const quiet = stage.state === "pending";
   return (
-    <li className="flex gap-3">
+    // The five stages arrive together when the answer does, 50ms apart so they read as one list
+    // resolving rather than five things appearing at once.
+    <li className="animate-stage-in flex gap-3" style={{ animationDelay: `${index * 50}ms` }}>
       {/* The rail: a marker and the line down to the next stage. */}
       <div className="flex w-3 shrink-0 flex-col items-center pt-1">
         <span aria-hidden="true" className={cx("h-3 w-3 shrink-0 rounded-full border", MARKER[stage.state])} />
@@ -152,7 +154,7 @@ export function JourneyTracker({ status, result }: JourneyTrackerProps) {
       />
       <ol>
         {stages.map((s, i) => (
-          <StageRow key={s.id} stage={s} last={i === stages.length - 1} />
+          <StageRow key={s.id} stage={s} last={i === stages.length - 1} index={i} />
         ))}
       </ol>
       {decision ? <SplitBar rows={executedSplit(decision)} /> : null}

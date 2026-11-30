@@ -97,6 +97,10 @@ export default {
       boxShadow: {
         subtle: "var(--shadow-subtle)",
       },
+      transitionTimingFunction: {
+        "out-strong": "var(--ease-out-strong)",
+        "in-out-strong": "var(--ease-in-out-strong)",
+      },
     },
   },
   plugins: [],

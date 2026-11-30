@@ -60,7 +60,7 @@ function mockMatchMedia({ width, reducedMotion }: Environment) {
   window.matchMedia = vi.fn(impl) as unknown as typeof window.matchMedia;
 }
 
-const pauseButton = () => screen.getByRole("button", { name: /rotation/i });
+const pauseButton = () => screen.getByRole("button", { name: /motion/i });
 
 beforeEach(() => {
   globeRenders.mockClear();
@@ -121,11 +121,11 @@ describe("BridgeMonitorPage at 1024px and above", () => {
     render(<BridgeMonitorPage />);
     const globe = screen.getByTestId("globe");
     expect(globe).toHaveAttribute("data-paused", "false");
-    expect(pauseButton()).toHaveTextContent("Pause rotation");
+    expect(pauseButton()).toHaveTextContent("Pause motion");
 
     await userEvent.click(pauseButton());
     expect(globe).toHaveAttribute("data-paused", "true");
-    expect(pauseButton()).toHaveTextContent("Resume rotation");
+    expect(pauseButton()).toHaveTextContent("Resume motion");
     expect(screen.getByText("Globe motion paused")).toBeInTheDocument();
 
     await userEvent.click(pauseButton());
@@ -147,11 +147,11 @@ describe("BridgeMonitorPage reduced motion", () => {
     const globe = screen.getByTestId("globe");
     expect(globe).toHaveAttribute("data-paused", "true");
     expect(globe).toHaveAttribute("data-reduced-motion", "true");
-    expect(pauseButton()).toHaveTextContent("Resume rotation");
+    expect(pauseButton()).toHaveTextContent("Resume motion");
 
     await userEvent.click(pauseButton());
     expect(globe).toHaveAttribute("data-paused", "false");
-    expect(pauseButton()).toHaveTextContent("Pause rotation");
+    expect(pauseButton()).toHaveTextContent("Pause motion");
   });
 
   it("does not set reducedMotion when the user has no such preference", () => {
@@ -175,7 +175,7 @@ describe("BridgeMonitorPage below 1024px", () => {
     mockMatchMedia({ width: 1023, reducedMotion: false });
     render(<BridgeMonitorPage />);
     expect(screen.getByRole("list", { name: "Endpoints" })).toHaveTextContent("/api/v1/state");
-    expect(screen.queryByRole("button", { name: /rotation/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /motion/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Illustrative — not live bridge availability/)).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Corridors shown" })).not.toBeInTheDocument();
   });

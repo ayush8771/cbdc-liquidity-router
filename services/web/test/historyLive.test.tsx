@@ -258,8 +258,9 @@ describe("History (desktop) loading, empty and error states", () => {
     live("/transactions");
 
     expect(await screen.findByText("No transactions yet")).toBeInTheDocument();
-    // The sidebar has a link of the same name; the empty state's comes later in the page.
-    expect(screen.getAllByRole("link", { name: "New transaction" }).at(-1)).toHaveAttribute("href", "/transactions/new");
+    // The empty state's call to action and the sidebar's link go to the same screen under
+    // different names: the sidebar names the screen, the call to action names the thing to do.
+    expect(screen.getByRole("link", { name: "Simulate a transfer" })).toHaveAttribute("href", "/transactions/new");
   });
 
   it("shows a different empty state when filters match nothing, and Clear filters brings the rows back", async () => {

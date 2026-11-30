@@ -43,6 +43,20 @@
 }
 
 @layer components {
+  /* The routing journey's stages, appearing together once the backend answers. Entering, so a
+     strong ease-out under 300ms on transform and opacity only; the stagger is set per row. The
+     reduced-motion rule above collapses the duration, leaving the settled state. */
+  @keyframes stage-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+
+  .animate-stage-in {
+    animation: stage-in 260ms var(--ease-out-strong) both;
+  }
+
   /* Serif display text: only at 28px and above (design rule). */
   .font-serif-display {
     @apply font-display font-normal;

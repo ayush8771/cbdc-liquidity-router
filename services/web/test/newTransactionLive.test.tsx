@@ -46,12 +46,12 @@ afterAll(() => server.close());
 
 const live = (options: RenderOptions = {}, search = "") =>
   renderRoute(`/transactions/new${search}`, { data: "live", ...options });
-const findForm = () => screen.findByRole("region", { name: "New transaction form" });
+const findForm = () => screen.findByRole("region", { name: "Transfer simulation form" });
 const corridorSelect = () => screen.getByRole("combobox", { name: "Corridor" });
 const policySelect = () => screen.getByRole("combobox", { name: "Policy" });
 const amountInput = () => screen.getByRole("textbox", { name: "Amount (USD)" });
 const dateInput = () => screen.getByLabelText(/^Date/);
-const submitButton = () => screen.getByRole("button", { name: "Route transaction" });
+const submitButton = () => screen.getByRole("button", { name: "Simulate Transfer" });
 const alertsText = () => screen.getAllByRole("alert").map((a) => a.textContent ?? "").join(" | ");
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -153,7 +153,7 @@ describe("New transaction (desktop) on the live API: the form's reference data",
     live();
 
     expect(screen.getByRole("region", { name: "Form options" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "New transaction form" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Transfer simulation form" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
     await findForm();
     expect(screen.queryByRole("region", { name: "Form options" })).not.toBeInTheDocument();
@@ -213,7 +213,7 @@ describe("New transaction (desktop) on the live API: the form's reference data",
     expect(text).toContain("Couldn't load the policies");
     expect(text).toContain("starting up");
     expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(2);
-    expect(screen.queryByRole("region", { name: "New transaction form" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Transfer simulation form" })).not.toBeInTheDocument();
   });
 
   it("treats a source's unreadable body as an error, not as an empty list", async () => {
@@ -224,7 +224,7 @@ describe("New transaction (desktop) on the live API: the form's reference data",
     await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
     expect(alertsText()).toMatch(/policies in a form this page couldn't read/);
     expect(alertsText()).toMatch(/scenarios in a form this page couldn't read/);
-    expect(screen.queryByRole("region", { name: "New transaction form" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Transfer simulation form" })).not.toBeInTheDocument();
   });
 
   it("ends the session on a 401 from a reference request", async () => {
@@ -458,7 +458,7 @@ describe("New transaction (desktop): submitting", () => {
     await fillReplay(user);
     await user.click(submitButton());
 
-    expect(screen.getByRole("button", { name: "Routing…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Simulating…" })).toBeDisabled();
     expect(screen.getByText("Routing the transaction")).toBeInTheDocument();
     await screen.findByText("Not saved");
   });
@@ -496,8 +496,8 @@ describe("New transaction (desktop): double submission", () => {
 
     const button = submitButton();
     await user.dblClick(button);
-    fireEvent.submit(screen.getByRole("region", { name: "New transaction form" }).querySelector("form")!);
-    fireEvent.submit(screen.getByRole("region", { name: "New transaction form" }).querySelector("form")!);
+    fireEvent.submit(screen.getByRole("region", { name: "Transfer simulation form" }).querySelector("form")!);
+    fireEvent.submit(screen.getByRole("region", { name: "Transfer simulation form" }).querySelector("form")!);
 
     await screen.findByText("Not saved");
     expect(posts).toBe(1);
@@ -635,7 +635,7 @@ describe("New transaction (desktop): definite errors", () => {
 
     expect(await screen.findByText("Only analysts may request ppoProjected.")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/transactions/new");
-    expect(screen.getByRole("region", { name: "New transaction form" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Transfer simulation form" })).toBeInTheDocument();
   });
 
   it("a 409 POLICY_DISABLED shows the backend's message, and nothing is saved", async () => {
@@ -762,7 +762,7 @@ describe("New transaction (desktop): uncertain outcomes", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(24_999);
     });
-    expect(screen.getByRole("button", { name: "Routing…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Simulating…" })).toBeDisabled();
     expect(screen.queryByText("We can't tell whether it was saved")).not.toBeInTheDocument();
 
     await act(async () => {

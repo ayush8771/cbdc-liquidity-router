@@ -455,7 +455,7 @@ describe("states", () => {
     mockWidth(1280);
     renderRoute("/transactions?state=empty");
     expect(screen.getByText("No transactions yet")).toBeInTheDocument();
-    expect(within(screen.getByRole("main")).getByRole("link", { name: "New transaction" })).toHaveAttribute("href", "/transactions/new");
+    expect(within(screen.getByRole("main")).getByRole("link", { name: "Simulate a transfer" })).toHaveAttribute("href", "/transactions/new");
   });
 
   it("shows the loading state", () => {

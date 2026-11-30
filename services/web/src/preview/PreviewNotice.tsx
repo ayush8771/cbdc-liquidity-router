@@ -4,8 +4,8 @@ import { Notice } from "../components/ui/Notice";
 export function PreviewNotice() {
   return (
     <Notice title="Preview data — illustrative, not from the API">
-      These values exist only to review the layout. They will be replaced by live data once the shared API contracts
-      are merged and integrated.
+      This screen is running on a stand-in for the engine, so nothing is sent to the API and no value here was
+      produced by it. Switch to the live app for results from the Application API; those are simulated too.
     </Notice>
   );
 }

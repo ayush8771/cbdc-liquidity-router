@@ -24,7 +24,7 @@ describe("AppShell", () => {
   it("marks only the current screen as active", () => {
     renderRoute("/transactions/new");
     const nav = desktopNav();
-    expect(within(nav).getByRole("link", { name: "New transaction" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Transfer Simulation" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("link", { name: "History" })).not.toHaveAttribute("aria-current");
   });
 

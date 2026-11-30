@@ -5,9 +5,15 @@ import { cx } from "../../lib/cx";
 export type ButtonVariant = "primary" | "secondary" | "tertiary";
 export type ButtonSize = "md" | "sm";
 
+// The press is the one piece of motion every button carries: 150ms on the strong ease-out,
+// on transform and colour only (both compositor-friendly), so the control answers the click
+// before the request does. A disabled button never matches :active, so it never moves.
+// The global prefers-reduced-motion rule in styles/globals.css shortens the transition to 0.01ms.
 const base =
   "inline-flex items-center justify-center gap-2 rounded-pill font-sans text-ui font-medium " +
-  "transition-colors duration-150 disabled:cursor-not-allowed aria-disabled:cursor-not-allowed";
+  "transition-[color,background-color,border-color,transform] duration-150 ease-out-strong " +
+  "active:scale-[0.97] disabled:active:scale-100 aria-disabled:active:scale-100 " +
+  "disabled:cursor-not-allowed aria-disabled:cursor-not-allowed";
 
 const variants: Record<ButtonVariant, string> = {
   // DESIGN.md "Primary Action Button": white fill, black 14px/500 text, 10px 20px.

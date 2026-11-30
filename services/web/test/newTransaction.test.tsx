@@ -1,24 +1,59 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { walkthroughSteps } from "../src/features/newTransaction/walkthroughSteps";
 import * as mockModule from "../src/preview/mockSubmit";
 import { renderRoute } from "./renderRoute";
 
 // The real Globe imports three, which needs WebGL; its loading indicator is a
-// `role="status"` element that would collide with the form's own submit status.
-vi.mock("../src/features/globe/Globe", () => ({
-  Globe: (props: { label: string }) => <div data-testid="globe" role="img" aria-label={props.label} />,
-}));
+// `role="status"` element that would collide with the form's own submit status. The stand-in
+// publishes the props the page drives it with, and counts its own mounts: a corridor change
+// must never remount it, because that would throw the WebGL context away and build a new one.
+let globeMounts = 0;
+/** Drives a replay's progress back into the page, the way the real scene's clock does. */
+let replayProgress: ((progress: number) => void) | null = null;
+vi.mock("../src/features/globe/Globe", async () => {
+  const { useEffect } = await import("react");
+  return {
+    Globe: (props: {
+      label: string;
+      highlightConnectionId?: string | null;
+      replaySignal?: number;
+      reducedMotion?: boolean;
+      onReplayProgress?: (progress: number) => void;
+    }) => {
+      useEffect(() => {
+        globeMounts += 1;
+      }, []);
+      replayProgress = props.onReplayProgress ?? null;
+      return (
+        <div
+          data-testid="globe"
+          role="img"
+          aria-label={props.label}
+          data-highlight={props.highlightConnectionId ?? "none"}
+          data-replay={String(props.replaySignal ?? 0)}
+          data-reduced-motion={String(props.reducedMotion ?? false)}
+        />
+      );
+    },
+  };
+});
 
 
 const original = window.matchMedia;
 const realSubmit = mockModule.submitPreviewTransaction;
 let submitSpy: MockInstance<typeof mockModule.submitPreviewTransaction>;
 
-function mockWidth(width: number) {
+function mockWidth(width: number, reducedMotion = false) {
   const impl = (query: string) =>
     ({
-      matches: query === "(min-width: 1024px)" ? width >= 1024 : false,
+      matches:
+        query === "(prefers-reduced-motion: reduce)"
+          ? reducedMotion
+          : query === "(min-width: 1024px)"
+            ? width >= 1024
+            : false,
       media: query,
       onchange: null,
       addEventListener: () => {},
@@ -31,6 +66,8 @@ function mockWidth(width: number) {
 }
 
 beforeEach(() => {
+  globeMounts = 0;
+  replayProgress = null;
   // Same service, no artificial delay.
   submitSpy = vi.spyOn(mockModule, "submitPreviewTransaction").mockImplementation((p, o) => realSubmit(p, { ...o, delayMs: 0 }));
 });
@@ -40,10 +77,10 @@ afterEach(() => {
 });
 
 const PREVIEW_RESULT = "Preview result — illustrative, not from the API";
-const form = () => screen.getByRole("region", { name: "New transaction form" });
+const form = () => screen.getByRole("region", { name: "Transfer simulation form" });
 const corridorSelect = () => screen.getByRole("combobox", { name: "Corridor" });
 const amountInput = () => screen.getByRole("textbox", { name: "Amount (USD)" });
-const submitButton = () => screen.getByRole("button", { name: "Route transaction" });
+const submitButton = () => screen.getByRole("button", { name: "Simulate Transfer" });
 const dateInput = () => screen.getByLabelText(/^Date/);
 
 async function fillReplay(user: ReturnType<typeof userEvent.setup>, amount = "100000", corridor = "GBR->PHL") {
@@ -67,7 +104,7 @@ describe("NewTransactionPage at 1024px and above", () => {
   it.each([1024, 1280, 1440])("shows the form at %ipx", (width) => {
     mockWidth(width);
     renderRoute("/transactions/new");
-    expect(screen.getByRole("heading", { level: 1, name: "New transaction" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Transfer Simulation" })).toBeInTheDocument();
     expect(form()).toBeInTheDocument();
     expect(screen.queryByText("This screen isn't connected yet")).not.toBeInTheDocument();
   });
@@ -264,7 +301,7 @@ describe("results", () => {
     await fillReplay(user);
 
     await user.click(submitButton());
-    expect(screen.getByRole("button", { name: "Routing…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Simulating…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
     // Scoped to the Result region: the globe's motion control has its own role="status".
     expect(within(screen.getByRole("region", { name: "Result" })).getByRole("status")).toHaveTextContent(
@@ -528,7 +565,7 @@ describe("crossing the 1024px breakpoint", () => {
     await user.type(screen.getByRole("textbox", { name: "Client reference" }), "PO-7");
 
     resize(800); // below 1024px: the same screen, stacked
-    expect(screen.getByRole("region", { name: "New transaction form" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Transfer simulation form" })).toBeInTheDocument();
     expect(screen.queryByText("This screen isn't connected yet")).not.toBeInTheDocument();
     expect(amountInput()).toHaveValue("100000");
     expect(screen.getByText("Routed and fully executed")).toBeInTheDocument();
@@ -546,12 +583,12 @@ describe("NewTransactionPage below 1024px", () => {
     mockWidth(width);
     const user = userEvent.setup();
     renderRoute("/transactions/new");
-    expect(screen.getByRole("heading", { level: 1, name: "New transaction" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Transfer Simulation" })).toBeInTheDocument();
     expect(screen.queryByText("This screen isn't connected yet")).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Endpoints" })).not.toBeInTheDocument();
     // The mandatory labels and the carry-over note still apply at every width.
     expect(screen.getByText(/Replay transactions don't consume liquidity/)).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "New transaction form" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Transfer simulation form" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Illustrative corridor globe" })).toBeInTheDocument();
 
     // The form works here, not only on a wide screen.
@@ -567,5 +604,162 @@ describe("the other placeholder screens keep their gates", () => {
     mockWidth(768);
     renderRoute(path);
     expect(screen.getByText("This screen isn't connected yet")).toBeInTheDocument();
+  });
+});
+
+
+/*
+ * The globe is illustrative and takes nothing from the routing result but the corridor. These
+ * tests hold that line: the selection comes from the form, the replay is only offered for a
+ * corridor the result is actually about, and nothing remounts the WebGL scene.
+ */
+describe("the corridor globe", () => {
+  const globe = () => screen.getByTestId("globe");
+
+  it("selects nothing until a corridor is chosen", () => {
+    mockWidth(1280);
+    renderRoute("/transactions/new");
+    expect(globe()).toHaveAttribute("data-highlight", "none");
+    expect(screen.getByText(/Choose a corridor and the globe turns to frame it/)).toBeInTheDocument();
+  });
+
+  it("frames the chosen corridor and names its origin and destination", async () => {
+    mockWidth(1280);
+    const user = userEvent.setup();
+    renderRoute("/transactions/new");
+
+    await user.selectOptions(corridorSelect(), "GBR->PHL");
+    expect(globe()).toHaveAttribute("data-highlight", "gbr-phl");
+    const panel = screen.getByRole("region", { name: "Illustrative corridor globe" });
+    expect(panel).toHaveTextContent("Origin United Kingdom, destination Philippines");
+    // The control says what it does: the rotation is held, so it cannot offer to pause it.
+    expect(screen.getByRole("button", { name: "Pause motion" })).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Held on the selected corridor");
+
+    await user.selectOptions(corridorSelect(), "ARE->MEX");
+    expect(globe()).toHaveAttribute("data-highlight", "are-mex");
+    expect(panel).toHaveTextContent("Origin United Arab Emirates, destination Mexico");
+  });
+
+  it("switches corridor without remounting the WebGL scene", async () => {
+    mockWidth(1280);
+    const user = userEvent.setup();
+    renderRoute("/transactions/new");
+    expect(globeMounts).toBe(1);
+
+    for (const corridor of ["GBR->PHL", "USA->IND", "ARE->MEX", "GBR->PHL"]) {
+      await user.selectOptions(corridorSelect(), corridor);
+    }
+    expect(globeMounts).toBe(1);
+  });
+
+  it("starts paused and tells the scene when reduced motion is asked for", () => {
+    mockWidth(1280, true);
+    renderRoute("/transactions/new");
+    expect(globe()).toHaveAttribute("data-reduced-motion", "true");
+    expect(screen.getByRole("button", { name: "Resume motion" })).toBeInTheDocument();
+  });
+
+  it("rotates by default, with a control to stop every kind of motion", async () => {
+    mockWidth(1280);
+    const user = userEvent.setup();
+    renderRoute("/transactions/new");
+    const pause = screen.getByRole("button", { name: "Pause motion" });
+    await user.click(pause);
+    expect(screen.getByRole("button", { name: "Resume motion" })).toBeInTheDocument();
+  });
+
+  const walkthrough = () => screen.queryByRole("region", { name: "Illustrative route walkthrough" });
+  const replay = () => screen.queryByRole("button", { name: "Replay illustrative route" });
+
+  async function routeOne(user: ReturnType<typeof userEvent.setup>) {
+    await user.selectOptions(corridorSelect(), "GBR->PHL");
+    await user.type(amountInput(), "100000");
+    fireEvent.change(dateInput(), { target: { value: "2024-06-14" } });
+    await user.click(submitButton());
+    await screen.findByText("Routed and fully executed");
+  }
+
+  it("offers the walkthrough only after a result, and only for the corridor on screen", async () => {
+    mockWidth(1280);
+    const user = userEvent.setup();
+    renderRoute("/transactions/new");
+
+    await user.selectOptions(corridorSelect(), "GBR->PHL");
+    expect(walkthrough()).not.toBeInTheDocument(); // nothing has been routed yet
+
+    await routeOne(user);
+    expect(walkthrough()).toBeInTheDocument();
+
+    // The form moved on to another corridor: walking this one would no longer be about the
+    // result on screen, so it goes away.
+    await user.selectOptions(corridorSelect(), "USA->IND");
+    expect(walkthrough()).not.toBeInTheDocument();
+  });
+
+  it("names the five steps and marks them as educational, not settlement", async () => {
+    mockWidth(1280);
+    const user = userEvent.setup();
+    renderRoute("/transactions/new");
+    await routeOne(user);
+
+    const steps = within(walkthrough()!).getAllByRole("listitem");
+    expect(steps.map((s) => s.textContent)).toEqual(
+      walkthroughSteps("United Kingdom", "Philippines").map((s, i) => `${i + 1}${s.title}${s.detail}`),
+    );
+    expect(walkthrough()).toHaveTextContent(
+      "not settlement events, backend stages or confirmed movements of funds",
+    );
+    // Separate from, and never a substitute for, the backend's own account of the decision.
+    expect(screen.getByRole("region", { name: "Routing journey" })).toHaveTextContent("Split across 1 venue");
+    expect(screen.getByRole("region", { name: "Allocations" })).toHaveTextContent("GBR->PHL#1");
+  });
+
+  it("walks the steps in time with the replay and announces each one", async () => {
+    mockWidth(1280);
+    const user = userEvent.setup();
+    renderRoute("/transactions/new");
+    await routeOne(user);
+
+    // Nothing is marked before a replay starts; the steps are readable all the same.
+    expect(within(walkthrough()!).queryByRole("listitem", { current: "step" })).not.toBeInTheDocument();
+
+    await user.click(replay()!);
+    expect(globe()).toHaveAttribute("data-replay", "1");
+
+    const announced = () => within(walkthrough()!).getByRole("status").textContent;
+    const marked = () => within(walkthrough()!).getByRole("listitem", { current: "step" }).textContent;
+
+    // The control only says it is replaying once the scene's clock reports a frame, so a globe
+    // that never starts (no WebGL) leaves a usable button rather than a stuck one.
+    act(() => replayProgress!(0));
+    expect(replay()).toBeNull();
+    expect(screen.getByRole("button", { name: "Replaying\u2026" })).toBeDisabled();
+    expect(marked()).toContain("Source country \u2014 United Kingdom");
+    expect(announced()).toContain("Step 1 of 5");
+
+    act(() => replayProgress!(0.5));
+    expect(marked()).toContain("Cross-border bridge");
+    expect(announced()).toContain("Step 3 of 5");
+
+    act(() => replayProgress!(0.95));
+    expect(marked()).toContain("Destination country \u2014 Philippines");
+    expect(announced()).toContain("Step 5 of 5");
+
+    act(() => replayProgress!(1));
+    expect(within(walkthrough()!).queryByRole("listitem", { current: "step" })).not.toBeInTheDocument();
+    expect(announced()).toBe("");
+    expect(replay()).toBeInTheDocument(); // it can be played again
+  });
+
+  it("drops the replay under reduced motion, and keeps every step readable", async () => {
+    mockWidth(1280, true);
+    const user = userEvent.setup();
+    renderRoute("/transactions/new");
+    await routeOne(user);
+
+    expect(replay()).not.toBeInTheDocument();
+    expect(walkthrough()).toHaveTextContent("The animated replay is off because your system asks for reduced motion");
+    expect(within(walkthrough()!).getAllByRole("listitem")).toHaveLength(5);
   });
 });

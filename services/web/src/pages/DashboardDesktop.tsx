@@ -183,7 +183,7 @@ export function DashboardDesktop() {
                     </Button>
                   ) : (
                     <ButtonLink to="/transactions/new" variant="primary">
-                      New transaction
+                      Simulate a transfer
                     </ButtonLink>
                   )
                 }
