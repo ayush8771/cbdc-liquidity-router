@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- DESIGN PROTOTYPE ONLY. Not part of the app build: Vite's production build uses index.html alone.
+     Open it from the dev server at /prototype-compare.html. It reads the project's shared comparison fixture (copied verbatim
+     into the prototype), needs no sign-in and makes no API request. Nothing is ranked, scored or recommended. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Compare prototype — CBDC Liquidity Router</title>
+    <style>
+      /* DESIGN PROTOTYPE motion for Compare. Kept here, not in globals.css, so nothing shared changes.
+         Its language is the dealt hand and the shared scale: the policy columns are dealt onto the board one after another,
+         scale bars grow from zero on one common scale, and a row you hover or a column you point at is lit across the whole
+         board so the eye can follow it. Rows that don't differ fold away when asked. Only opacity, transform, clip-path and
+         row height (a grid row) animate. Every rule has a reduced-motion twin at the bottom. */
+      :root { --cp-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+      /* Columns are dealt in from above, one after another. */
+      .cp-deal { animation: cp-deal 560ms var(--cp-ease) backwards; animation-delay: calc(var(--col, 0) * 140ms); }
+      @keyframes cp-deal { from { opacity: 0; transform: translate3d(0, -18px, 0) scale(0.97); } to { opacity: 1; transform: none; } }
+      /* Scale bars grow from zero, column by column. */
+      .cp-grow { transform-origin: left; animation: cp-grow 900ms var(--cp-ease) backwards; animation-delay: calc(var(--col, 0) * 140ms + 300ms); }
+      @keyframes cp-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+      /* Rows that don't differ fold away (and back) by growing or shrinking their grid row. */
+      .cp-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 420ms var(--cp-ease), opacity 280ms var(--cp-ease); }
+      .cp-fold[data-hidden="true"] { grid-template-rows: 0fr; opacity: 0; }
+      .cp-fold > div { min-height: 0; overflow: hidden; }
+
+      /* The row and the column under the pointer are lit across the whole board. */
+      .cp-row:hover > div { background-color: rgb(var(--c-signal) / 0.045); }
+      .cp-board:has([data-col="0"]:hover) [data-col="0"],
+      .cp-board:has([data-col="1"]:hover) [data-col="1"],
+      .cp-board:has([data-col="2"]:hover) [data-col="2"] { background-color: rgb(var(--c-iris) / 0.07); }
+      .cp-cell, .cp-chip { transition: background-color 180ms var(--cp-ease), border-color 180ms var(--cp-ease), color 180ms var(--cp-ease); }
+
+      /* "No result" and "not provided": a hatched surface, so absence never looks like a zero. */
+      .cp-hatch { background-image: repeating-linear-gradient(135deg, rgb(var(--c-fog) / 0.28) 0 2px, transparent 2px 7px); }
+
+      @media (prefers-reduced-motion: reduce) {
+        .cp-deal, .cp-grow { animation: none; }
+        .cp-fold, .cp-cell, .cp-chip { transition: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/prototype/compare/main.tsx"></script>
+  </body>
+</html>

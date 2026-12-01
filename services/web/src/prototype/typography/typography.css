@@ -1,0 +1,67 @@
+/*
+ * PROTOTYPE TYPOGRAPHY: Satoshi (UI, headings, body) + JetBrains Mono (figures, IDs, timestamps, codes).
+ * Imported after globals.css and palette.css in each prototype's main.tsx; it overrides fonts only, never colours or layout.
+ * Files are the unmodified variable woff2s from the official Fontshare downloads; licences sit alongside in ./fonts.
+ *   Satoshi: ITF Free Font License. Self-hosting is allowed; putting the files in a public repo or on a public server is not.
+ *   JetBrains Mono: SIL OFL 1.1.
+ */
+@font-face {
+  font-family: "Satoshi";
+  src: url("./fonts/Satoshi-Variable.woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/JetBrainsMono-Variable.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+  /* Mono glyphs are wider than Satoshi's; 90% keeps figures in their existing column widths. */
+  size-adjust: 90%;
+}
+
+:root {
+  --font-ui: "Satoshi", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-ui);
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+/* Body: Satoshi runs slightly tight at 12–14px, so open it a touch for dense tables. */
+body {
+  letter-spacing: 0.005em;
+}
+
+/* Headings (formerly the Playfair serif): Satoshi Medium, tightened as size grows. */
+:root .font-serif-display {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+:root h1, :root h2, :root h3, :root h4 {
+  letter-spacing: -0.01em;
+}
+
+/* Figures, IDs, timestamps and codes: JetBrains Mono with slashed zero. */
+:root .font-mono,
+:root .tabular-nums,
+:root code,
+:root kbd,
+:root samp,
+:root time,
+:root input[inputmode="decimal"],
+:root input[inputmode="numeric"],
+:root input[type="number"] {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: 0;
+}
+
+/* Large mono figures read heavy at Satoshi's heading weight. */
+:root .font-serif-display.tabular-nums {
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}

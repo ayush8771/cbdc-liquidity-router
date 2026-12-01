@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- DESIGN PROTOTYPE ONLY. Not part of the app build: Vite's production build uses index.html alone.
+     Open it from the dev server at /prototype-dashboard.html. It reads local preview data and makes no API request. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Dashboard prototype — CBDC Liquidity Router</title>
+    <style>
+      /* DESIGN PROTOTYPE motion. Kept here (not in globals.css) so nothing shared changes.
+         Only opacity, transform and clip-path animate, so nothing reflows. Every rule has a
+         reduced-motion twin at the bottom that shows the finished state with no movement. */
+      :root { --pd-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+      /* Entrance: fade and rise, staggered by --i (70ms steps). Re-armed never: IntersectionObserver fires once. */
+      [data-reveal] { opacity: 0; transform: translate3d(0, 14px, 0); transition: opacity 560ms var(--pd-ease), transform 560ms var(--pd-ease); transition-delay: calc(var(--i, 0) * 70ms); }
+      [data-reveal][data-in="true"] { opacity: 1; transform: none; }
+
+      /* Bars fill left to right (clip, not width), then one soft sheen passes over them once. */
+      .pd-wipe { clip-path: inset(0 100% 0 0 round 4px); transition: clip-path 900ms var(--pd-ease); transition-delay: calc(var(--d, 0) * 90ms + 150ms); }
+      [data-in="true"] .pd-wipe { clip-path: inset(0 0 0 0 round 4px); }
+      .pd-sheen { position: relative; overflow: hidden; border-radius: 4px; }
+      .pd-sheen::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 28%; pointer-events: none; transform: translateX(-130%); background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.22), transparent); }
+      [data-in="true"] .pd-sheen::after { animation: pd-sheen 1100ms var(--pd-ease) calc(var(--d, 0) * 90ms + 1000ms) 1 both; }
+      @keyframes pd-sheen { from { transform: translateX(-130%); } to { transform: translateX(480%); } }
+
+      /* Flow connector draws downward, step by step. Completion bars grow from the left edge. */
+      .pd-draw { transform-origin: top; transform: scaleY(0); transition: transform 500ms var(--pd-ease); transition-delay: calc(var(--d, 0) * 220ms + 300ms); }
+      [data-in="true"] .pd-draw { transform: scaleY(1); }
+      .pd-fill { transform-origin: left; transform: scaleX(0); transition: transform 900ms var(--pd-ease); transition-delay: calc(var(--d, 0) * 90ms + 150ms); }
+      [data-in="true"] .pd-fill { transform: scaleX(1); }
+
+      /* Ledger rows: a cyan edge and a faint wash. Text never moves. */
+      .pd-row { transition: background-color 160ms var(--pd-ease), box-shadow 160ms var(--pd-ease); }
+      .pd-row:hover { background-color: rgb(var(--c-signal) / 0.05); box-shadow: inset 2px 0 0 rgb(var(--c-signal) / 0.7); }
+
+      /* Recent transactions: the row slides 3px; the outcome rail grows down into place, then widens on hover. */
+      .pd-tr td { transition: transform 180ms var(--pd-ease); }
+      .pd-tr:hover td { transform: translateX(3px); }
+      .pd-rail { position: absolute; inset: 0 auto 0 0; width: 3px; transform-origin: top; transform: scaleY(0); transition: transform 520ms var(--pd-ease), width 160ms var(--pd-ease); transition-delay: calc(var(--d, 0) * 80ms + 200ms), 0ms; }
+      [data-in="true"] .pd-rail { transform: scaleY(1); }
+      .pd-tr:hover .pd-rail { width: 5px; }
+
+      /* KPI cards: a tilt layer (pointer) around a flip layer (button / click). */
+      .pd-tilt { transform-style: preserve-3d; transform: perspective(1000px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform 320ms var(--pd-ease); }
+      .pd-tilt[data-active="true"] { transition: transform 90ms linear; }
+      .pd-flip { display: grid; transform-style: preserve-3d; transition: transform 700ms var(--pd-ease); }
+      .pd-flip[data-flipped="true"] { transform: rotateY(180deg); }
+      .pd-face { grid-area: 1 / 1; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
+      .pd-face-back { transform: rotateY(180deg); }
+      .pd-spec { opacity: 0; transition: opacity 220ms var(--pd-ease); background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), rgb(var(--c-signal) / 0.10), transparent 70%); }
+      .pd-tilt[data-active="true"] .pd-spec { opacity: 1; }
+
+      @media (prefers-reduced-motion: reduce) {
+        [data-reveal] { opacity: 1; transform: none; transition: none; }
+        .pd-wipe { clip-path: none; transition: none; }
+        .pd-sheen::after { display: none; }
+        .pd-draw, .pd-fill, .pd-rail { transform: none; transition: none; }
+        .pd-tr td, .pd-tr:hover td { transform: none; transition: none; }
+        .pd-tilt, .pd-flip, .pd-flip[data-flipped="true"] { transform: none !important; transition: none; }
+        .pd-face-back { transform: none; }
+        /* No rotation: the two faces overlap and the hidden one is simply not shown. */
+        .pd-flip .pd-face-back, .pd-flip[data-flipped="true"] .pd-face-front { visibility: hidden; }
+        .pd-flip[data-flipped="true"] .pd-face-back { visibility: visible; }
+        .pd-spec { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/prototype/dashboard/main.tsx"></script>
+  </body>
+</html>

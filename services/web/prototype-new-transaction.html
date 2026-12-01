@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- DESIGN PROTOTYPE ONLY. Not part of the app build: Vite's production build uses index.html alone.
+     Open it from the dev server at /prototype-new-transaction.html. It reads local preview data, needs no sign-in,
+     makes no API request and cannot submit a transaction. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>New transaction prototype — CBDC Liquidity Router</title>
+    <style>
+      /* DESIGN PROTOTYPE motion for New Transaction. Kept here, not in globals.css, so nothing shared changes.
+         Its language is depth and direction (perspective, orbits, paths, stages), not the dashboard's counts and flips.
+         Every animation has a reduced-motion twin at the bottom; ambient motion also has a visible pause control. */
+      :root { --nt-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+      /* ---- Route stage: orbit rings. A ring is tilted onto a plane by its wrapper and spun about its own axis. ---- */
+      .nt-stage { perspective: 1100px; perspective-origin: 50% 38%; }
+      .nt-scene { transform-style: preserve-3d; transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg)); transition: transform 420ms var(--nt-ease); }
+      .nt-kick { transform-style: preserve-3d; }
+      .nt-ring-wrap { position: absolute; transform-style: preserve-3d; transform: translate(-50%, -50%) rotateX(var(--rx, 72deg)) scale(var(--rs, 1)); transition: transform 900ms var(--nt-ease), opacity 600ms var(--nt-ease); }
+      .nt-ring { position: relative; width: 100%; aspect-ratio: 1; border-radius: 9999px; border: 1px solid var(--rc, rgb(var(--c-signal) / 0.32)); }
+      .nt-ring.dashed { border-style: dashed; }
+      @keyframes nt-spin { to { transform: rotate(360deg); } }
+      .nt-spin { animation: nt-spin var(--spin, 72s) linear infinite; }
+      [data-paused="true"] .nt-spin { animation-play-state: paused; }
+      .nt-sat { position: absolute; left: 50%; top: -5px; width: 10px; height: 10px; margin-left: -5px; border-radius: 9999px; background: var(--rc2, rgb(var(--c-signal))); box-shadow: 0 0 0 3px rgb(var(--c-obsidian) / 0.6), 0 0 14px 2px var(--rc2, rgb(var(--c-signal))); }
+      .nt-floor { aspect-ratio: 2 / 1; background-image: linear-gradient(rgb(var(--c-signal) / 0.12) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--c-signal) / 0.12) 1px, transparent 1px); background-size: 46px 46px; -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 15%, transparent 72%); mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 15%, transparent 72%); }
+      .nt-stage[data-armed="true"] .nt-ring-wrap { --rs: 0.9; }
+
+      /* Route path draws from the source when the corridor changes; nodes announce themselves once. */
+      @keyframes nt-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+      .nt-draw { stroke-dasharray: 1; stroke-dashoffset: 0; animation: nt-draw 1100ms var(--nt-ease) both; }
+      @keyframes nt-node-ping { from { transform: scale(0.6); opacity: 0.7; } to { transform: scale(2.3); opacity: 0; } }
+      .nt-node-ping { animation: nt-node-ping 900ms var(--nt-ease) 1 both; transform-origin: center; transform-box: fill-box; }
+      @keyframes nt-label-in { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: none; } }
+      .nt-label-in { animation: nt-label-in 520ms var(--nt-ease) both; }
+      .nt-lane { transition: stroke-opacity 260ms var(--nt-ease), stroke-width 260ms var(--nt-ease); }
+
+      /* ---- Journey ---- */
+      .nt-track-fill { transform-origin: left; transition: transform 800ms var(--nt-ease); }
+      @keyframes nt-ping { from { box-shadow: 0 0 0 0 rgb(var(--c-signal) / 0.45); } to { box-shadow: 0 0 0 14px rgb(var(--c-signal) / 0); } }
+      .nt-ping { animation: nt-ping 1000ms var(--nt-ease) 1; }
+      /* A stage arrives from depth, on the side it came from. */
+      @keyframes nt-in-fwd { from { opacity: 0; transform: perspective(1000px) translate3d(44px, 0, -40px) rotateY(-9deg); } to { opacity: 1; transform: none; } }
+      @keyframes nt-in-back { from { opacity: 0; transform: perspective(1000px) translate3d(-44px, 0, -40px) rotateY(9deg); } to { opacity: 1; transform: none; } }
+      .nt-panel[data-dir="fwd"] { animation: nt-in-fwd 560ms var(--nt-ease) both; }
+      .nt-panel[data-dir="back"] { animation: nt-in-back 560ms var(--nt-ease) both; }
+      /* Fields slide in from the left, one after another. */
+      @keyframes nt-field-in { from { opacity: 0; transform: translate3d(-16px, 0, 0); } to { opacity: 1; transform: none; } }
+      .nt-stagger > * { animation: nt-field-in 480ms var(--nt-ease) both; animation-delay: calc(var(--k, 0) * 65ms + 120ms); }
+
+      /* ---- Active field: halo, a sweeping rule under the label, and the label turns cyan. ---- */
+      .nt-field label { position: relative; padding-bottom: 6px; font-weight: 600; letter-spacing: 0.005em; }
+      .nt-field label::after { content: ""; position: absolute; left: 0; right: 0; bottom: 1px; height: 1px; transform: scaleX(0); transform-origin: left; background: linear-gradient(90deg, rgb(var(--c-signal)), rgb(var(--c-iris)), transparent); transition: transform 420ms var(--nt-ease); }
+      .nt-field:focus-within label::after { transform: scaleX(1); }
+      .nt-field:focus-within label { color: rgb(var(--c-signal)); }
+      .nt-field label { transition: color 200ms var(--nt-ease); }
+      .nt-ctl { transition: border-color 200ms var(--nt-ease), box-shadow 260ms var(--nt-ease), background-color 200ms var(--nt-ease); }
+      .nt-field:focus-within .nt-ctl { border-color: rgb(var(--c-signal)); box-shadow: 0 0 0 4px rgb(var(--c-signal) / 0.10); background-color: rgb(var(--c-carbon)); }
+
+      /* ---- Corridor tickets ---- */
+      .nt-ticket { transition: transform 360ms var(--nt-ease), border-color 200ms, background-color 200ms, box-shadow 300ms; }
+      .nt-ticket:hover { transform: translate3d(0, -2px, 0); }
+      .nt-ticket[data-on="true"] { transform: perspective(600px) translateZ(14px) rotateX(2deg); }
+      .nt-ticket:active { transform: scale(0.985); }
+
+      /* ---- Policy deck: layered cards in perspective; the chosen one comes forward, the others fall back. ---- */
+      .nt-deck { perspective: 900px; perspective-origin: 50% 0%; }
+      /* Wallet-style stack: the chosen card sits in front at the bottom; the others fall back above it, smaller and tilted, each showing its header strip. */
+      .nt-card { top: 0; transform-origin: 50% 0%; transform: translate3d(0, calc(var(--top) * 1px), calc(var(--abs) * -90px)) rotateX(calc(var(--abs) * -4deg)) scale(calc(1 - var(--abs) * 0.06)); transition: transform 760ms var(--nt-ease), opacity 450ms var(--nt-ease), filter 450ms var(--nt-ease), border-color 250ms, box-shadow 450ms; }
+      .nt-card:focus-within { outline: none; }
+
+      /* ---- Review: the summary unfolds downward, row by row. ---- */
+      @keyframes nt-unfold { from { opacity: 0; transform: perspective(900px) rotateX(-65deg); } to { opacity: 1; transform: none; } }
+      .nt-unfold { transform-origin: top center; animation: nt-unfold 620ms var(--nt-ease) both; animation-delay: calc(var(--k, 0) * 80ms + 100ms); }
+      @keyframes nt-sweep { from { transform: translateX(-120%); } to { transform: translateX(220%); } }
+      .nt-send-sweep::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent); transform: translateX(-120%); }
+      .nt-send:hover .nt-send-sweep::after { animation: nt-sweep 900ms var(--nt-ease) 1; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .nt-scene, .nt-ring-wrap, .nt-card, .nt-ticket, .nt-track-fill { transition: none; }
+        .nt-spin, .nt-draw, .nt-node-ping, .nt-label-in, .nt-ping, .nt-unfold, .nt-stagger > *, .nt-panel[data-dir] { animation: none !important; }
+        .nt-scene { transform: none !important; }
+        .nt-send:hover .nt-send-sweep::after { animation: none; }
+        .nt-ticket:hover, .nt-ticket[data-on="true"] { transform: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/prototype/new-transaction/main.tsx"></script>
+  </body>
+</html>

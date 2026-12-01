@@ -25,8 +25,10 @@ export default {
         bone: rgb("bone"),
         "paper-white": rgb("paper-white"),
         black: rgb("black"),
-        copper: rgb("copper"),
+        copper: rgb("copper"), // champagne
         gilded: rgb("gilded"),
+        signal: rgb("signal"), // electric cyan: interactive, selected, focus
+        iris: rgb("iris"), // restrained violet: secondary series, informational
 
         // DESIGN.md "Surfaces"
         surface: {
@@ -49,7 +51,24 @@ export default {
           subtle: rgb("steel"), // placeholders; on Obsidian/Onyx only
           disabled: rgb("ash"),
         },
-        accent: rgb("copper"),
+        // shadcn/ui semantic colours. The values are set only in src/prototype/shared/shadcn-theme.css, as
+        // "R G B" channels like tokens.css. `accent` falls back to copper so that the app's existing
+        // text-accent is unchanged wherever that stylesheet is not loaded.
+        accent: {
+          DEFAULT: "rgb(var(--accent, var(--c-copper)) / <alpha-value>)",
+          foreground: "rgb(var(--accent-foreground) / <alpha-value>)",
+        },
+        border: "rgb(var(--border) / <alpha-value>)",
+        input: "rgb(var(--input) / <alpha-value>)",
+        ring: "rgb(var(--ring) / <alpha-value>)",
+        background: "rgb(var(--background) / <alpha-value>)",
+        foreground: "rgb(var(--foreground) / <alpha-value>)",
+        primary: { DEFAULT: "rgb(var(--primary) / <alpha-value>)", foreground: "rgb(var(--primary-foreground) / <alpha-value>)" },
+        secondary: { DEFAULT: "rgb(var(--secondary) / <alpha-value>)", foreground: "rgb(var(--secondary-foreground) / <alpha-value>)" },
+        destructive: { DEFAULT: "rgb(var(--destructive) / <alpha-value>)", foreground: "rgb(var(--destructive-foreground) / <alpha-value>)" },
+        muted: { DEFAULT: "rgb(var(--muted) / <alpha-value>)", foreground: "rgb(var(--muted-foreground) / <alpha-value>)" },
+        popover: { DEFAULT: "rgb(var(--popover) / <alpha-value>)", foreground: "rgb(var(--popover-foreground) / <alpha-value>)" },
+        card: { DEFAULT: "rgb(var(--card) / <alpha-value>)", foreground: "rgb(var(--card-foreground) / <alpha-value>)" },
         "chart-mark": rgb("chart-mark"), // single-series bars only
         status: {
           success: rgb("success"),
@@ -79,6 +98,7 @@ export default {
       },
       borderRadius: {
         card: "var(--radius-cards)",
+        hero: "var(--radius-hero)",
         pill: "var(--radius-full)",
         indicator: "var(--radius-nav)",
       },
@@ -96,6 +116,22 @@ export default {
       },
       boxShadow: {
         subtle: "var(--shadow-subtle)",
+        glow: "var(--shadow-glow)",
+      },
+      // A bar grows from its left edge once, when it first appears. Reduced motion collapses it (globals.css).
+      keyframes: {
+        "bar-grow": { from: { transform: "scaleX(0)" }, to: { transform: "scaleX(1)" } },
+      },
+      animation: {
+        "bar-grow": "bar-grow var(--dur-reveal) var(--ease-command) both",
+      },
+      transitionTimingFunction: {
+        command: "var(--ease-command)",
+      },
+      transitionDuration: {
+        hover: "var(--dur-hover)",
+        panel: "var(--dur-panel)",
+        reveal: "var(--dur-reveal)",
       },
     },
   },

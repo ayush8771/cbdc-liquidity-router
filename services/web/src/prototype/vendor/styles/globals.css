@@ -1,0 +1,101 @@
+@import "./tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* A faint cyan and violet glow at the top of the canvas; the solid canvas colour sits underneath. */
+  body {
+    @apply bg-surface-void font-sans text-body-xs text-ink-body antialiased;
+    min-height: 100vh;
+    background-image:
+      radial-gradient(ellipse 70% 40% at 50% -5%, rgb(var(--c-signal) / 0.07), transparent 70%),
+      radial-gradient(ellipse 45% 30% at 100% 0%, rgb(var(--c-iris) / 0.06), transparent 70%);
+    background-repeat: no-repeat;
+  }
+
+  /* Tabular numerals for every figure, rate and amount. */
+  body {
+    font-variant-numeric: tabular-nums;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply text-ink-primary;
+  }
+
+  ::selection {
+    @apply bg-signal/25 text-paper-white;
+  }
+
+  /* One visible focus style everywhere: a 2px signal-cyan ring with an Obsidian gap. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-signal ring-offset-2 ring-offset-obsidian;
+  }
+
+  /* Transitions are removed outright (0s, not "very short"): a 0.01ms transition still starts from the old
+     value, so a focus ring read in the same frame was missing. Animations keep a near-zero duration so
+     `animationend` still fires; looping ones must opt out with motion-reduce:animate-none. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0s !important;
+      transition-delay: 0s !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* Serif display text: only at 28px and above (design rule). */
+  .font-serif-display {
+    @apply font-display font-normal;
+  }
+
+  /* DESIGN.md "Category Eyebrow": 13px Inter 600, -0.02em. Fog for section
+     types; Copper only for category labels. */
+  .eyebrow {
+    @apply text-eyebrow font-semibold text-ink-muted;
+  }
+
+  .eyebrow-category {
+    @apply text-eyebrow font-semibold text-accent;
+  }
+
+  /* Glass surface: the card colour at partial opacity over a blur. Use on the
+     shell and top-level cards only, never nested or on table rows. Falls back
+     to the solid card colour where blur is unsupported or transparency is reduced. */
+  .glass {
+    @apply border border-line-subtle bg-surface-card;
+    box-shadow: inset 0 1px 0 rgb(var(--c-paper-white) / 0.05);
+  }
+
+  @supports (backdrop-filter: blur(1px)) {
+    .glass {
+      background-color: rgb(var(--c-onyx) / var(--glass-alpha));
+      -webkit-backdrop-filter: blur(var(--glass-blur));
+      backdrop-filter: blur(var(--glass-blur));
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .glass {
+      background-color: rgb(var(--c-onyx));
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-pill focus:bg-paper-white focus:px-5 focus:py-2.5 focus:text-ui focus:font-medium focus:text-black;
+  }
+}

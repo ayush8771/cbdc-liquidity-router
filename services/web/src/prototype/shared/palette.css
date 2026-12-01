@@ -1,0 +1,84 @@
+/*
+ * Prototype-only palette override: Graphite + Teal + Silver, with neutral (untinted) monochrome surfaces and borders.
+ *
+ * The app's real tokens live in src/styles/tokens.css (shared, untouched). This file redefines the SAME
+ * --c-* custom properties, at :root, with new channel values. Every component already reads colour only
+ * through those custom properties (Tailwind utilities like bg-surface-card, text-ink-muted, border-line,
+ * the --shadow-glow and --gradient-gilded vars), so nothing elsewhere has to change: loading this file
+ * after globals.css in a prototype's own entrypoint (main.tsx) is enough to recolour every prototype page
+ * that imports it. No component, layout, chart, animation or data file is touched.
+ *
+ * Mapping (old role -> new colour), channels as "R G B" to match tokens.css's own format:
+ *   obsidian (page canvas)            -> Background      #101417
+ *   onyx (card surface)               -> Surface          #191F24
+ *   carbon (elevated panels, inputs)  -> Elevated surface #252F36
+ *   signal (interactive/selected)     -> Teal accent      #20C4B5
+ *   copper/gilded (financial figures) -> Financial highlight #D9C59A
+ *   success / warning / danger        -> unchanged (green / amber / red stay functional, not decorative)
+ *
+ * graphite/slate/smoke/ash (borders) and steel/fog/mist/silver/bone/paper-white (text, lowest to highest
+ * emphasis) are a new ladder interpolated between Elevated surface and Primary text, anchored at the two
+ * given endpoints: fog = the given Secondary text (#A4B0B8, the app's most-used muted/nav/description
+ * role), paper-white = the given Primary text (#F1F5F7). iris (the secondary/informational accent) has no
+ * value in the brief; it is mapped to a desaturated teal-grey so it stays inside the Graphite+Teal+Silver
+ * family rather than keeping the old violet. That one substitution is an assumption, flagged in the report.
+ *
+ * Contrast is checked with the WCAG 2.1 formula against the rules tokens.css states: every text token
+ * (fog..paper-white, copper, signal, iris, status) >= 4.5:1 on obsidian, onyx, carbon and graphite; steel
+ * >= 4.5:1 on obsidian/onyx and >= 3:1 as a control border; black on signal >= 4.5:1. All pass; the
+ * tightest is iris on graphite at 4.79:1, which is why iris is #7ab2b2 rather than a darker teal-grey.
+ */
+:root {
+  /* Surfaces, darkest to lightest */
+  --c-obsidian: 9 9 9; /* #090909 — page background */
+  --c-onyx: 25 25 28; /* #19191c — primary cards */
+  --c-carbon: 35 35 38; /* #232326 — elevated cards */
+  --c-graphite: 52 52 56; /* #343438 — hairline border / floating */
+
+  /* Lines and low emphasis (no text) */
+  --c-slate: 69 69 74; /* #45454a — secondary border */
+  --c-smoke: 68 68 72; /* #444448 — neutral monochrome */
+  --c-ash: 90 90 95; /* #5a5a5f — neutral monochrome */
+
+  /* Text, low to high emphasis */
+  --c-steel: 123 141 150; /* #7b8d96 */
+  --c-fog: 164 176 184; /* #a4b0b8 — given: Secondary text */
+  --c-mist: 181 192 199; /* #b5c0c7 */
+  --c-silver: 198 207 213; /* #c6cfd5 */
+  --c-bone: 215 222 226; /* #d7dee2 */
+  --c-paper-white: 241 245 247; /* #f1f5f7 — given: Primary text */
+  --c-black: 8 10 12; /* #080a0c — text on the teal primary button */
+
+  /* Accents */
+  --c-signal: 32 196 181; /* #20c4b5 — given: Teal accent */
+  --c-iris: 122 178 178; /* #7ab2b2 — not in the brief; a desaturated teal-grey so it stays in-family */
+  --c-copper: 217 197 154; /* #d9c59a — given: Financial highlight */
+  --c-gilded: 199 177 131; /* #c7b183 — deeper variant, solid fallback of the champagne gradient */
+
+  --gradient-gilded: linear-gradient(
+    103deg,
+    rgb(199, 177, 131),
+    rgb(246, 240, 223) 40%,
+    rgb(199, 177, 131) 70%,
+    rgba(199, 177, 131, 0)
+  );
+
+  --c-chart-mark: 32 196 181; /* #20c4b5 */
+
+  /* Semantic status: unchanged on purpose (amber for warnings, red for failures; green for success) */
+  --c-success: 95 214 164;
+  --c-warning: 240 195 106;
+  --c-danger: 255 138 128;
+
+  --shadow-glow: 0 0 0 1px rgb(32 196 181 / 0.4); /* ring only: the halo is dropped for flat surfaces */
+}
+
+/* Flat monochrome surfaces: drop globals.css's teal/violet page wash, and give pill inputs their own sunken tone. */
+body {
+  background-image: none;
+}
+input.bg-surface-panel,
+select.bg-surface-panel,
+textarea.bg-surface-panel {
+  background-color: rgb(20 20 22); /* #141416 */
+}

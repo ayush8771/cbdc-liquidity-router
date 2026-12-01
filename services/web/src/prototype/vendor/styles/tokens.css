@@ -1,0 +1,103 @@
+/*
+ * Design tokens — "Global Financial Infrastructure Command Centre".
+ * A midnight/navy foundation with three accents:
+ *   - signal (electric cyan): interactive, selected, active route, focus. The only glowing colour.
+ *   - iris (restrained violet): secondary data series and informational chips. Never interaction.
+ *   - champagne (--c-copper, --c-gilded): key financial figures and category labels.
+ * Status colours (success, warning, danger) are functional only, never decoration.
+ *
+ * Token NAMES are kept from the earlier palette (obsidian, onyx, ... copper,
+ * gilded) so every component restyles through its semantic utilities
+ * (bg-surface-card, text-ink-muted, ...). Components never use raw hex values.
+ * Colours are stored as RGB channels so Tailwind opacity modifiers work
+ * (bg-surface-card/70), hence --c-* rather than hex.
+ *
+ * Contrast is checked by a script, not assumed. Rules the palette follows:
+ *   - text tokens (paper-white .. fog, copper, signal, iris, status) are >= 4.5:1 on every surface;
+ *   - steel is >= 4.5:1 on Obsidian/Onyx only (placeholders) and >= 3:1 as the control border;
+ *   - ash and smoke never carry text; graphite and slate are hairlines only.
+ */
+:root {
+  /* Surfaces, darkest to lightest */
+  --c-obsidian: 5 9 18; /* #050912  page canvas */
+  --c-onyx: 10 18 36; /* #0a1224  card surface (drawn as glass where used) */
+  --c-carbon: 15 26 49; /* #0f1a31  elevated panels, input backgrounds */
+  --c-graphite: 22 35 63; /* #16233f  hairline borders, dividers, icon wells */
+
+  /* Lines and low emphasis (no text) */
+  --c-slate: 42 58 94; /* #2a3a5e  secondary borders */
+  --c-smoke: 61 79 120; /* #3d4f78  tertiary borders */
+  --c-ash: 82 99 138; /* #52638a */
+
+  /* Text, low to high emphasis */
+  --c-steel: 118 131 165; /* #7683a5  placeholders (Obsidian/Onyx only), control border */
+  --c-fog: 140 152 184; /* #8c98b8  nav text, descriptions, helper text */
+  --c-mist: 170 181 208; /* #aab5d0  subdued body copy */
+  --c-silver: 195 205 228; /* #c3cde4  medium-emphasis text, hover on controls */
+  --c-bone: 213 220 238; /* #d5dcee  default body text */
+  --c-paper-white: 244 247 255; /* #f4f7ff  headings, primary action, active nav */
+  --c-black: 3 6 14; /* #03060e  text on the primary button */
+
+  /* Accents */
+  --c-signal: 53 208 255; /* #35d0ff  electric cyan */
+  --c-iris: 139 124 246; /* #8b7cf6  restrained violet */
+  --c-copper: 217 191 140; /* #d9bf8c  champagne: category labels and key figures */
+  --c-gilded: 185 157 99; /* #b99d63  solid fallback of the champagne gradient */
+
+  /* Champagne gradient: chart lines and financial data accents only. */
+  --gradient-gilded: linear-gradient(
+    103deg,
+    rgb(185, 157, 99),
+    rgb(247, 232, 200) 40%,
+    rgb(185, 157, 99) 70%,
+    rgba(185, 157, 99, 0)
+  );
+
+  /* Single-series chart mark: signal. A second series uses iris, and any chart
+     with more than two series also labels its series directly. */
+  --c-chart-mark: 53 208 255; /* #35d0ff */
+
+  /* Semantic status. Functional only; always shown with an icon and text. */
+  --c-success: 95 214 164; /* #5fd6a4 */
+  --c-warning: 240 195 106; /* #f0c36a */
+  --c-danger: 255 138 128; /* #ff8a80 */
+
+  /* Typography. Playfair Display for page titles and hero figures at 28px and
+     above; Inter for everything else (tabular numerals for figures). */
+  --font-display: "Playfair Display", "Times New Roman", serif;
+  --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* Display sizes shrink on small screens but never below 28px, the smallest
+     size at which the serif is allowed. */
+  --text-heading-sm: clamp(2rem, 1.55rem + 1.6vw, 2.75rem); /* 32 → 44 */
+  --text-heading: clamp(2.25rem, 1.6rem + 2.2vw, 3.25rem); /* 36 → 52 */
+  --text-heading-lg: clamp(2.5rem, 1.6rem + 3vw, 4rem); /* 40 → 64 */
+  --text-display: clamp(3rem, 1.75rem + 4.5vw, 5.5rem); /* 48 → 88 */
+
+  /* Layout. Content is at most 1360px wide; below that width nothing changes. */
+  --page-max-width: 1360px;
+  --card-padding: 24px;
+  --element-gap: 8px;
+  --sidebar-width: 15.5rem; /* 248px */
+
+  /* Border radius */
+  --radius-nav: 2px;
+  --radius-cards: 10px;
+  --radius-hero: 14px; /* large hero containers */
+  --radius-full: 9999px; /* tags, icons, inputs, buttons */
+
+  /* Elevation: a 1px ring for icon wells, plus one glow level for focus and
+     for selected or active items. Resting cards never glow. */
+  --shadow-subtle: rgba(255, 255, 255, 0.2) 0px 0px 0px 1px;
+  --shadow-glow: 0 0 0 1px rgb(53 208 255 / 0.4), 0 0 24px rgb(53 208 255 / 0.12);
+
+  /* Glass surfaces */
+  --glass-blur: 14px;
+  --glass-alpha: 0.72;
+
+  /* Motion. Collapsed to ~0 under prefers-reduced-motion (globals.css). */
+  --dur-hover: 120ms;
+  --dur-panel: 220ms;
+  --dur-reveal: 600ms;
+  --ease-command: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

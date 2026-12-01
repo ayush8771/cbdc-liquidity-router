@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- DESIGN PROTOTYPE ONLY. Not part of the app build: Vite's production build uses index.html alone.
+     Open it from the dev server at /prototype-history.html. It reads the app's local preview records, needs no sign-in
+     and makes no API request. Filters, page and page size live in the address, exactly as in the real History screen. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>History prototype — CBDC Liquidity Router</title>
+    <style>
+      /* DESIGN PROTOTYPE motion for History. Kept here, not in globals.css, so nothing shared changes.
+         Its language is the printed register: rows are "printed" line by line from the top, a scan line passes once over
+         a new result, and the row under the pointer or the keyboard is the one that stays lit. Only opacity, transform,
+         clip-path and the scan line's position animate. Every rule has a reduced-motion twin at the bottom. */
+      :root { --hs-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+      /* ---- A new result is printed row by row; the page turn gives the rows a small push in its direction. ---- */
+      /* `backwards`, not `both`: once printed, a row goes back to its own styles, so the lit-row dimming below can apply. */
+      .hs-row { animation: hs-print 480ms var(--hs-ease) backwards; animation-delay: calc(var(--i, 0) * 26ms); }
+      @keyframes hs-print { from { clip-path: inset(0 0 100% 0); opacity: 0; transform: translate3d(var(--dx, 0px), 0, 0); } to { clip-path: inset(0 0 0 0); opacity: 1; transform: none; } }
+      [data-dir="next"] .hs-row { --dx: 16px; }
+      [data-dir="prev"] .hs-row { --dx: -16px; }
+      .hs-sheet { position: relative; overflow: hidden; }
+      .hs-scan { position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 5; pointer-events: none; background: linear-gradient(90deg, transparent, rgb(var(--c-signal) / 0.9), transparent); box-shadow: 0 0 22px 5px rgb(var(--c-signal) / 0.22); animation: hs-scan 1000ms var(--hs-ease) both; }
+      @keyframes hs-scan { 0% { top: 0; opacity: 0; } 12% { opacity: 1; } 85% { opacity: 0.8; } 100% { top: 100%; opacity: 0; } }
+
+      /* ---- The row that is in use stays lit; the others step back. Pointer and keyboard alike. ---- */
+      .hs-list .hs-row { transition: opacity 200ms var(--hs-ease), background-color 200ms var(--hs-ease), box-shadow 200ms var(--hs-ease); }
+      .hs-list:has(.hs-row:hover, .hs-row:focus-within) .hs-row:not(:hover, :focus-within) { opacity: 0.58; }
+      .hs-row:hover, .hs-row:focus-within { background-color: rgb(var(--c-signal) / 0.045); box-shadow: inset 3px 0 0 rgb(var(--c-signal)), inset 0 1px 0 rgb(var(--c-signal) / 0.15); }
+      .hs-go { transition: transform 220ms var(--hs-ease), color 160ms; }
+      .hs-row:hover .hs-go, .hs-row:focus-within .hs-go { transform: translateX(3px); color: rgb(var(--c-signal)); }
+
+      /* ---- Filters: chips settle into place; the active-filter chips arrive and leave with a small scale. ---- */
+      .hs-chip { transition: border-color 180ms var(--hs-ease), background-color 180ms var(--hs-ease), color 180ms var(--hs-ease), transform 220ms var(--hs-ease); }
+      .hs-chip:active { transform: scale(0.97); }
+      .hs-pop { animation: hs-pop 280ms var(--hs-ease) both; }
+      @keyframes hs-pop { from { opacity: 0; transform: scale(0.88); } to { opacity: 1; transform: none; } }
+
+      /* ---- Loading: skeleton rows with a slow sheen. ---- */
+      .hs-skel { background: linear-gradient(90deg, rgb(var(--c-graphite) / 0.45), rgb(var(--c-slate) / 0.55), rgb(var(--c-graphite) / 0.45)); background-size: 220% 100%; animation: hs-shimmer 1.8s linear infinite; }
+      @keyframes hs-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+
+      /* ---- The register grid: five columns of paired facts, in the order of the record. ---- */
+      .hs-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, 1fr) 4.5rem; column-gap: 1.25rem; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .hs-row, .hs-pop { animation: none !important; clip-path: none; opacity: 1; transform: none; }
+        .hs-scan { display: none; }
+        .hs-skel { animation: none; }
+        .hs-list .hs-row, .hs-chip, .hs-go { transition: none; }
+        .hs-row:hover .hs-go, .hs-row:focus-within .hs-go { transform: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/prototype/history/main.tsx"></script>
+  </body>
+</html>

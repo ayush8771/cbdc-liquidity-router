@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- DESIGN PROTOTYPE ONLY. Not part of the app build: Vite's production build uses index.html alone.
+     Open it from the dev server at /prototype-transaction-details.html. It reads the app's local preview records, needs no
+     sign-in, makes no API request and has no transaction action. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Transaction details prototype — CBDC Liquidity Router</title>
+    <style>
+      /* DESIGN PROTOTYPE motion for Transaction details. Kept here, not in globals.css, so nothing shared changes.
+         Its language is the ledger and the trace: lines that draw, rows that wipe in from the left, panels that fold open,
+         flow that runs along a path. Only opacity, transform, clip-path and stroke-dashoffset animate. Every rule has a
+         reduced-motion twin at the bottom that shows the finished state with no movement. */
+      :root { --td-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+      /* ---- Lifecycle timeline: tied to the scroll. A stage appears and draws its mark when the reading line reaches it. ---- */
+      /* Stages are readable the moment the page renders. Text must never wait on a scroll observer:
+         find-in-page, a failed IntersectionObserver and assistive tech all read the record at rest.
+         The lifecycle still animates as each stage is reached, through the spine fill and the status
+         marks below, which carry no content. */
+      .td-stage { opacity: 1; transform: none; }
+      /* Status marks draw their ring, then their glyph, like a pen stroke. */
+      .td-ring, .td-glyph { stroke-dasharray: 1; stroke-dashoffset: 1; }
+      [data-reached="true"] .td-ring, [data-play="true"] .td-ring { animation: td-draw 600ms var(--td-ease) 80ms both; }
+      [data-reached="true"] .td-glyph, [data-play="true"] .td-glyph { animation: td-draw 420ms var(--td-ease) 420ms both; }
+      @keyframes td-draw { to { stroke-dashoffset: 0; } }
+      /* A stage that stopped the journey, or ended it in part, answers once with a soft ripple. */
+      .td-ripple { opacity: 0; }
+      [data-reached="true"] .td-ripple, [data-play="true"] .td-ripple { animation: td-ripple 1400ms var(--td-ease) 700ms both; }
+      @keyframes td-ripple { from { transform: scale(0.7); opacity: 0.55; } to { transform: scale(1.9); opacity: 0; } }
+
+      /* ---- Expandable stage cards: the panel folds open by growing its row, with no jump. ---- */
+      .td-acc { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 380ms var(--td-ease); }
+      .td-acc[data-open="true"] { grid-template-rows: 1fr; }
+      .td-acc > div { min-height: 0; overflow: hidden; }
+      .td-acc-inner { opacity: 0; transform: translate3d(0, -6px, 0); transition: opacity 260ms var(--td-ease), transform 380ms var(--td-ease); }
+      .td-acc[data-open="true"] .td-acc-inner { opacity: 1; transform: none; transition-delay: 90ms; }
+      .td-chevron { transition: transform 320ms var(--td-ease); }
+      [aria-expanded="true"] .td-chevron { transform: rotate(180deg); }
+
+      /* ---- Metadata: each row is revealed by a wipe from the left, in order. ---- */
+      .td-wipe { animation: td-wipe 520ms var(--td-ease) both paused; animation-delay: calc(var(--k, 0) * 70ms + 200ms); }
+      [data-play="true"] .td-wipe, .td-wipe[data-now="true"] { animation-play-state: running; }
+      @keyframes td-wipe { from { clip-path: inset(0 100% 0 0); opacity: 0.2; } to { clip-path: inset(0 0 0 0); opacity: 1; } }
+      /* The outcome seal is pressed once, like a stamp. */
+      .td-stamp { animation: td-stamp 700ms var(--td-ease) 250ms both; }
+      @keyframes td-stamp { 0% { transform: scale(1.35); opacity: 0; } 55% { transform: scale(0.97); opacity: 1; } 100% { transform: scale(1); } }
+      @keyframes td-sheen { from { transform: translateX(-120%); } to { transform: translateX(260%); } }
+      .td-sheen::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; pointer-events: none; transform: translateX(-120%); background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.18), transparent); animation: td-sheen 1200ms var(--td-ease) 700ms 1 both; }
+
+      /* ---- Route journey: lanes draw in, then a thin dashed flow runs source to destination. ---- */
+      .td-lane { stroke-dasharray: 1; stroke-dashoffset: 1; animation: td-draw 900ms var(--td-ease) both; animation-delay: calc(var(--d, 0) * 140ms + 200ms); }
+      .td-flow { animation: td-flow 2.2s linear infinite; }
+      @keyframes td-flow { to { stroke-dashoffset: -24; } }
+      [data-paused="true"] .td-flow { animation-play-state: paused; }
+      .td-node { animation: td-pop 520ms var(--td-ease) both; }
+      @keyframes td-pop { from { opacity: 0; scale: 0.85; } to { opacity: 1; scale: 1; } }
+
+      @media (prefers-reduced-motion: reduce) {
+        .td-stage, .td-ring, .td-glyph, .td-lane, .td-wipe, .td-stamp, .td-node { animation: none !important; transition: none; opacity: 1; transform: none; stroke-dashoffset: 0; clip-path: none; }
+        .td-ripple, .td-sheen::after, .td-flow { animation: none !important; display: none; }
+        .td-acc, .td-acc-inner, .td-chevron { transition: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/prototype/transaction-details/main.tsx"></script>
+  </body>
+</html>

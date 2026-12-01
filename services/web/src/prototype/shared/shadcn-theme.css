@@ -1,0 +1,27 @@
+/*
+ * Prototype-only shadcn/ui theme. Loaded by the seven prototype entrypoints after palette.css, never by the app.
+ * Each shadcn variable points at an approved palette token (palette.css / tokens.css), as "R G B" channels so
+ * the Tailwind colours in tailwind.config.ts can apply opacity. No new colours are introduced.
+ */
+:root {
+  --background: var(--c-obsidian);
+  --foreground: var(--c-bone);
+  --card: var(--c-onyx);
+  --card-foreground: var(--c-bone);
+  --popover: var(--c-carbon);
+  --popover-foreground: var(--c-bone);
+  --primary: var(--c-signal);
+  --primary-foreground: var(--c-black);
+  --secondary: var(--c-carbon);
+  --secondary-foreground: var(--c-paper-white);
+  --muted: var(--c-carbon);
+  --muted-foreground: var(--c-fog);
+  --accent: var(--c-graphite); /* shadcn hover surface; prototype copper is written text-copper */
+  --accent-foreground: var(--c-paper-white);
+  --destructive: var(--c-danger);
+  --destructive-foreground: var(--c-black);
+  --border: var(--c-graphite);
+  --input: var(--c-slate);
+  --ring: var(--c-signal);
+  --radius: var(--radius-cards);
+}
