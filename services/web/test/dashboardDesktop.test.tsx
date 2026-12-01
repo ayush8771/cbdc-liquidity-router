@@ -122,10 +122,21 @@ describe("DashboardPage at 1024px and above", () => {
     expect(screen.getByText(/it is the denominator of the completion rate and of every mean/)).toBeInTheDocument();
   });
 
-  it("tells people on narrower desktop widths that the policy table scrolls sideways", () => {
+  it("shows every policy column at 1024px, with no sideways scroll to find them", () => {
     mockWidth(1024);
     renderRoute("/");
-    expect(screen.getByText("Scroll sideways to see every column.")).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Metrics by policy" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Policy",
+      "Requests",
+      "Allowed routed",
+      "Completion rate",
+      "Mean fee cost",
+      "Mean reward",
+      "Mean latency",
+      "Mean risk",
+    ]);
+    expect(screen.queryByText(/Scroll sideways/)).not.toBeInTheDocument();
   });
 
   it("shows a dash for every mean in the preview, because the preview data has none", () => {

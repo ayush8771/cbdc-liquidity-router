@@ -41,6 +41,23 @@ function Unavailable() {
 const orUnavailable = (text: string | null): ReactNode => (text === null ? <Unavailable /> : text);
 const rate = (value: number | null): ReactNode => orUnavailable(value === null ? null : formatPercent(value));
 
+/**
+ * A two-line column header: a small qualifier over the name. Eight single-line
+ * headers do not fit the card between 1024 and 1279px, where the four means
+ * were clipped behind a sideways scroll; stacking the qualifier keeps every
+ * word and roughly halves the width the four of them need. The accessible name
+ * is unchanged: the space between the two spans keeps the header's text
+ * content "Allowed routed", "Mean fee cost" and so on.
+ */
+function StackedHeader({ over, children }: { over: string; children: ReactNode }) {
+  return (
+    <>
+      <span className="block text-meta font-normal text-ink-muted/80">{over}</span>{" "}
+      <span className="block">{children}</span>
+    </>
+  );
+}
+
 const policyColumns: TableColumn<PolicySummary>[] = [
   {
     key: "policy",
@@ -48,12 +65,42 @@ const policyColumns: TableColumn<PolicySummary>[] = [
     cell: (p) => <PolicyCell policy={p.policy} tier={TIER[p.policy] ?? null} />,
   },
   { key: "count", header: "Requests", numeric: true, cell: (p) => formatCount(p.count) },
-  { key: "allowed", header: "Allowed routed", numeric: true, cell: (p) => formatCount(p.allowedRouted) },
-  { key: "completion", header: "Completion rate", numeric: true, cell: (p) => rate(p.completionRate) },
-  { key: "fee", header: "Mean fee cost", numeric: true, cell: (p) => orUnavailable(formatMeanFeeCostPct(p.meanFeeCostPct)) },
-  { key: "reward", header: "Mean reward", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanRewardAmountBased)) },
-  { key: "latency", header: "Mean latency", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanLatencyTerm)) },
-  { key: "risk", header: "Mean risk", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanRiskTerm)) },
+  {
+    key: "allowed",
+    header: <StackedHeader over="Allowed">routed</StackedHeader>,
+    numeric: true,
+    cell: (p) => formatCount(p.allowedRouted),
+  },
+  {
+    key: "completion",
+    header: <StackedHeader over="Completion">rate</StackedHeader>,
+    numeric: true,
+    cell: (p) => rate(p.completionRate),
+  },
+  {
+    key: "fee",
+    header: <StackedHeader over="Mean">fee cost</StackedHeader>,
+    numeric: true,
+    cell: (p) => orUnavailable(formatMeanFeeCostPct(p.meanFeeCostPct)),
+  },
+  {
+    key: "reward",
+    header: <StackedHeader over="Mean">reward</StackedHeader>,
+    numeric: true,
+    cell: (p) => orUnavailable(formatMean(p.meanRewardAmountBased)),
+  },
+  {
+    key: "latency",
+    header: <StackedHeader over="Mean">latency</StackedHeader>,
+    numeric: true,
+    cell: (p) => orUnavailable(formatMean(p.meanLatencyTerm)),
+  },
+  {
+    key: "risk",
+    header: <StackedHeader over="Mean">risk</StackedHeader>,
+    numeric: true,
+    cell: (p) => orUnavailable(formatMean(p.meanRiskTerm)),
+  },
 ];
 
 /**

@@ -38,23 +38,29 @@ function Description({ children }: { children: ReactNode }) {
 export function KpiGrid({ totals }: { totals: DashboardView["totals"] | null }) {
   return (
     <Card>
-      {/* One flat grid, so the tiles never nest into a half column: 2x2 on a
-          narrow screen, and a single row from 1280px, where the lead takes a
-          wider column and a rule separates it from the three outcomes. */}
-      <div className="grid grid-cols-1 gap-x-8 gap-y-7 sm:grid-cols-2 xl:grid-cols-[minmax(10rem,1fr)_repeat(3,minmax(0,1fr))]">
-        {totals ? (
-          <Stat
-            value={formatCount(totals[LEAD.key])}
-            label={LEAD.label}
-            meta={<Description>{LEAD.description}</Description>}
-          />
-        ) : (
-          <TileSkeleton lead />
-        )}
+      {/* One flat grid, so the tiles never nest into a half column. Below
+          1280px the lead spans the row above a rule and the three outcomes
+          share the row under it, which is what makes the 44px figure read as
+          the whole rather than as the largest of four. From 1280px all four
+          fit one row and the rule moves to the left of the outcomes. */}
+      <div className="grid grid-cols-1 gap-x-8 gap-y-7 sm:grid-cols-3 xl:grid-cols-[minmax(10rem,1fr)_repeat(3,minmax(0,1fr))]">
+        <div className="border-b border-line-subtle pb-7 sm:col-span-3 xl:col-span-1 xl:border-b-0 xl:pb-0">
+          {totals ? (
+            <Stat
+              value={formatCount(totals[LEAD.key])}
+              label={LEAD.label}
+              meta={<Description>{LEAD.description}</Description>}
+            />
+          ) : (
+            <TileSkeleton lead />
+          )}
+        </div>
 
         {OUTCOMES.map((tile, i) => {
           // The rule belongs to the first outcome, so it reads as "the whole,
           // then how it ended" without an extra wrapper element.
+          // Below 1280px the lead's own bottom rule already separates the two
+          // rows, so the left rule is added only once the four share a row.
           const divider = i === 0 ? "xl:border-l xl:border-line-subtle xl:pl-8" : undefined;
           return totals ? (
             <div key={tile.key} className={divider}>

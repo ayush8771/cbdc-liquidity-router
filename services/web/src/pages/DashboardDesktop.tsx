@@ -46,7 +46,7 @@ const RECENT_COUNT = 5;
  * instead of reading every card header. An `id` makes the label name the
  * section it heads; without one it is a label for the block that follows.
  */
-function SectionLabel({ id, children }: { id?: string; children: ReactNode }) {
+export function SectionLabel({ id, children }: { id?: string; children: ReactNode }) {
   // The page stacks on space-y-8. A label needs that full gap above it and half
   // of it below, or the rule floats between two cards instead of heading one.
   return (
@@ -275,8 +275,6 @@ export function DashboardDesktop() {
                   description="One row per policy that was requested in this window."
                   actions={<MandatoryLabel kind="placeholderWeights" />}
                 />
-                {/* The eight columns need the wider layout; below 1280px the table scrolls inside its card. */}
-                <p className="mb-3 text-meta text-ink-muted xl:hidden">Scroll sideways to see every column.</p>
                 <PolicyMetricsTable rows={summary.byPolicy} />
                 <div className="mt-5 space-y-2 border-t border-line-subtle pt-4 text-meta text-ink-muted">
                   <p>
@@ -300,12 +298,14 @@ export function DashboardDesktop() {
               <Card aria-label="Corridor metrics">
                 <CardHeader title="Corridor metrics" description="Routed decisions per corridor, with the completion denominator." />
                 <CorridorMetricsTable rows={summary.byCorridor} />
+                {/* The summary's own note. It belongs to the figures above it, so it
+                    sits in the card's footer like the policy table's, rather than as
+                    a loose line of page text between two cards. */}
+                <p className="mt-5 border-t border-line-subtle pt-4 text-meta text-ink-muted">
+                  <span className="font-medium text-ink-secondary">Note: </span>
+                  {summary.note}
+                </p>
               </Card>
-
-              <p className="text-meta text-ink-muted">
-                <span className="font-medium text-ink-secondary">Note: </span>
-                {summary.note}
-              </p>
             </>
           )}
 

@@ -29,13 +29,16 @@ const columns: TableColumn<TransactionRow>[] = [
       </span>
     ),
   },
-  { key: "corridor", header: "Corridor", cell: (r) => <Corridor corridor={r.corridor} /> },
+  { key: "corridor", header: "Corridor", className: "whitespace-nowrap", cell: (r) => <Corridor corridor={r.corridor} /> },
   { key: "amount", header: "Amount", numeric: true, cell: (r) => formatUsd(r.amountUsd) },
   { key: "status", header: "Status", cell: (r) => <OutcomeBadge outcome={r.outcome} /> },
   { key: "policy", header: "Policy", cell: (r) => <PolicyCell policy={r.policy} tier={r.policyTier} /> },
   {
     key: "created",
     header: "Created",
+    // One line: the table only renders from 1280px, where the column has room
+    // for it. It used to break "3 Nov 2026, 16:00 UTC" over three ragged lines.
+    className: "whitespace-nowrap",
     cell: (r) => <span className="text-ink-secondary">{formatDateTime(r.createdAt)}</span>,
   },
   {
@@ -62,19 +65,24 @@ type TransactionListProps = {
 };
 
 /**
- * Table from md up; stacked cards on small screens, where seven columns would
- * not fit. Every row leads to the transaction's detail page.
+ * Table from xl (1280px) up; stacked cards below, where seven columns do not
+ * fit. Measured at 1024px with the sidebar: the seven columns need more than
+ * the ~646px the card gives them, and the browser pays for it by starving the
+ * last column until "View" is clipped. Only the dashboard's recent list uses
+ * this component at desktop widths — the history page has its own table
+ * (HistoryTableDesktop) — so the cards are what 1024–1279px gets there, with
+ * every value the table shows. Every row leads to the transaction's detail page.
  */
 export function TransactionList({ rows, caption, empty }: TransactionListProps) {
   if (rows.length === 0 && empty) return <>{empty}</>;
 
   return (
     <>
-      <div className="hidden md:block">
+      <div className="hidden xl:block">
         <Table caption={caption} columns={columns} rows={rows} getRowKey={(r) => r.id} />
       </div>
 
-      <ul className="space-y-3 md:hidden" aria-label={caption}>
+      <ul className="space-y-3 xl:hidden" aria-label={caption}>
         {rows.map((r) => (
           <li key={r.id}>
             <Link

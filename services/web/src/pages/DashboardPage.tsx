@@ -17,7 +17,7 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 import { PREVIEW_DASHBOARD, PREVIEW_TRANSACTIONS } from "../preview/previewData";
 import { PreviewNotice } from "../preview/PreviewNotice";
 import { usePreviewState } from "../preview/usePreviewState";
-import { DashboardDesktop } from "./DashboardDesktop";
+import { DashboardDesktop, SectionLabel } from "./DashboardDesktop";
 
 // Recent activity is the history list, newest first (contract §3.3 default sort).
 const RECENT_COUNT = 5;
@@ -78,15 +78,18 @@ function NarrowDashboard() {
         </Card>
       ) : (
         <>
-          <section aria-labelledby="totals-heading" className="space-y-4">
-            <h2 id="totals-heading" className="sr-only">
-              Totals
-            </h2>
+          {/* The same movement as the desktop page: totals, activity, recent
+              rows. Without these the narrow page is an undifferentiated stack of
+              cards that all carry the same weight. */}
+          <section aria-labelledby="totals-heading" className="space-y-8">
+            <SectionLabel id="totals-heading">Totals</SectionLabel>
             {state === "loading" ? <LoadingState label="Loading dashboard" rows={0} /> : null}
             <KpiGrid totals={state === "loading" ? null : view.totals} />
           </section>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <SectionLabel>Activity</SectionLabel>
+
+          <div className="grid grid-cols-1 gap-4">
             <Card>
               <CardHeader title="Activity by corridor" description="Transactions per corridor." />
               {state === "loading" ? (
@@ -120,8 +123,16 @@ function NarrowDashboard() {
                   }))}
                 />
               )}
+              {/* What the completion rates in both cards above count. It used to
+                  trail the page as loose text, far from the figures it explains. */}
+              <p className="mt-5 border-t border-line-subtle pt-4 text-meta text-ink-muted">
+                Completion rates count only routed decisions that were allowed; rejected and failed transactions are
+                counted separately. What the per-group counts include is still being agreed in the API contract.
+              </p>
             </Card>
           </div>
+
+          <SectionLabel>Recent activity</SectionLabel>
 
           <Card>
             <CardHeader
@@ -140,10 +151,6 @@ function NarrowDashboard() {
           </Card>
 
           <Notice>{NO_LIQUIDITY_CARRY_OVER}</Notice>
-          <p className="text-meta text-ink-muted">
-            Completion rates count only routed decisions that were allowed; rejected and failed transactions are
-            counted separately. What the per-group counts include is still being agreed in the API contract.
-          </p>
         </>
       )}
     </div>
