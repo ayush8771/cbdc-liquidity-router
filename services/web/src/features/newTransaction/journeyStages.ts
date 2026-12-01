@@ -65,7 +65,9 @@ function decisionStages(decision: DecisionView, outcome: TransactionDetailView["
   }
 
   const used = allocations.filter((a) => a.amountRequestedUsd > 0).length;
-  const clipped = allocations.filter((a) => a.amountClippedUsd > 0).length;
+  // Only count clipping the Allocations table also shows: it formats USD with no
+  // fraction digits, so a residue under $0.50 displays as "$0". Raw values are untouched.
+  const clipped = allocations.filter((a) => a.amountClippedUsd >= 0.5).length;
 
   return [
     stage("feasibility", "done", `Allowed · knowledge ${feasibility.knowledgeVersion}`),

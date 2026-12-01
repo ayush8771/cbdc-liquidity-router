@@ -146,6 +146,54 @@ describe("journeyStages", () => {
     expect(stages[4]!.detail).toContain("unrouted");
   });
 
+  it("ignores sub-cent clipping residues the Allocations table shows as $0", () => {
+    const result = routed({
+      decision: decision({
+        allocations: [
+          allocation({ bridgeUid: "b1", amountRequestedUsd: 70_000, amountExecutedUsd: 70_000, amountClippedUsd: 0.000001 }),
+          allocation({ bridgeUid: "b2", amountRequestedUsd: 30_000, amountExecutedUsd: 30_000, amountClippedUsd: 0.49 }),
+        ],
+      }),
+    });
+    const stages = journeyStages("done", result);
+    expect(stages[3]).toMatchObject({ state: "done", detail: "Executed in full at every venue" });
+  });
+
+  it("reports clipping from $0.50, the point the table stops showing $0", () => {
+    const stages = journeyStages(
+      "done",
+      routed({
+        decision: decision({
+          allocations: [allocation({ bridgeUid: "b1", amountRequestedUsd: 100_000, amountExecutedUsd: 99_999.5, amountClippedUsd: 0.5 })],
+        }),
+      }),
+    );
+    expect(stages[3]).toMatchObject({ state: "blocked", detail: "1 venue clipped by available liquidity" });
+  });
+
+  it("still reports a genuine partial outcome when the residue is sub-cent", () => {
+    const stages = journeyStages(
+      "done",
+      routed({
+        outcome: "partial",
+        decision: decision({
+          allocations: [allocation({ bridgeUid: "b1", amountRequestedUsd: 100_000, amountExecutedUsd: 60_000, amountClippedUsd: 0.004 })],
+          totals: {
+            requestedUsd: 100_000,
+            executedUsd: 60_000,
+            unroutedAmountBasedUsd: 40_000,
+            completionRatio: 0.6,
+            completed: false,
+            bridgesUsed: 1,
+          },
+        }),
+      }),
+    );
+    expect(stages[3]!.state).toBe("done");
+    expect(stages[4]!.state).toBe("blocked");
+    expect(stages[4]!.detail).toContain("unrouted");
+  });
+
   it("reports every stage unknown when the outcome could not be read", () => {
     const stages = journeyStages("done", { kind: "uncertain", reason: "timeout" });
     expect(stages.every((s) => s.state === "unknown")).toBe(true);
