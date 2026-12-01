@@ -43,7 +43,7 @@ export function ActivityBars({ items, caption, categoryHeader }: ActivityBarsPro
   return (
     <div className="space-y-5">
       <ul aria-label={caption} className="space-y-1">
-        {items.map((item) => {
+        {items.map((item, index) => {
           const description = `${item.label}: ${formatCount(item.value)} transactions, ${completion(item.completionRate)}`;
           return (
             <li
@@ -56,8 +56,11 @@ export function ActivityBars({ items, caption, categoryHeader }: ActivityBarsPro
               <span className="flex items-center gap-2 border-l border-line pl-0">
                 <span
                   aria-hidden="true"
-                  className="block h-3 rounded-r-[4px] bg-chart-mark transition-[filter] group-hover:brightness-110 group-focus-visible:brightness-110"
-                  style={{ width: item.value > 0 ? `max(2px, calc((100% - 3.5rem) * ${item.value / max}))` : "0px" }}
+                  className="animate-bar-draw block h-3 rounded-r-[4px] bg-chart-mark transition-[filter] group-hover:brightness-110 group-focus-visible:brightness-110"
+                  style={{
+                    width: item.value > 0 ? `max(2px, calc((100% - 3.5rem) * ${item.value / max}))` : "0px",
+                    animationDelay: `${index * 60}ms`,
+                  }}
                 />
                 <span aria-hidden="true" className="text-ui tabular-nums text-ink-secondary">
                   {formatCount(item.value)}

@@ -57,6 +57,21 @@
     animation: stage-in 260ms var(--ease-out-strong) both;
   }
 
+  /* Chart bars drawing themselves from the baseline once, on mount. scaleX on a
+     left origin, so the growth is composited and the bar's end position is the
+     width already set from the data. The stagger is set per row. The
+     reduced-motion rule above collapses the duration to the drawn bar. */
+  @keyframes bar-draw {
+    from {
+      transform: scaleX(0);
+    }
+  }
+
+  .animate-bar-draw {
+    animation: bar-draw 460ms var(--ease-out-strong) both;
+    transform-origin: left center;
+  }
+
   /* Serif display text: only at 28px and above (design rule). */
   .font-serif-display {
     @apply font-display font-normal;

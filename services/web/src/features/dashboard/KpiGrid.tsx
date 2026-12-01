@@ -1,37 +1,85 @@
+import type { ReactNode } from "react";
 import { Card } from "../../components/ui/Card";
 import { Skeleton } from "../../components/ui/LoadingState";
 import { Stat } from "../../components/ui/Stat";
+import { cx } from "../../lib/cx";
 import { formatCount } from "../../lib/format";
 import type { DashboardView } from "./types";
 
-// One tile per field of the contract's dashboard totals (§3.8), with its definition.
-const TILES: { key: keyof DashboardView["totals"]; label: string; description: string }[] = [
-  { key: "transactions", label: "Transactions", description: "All stored transactions." },
-  { key: "routed", label: "Routed", description: "A routing decision was returned, including rejections." },
+/*
+ * The contract's four dashboard totals (§3.8) as one summary band rather than
+ * four equal tiles.
+ *
+ * `transactions` is the whole that the other three describe, so it leads at
+ * 44px and the three outcome counts follow at 28px behind a rule. Nothing is
+ * divided, summed or ranked here: each tile shows the count the API returned
+ * (arch §5.3 — components don't recompute metrics), and the three are not
+ * claimed to add up to the lead.
+ */
+
+type Total = keyof DashboardView["totals"];
+
+const LEAD: { key: Total; label: string; description: string } = {
+  key: "transactions",
+  label: "Transactions",
+  description: "All stored transactions in this window.",
+};
+
+const OUTCOMES: { key: Total; label: string; description: string }[] = [
+  { key: "routed", label: "Routed", description: "A decision was returned, rejections included." },
   { key: "failed", label: "Failed", description: "The routing call failed after validation." },
   { key: "rejectedByFeasibility", label: "Rejected by feasibility", description: "Routed, but not allowed by the rules." },
 ];
 
+function Description({ children }: { children: ReactNode }) {
+  return <p className="text-meta text-ink-muted">{children}</p>;
+}
+
 export function KpiGrid({ totals }: { totals: DashboardView["totals"] | null }) {
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      {TILES.map((tile) => (
-        <Card key={tile.key} as="div">
-          {totals ? (
-            <Stat
-              value={formatCount(totals[tile.key])}
-              label={tile.label}
-              meta={<p className="text-meta text-ink-muted">{tile.description}</p>}
-            />
-          ) : (
-            <div className="space-y-3" aria-hidden="true">
-              <Skeleton className="h-10 w-16" />
-              <Skeleton className="h-4 w-28" />
-              <Skeleton className="h-3 w-40" />
+    <Card>
+      {/* One flat grid, so the tiles never nest into a half column: 2x2 on a
+          narrow screen, and a single row from 1280px, where the lead takes a
+          wider column and a rule separates it from the three outcomes. */}
+      <div className="grid grid-cols-1 gap-x-8 gap-y-7 sm:grid-cols-2 xl:grid-cols-[minmax(10rem,1fr)_repeat(3,minmax(0,1fr))]">
+        {totals ? (
+          <Stat
+            value={formatCount(totals[LEAD.key])}
+            label={LEAD.label}
+            meta={<Description>{LEAD.description}</Description>}
+          />
+        ) : (
+          <TileSkeleton lead />
+        )}
+
+        {OUTCOMES.map((tile, i) => {
+          // The rule belongs to the first outcome, so it reads as "the whole,
+          // then how it ended" without an extra wrapper element.
+          const divider = i === 0 ? "xl:border-l xl:border-line-subtle xl:pl-8" : undefined;
+          return totals ? (
+            <div key={tile.key} className={divider}>
+              <Stat
+                size="sm"
+                value={formatCount(totals[tile.key])}
+                label={tile.label}
+                meta={<Description>{tile.description}</Description>}
+              />
             </div>
-          )}
-        </Card>
-      ))}
+          ) : (
+            <TileSkeleton key={tile.key} className={divider} />
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+function TileSkeleton({ lead = false, className }: { lead?: boolean; className?: string }) {
+  return (
+    <div className={cx("space-y-3", className)} aria-hidden="true">
+      <Skeleton className={lead ? "h-11 w-20" : "h-7 w-14"} />
+      <Skeleton className="h-4 w-28" />
+      <Skeleton className="h-3 w-36" />
     </div>
   );
 }

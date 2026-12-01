@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useDataMode } from "../api/dataMode";
 import { useApiQuery } from "../api/useApiQuery";
@@ -37,6 +38,23 @@ import { usePreviewState } from "../preview/usePreviewState";
 
 // Recent activity is the history list, newest first (contract §3.3 default sort). It does not come from the summary.
 const RECENT_COUNT = 5;
+
+/**
+ * A movement of the page: totals, then the charts, then the tables, then the
+ * recent rows. The dashboard is a long single column of cards that all carry
+ * the same weight, and these rules are what let the eye skip between the parts
+ * instead of reading every card header. An `id` makes the label name the
+ * section it heads; without one it is a label for the block that follows.
+ */
+function SectionLabel({ id, children }: { id?: string; children: ReactNode }) {
+  // The page stacks on space-y-8. A label needs that full gap above it and half
+  // of it below, or the rule floats between two cards instead of heading one.
+  return (
+    <h2 id={id} className="eyebrow -mb-3 border-b border-line-subtle pb-3">
+      {children}
+    </h2>
+  );
+}
 
 /**
  * The desktop dashboard (1024px and up). Filters live in the URL under the
@@ -107,8 +125,22 @@ export function DashboardDesktop() {
 
       {live ? null : <PreviewNotice />}
 
+      {/* Filters and the window they resolve to, in one control block: the window
+          is the answer to the fields above it, so it sits with them rather than
+          floating over the results. It is absent whenever a filter blocks the
+          summary, because then no window was applied. */}
       <Card>
+        <CardHeader
+          title="Filters"
+          description="Applied to the summary below. The recent transactions are unfiltered."
+        />
         <DashboardFilters filters={filters} problems={problems} onChange={update} />
+        {summary ? (
+          <p className="mt-5 flex flex-wrap items-baseline gap-x-2 border-t border-line-subtle pt-4 text-ui text-ink-secondary">
+            <span className="eyebrow">Window</span>
+            <span data-testid="window">{describeWindow(summary.window)}</span>
+          </p>
+        ) : null}
       </Card>
 
       {hasProblems ? (
@@ -156,18 +188,9 @@ export function DashboardDesktop() {
         </Card>
       ) : summary || summaryLoading ? (
         <>
-          {summary ? (
-            <p className="text-ui text-ink-secondary">
-              <span className="text-ink-muted">Window: </span>
-              <span data-testid="window">{describeWindow(summary.window)}</span>
-            </p>
-          ) : null}
-
           {state === "loading" || summaryLoading ? (
-            <section aria-labelledby="totals-heading" className="space-y-4">
-              <h2 id="totals-heading" className="sr-only">
-                Totals
-              </h2>
+            <section aria-labelledby="totals-heading" className="space-y-8">
+              <SectionLabel id="totals-heading">Totals</SectionLabel>
               <LoadingState label="Loading dashboard" rows={0} />
               <KpiGrid totals={null} />
             </section>
@@ -195,14 +218,17 @@ export function DashboardDesktop() {
             </Card>
           ) : (
             <>
-              <section aria-labelledby="totals-heading" className="space-y-4">
-                <h2 id="totals-heading" className="sr-only">
-                  Totals
-                </h2>
+              <section aria-labelledby="totals-heading" className="space-y-8">
+                <SectionLabel id="totals-heading">Totals</SectionLabel>
                 <KpiGrid totals={summary.totals} />
               </section>
 
-              <div className="grid grid-cols-2 gap-4">
+              <SectionLabel>Activity</SectionLabel>
+
+              {/* Side by side only from 1280px. At 1024–1279 two bar charts in
+                  half a column leave the labels and bars fighting for ~430px,
+                  so they take the full width and stack instead. */}
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <Card aria-label="Activity by corridor">
                   <CardHeader
                     title="Activity by corridor"
@@ -240,6 +266,8 @@ export function DashboardDesktop() {
                   />
                 </Card>
               </div>
+
+              <SectionLabel>Metrics</SectionLabel>
 
               <Card aria-label="Policy metrics">
                 <CardHeader
@@ -286,6 +314,8 @@ export function DashboardDesktop() {
 
       {showTail ? (
         <>
+          <SectionLabel>Recent activity</SectionLabel>
+
           <Card aria-label="Recent transactions">
             <CardHeader
               title="Recent transactions"
