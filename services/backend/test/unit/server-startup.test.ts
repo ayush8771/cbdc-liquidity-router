@@ -58,8 +58,31 @@ describe("server startup refusal", () => {
     assertRefused(startServer({ AUTH_MODE: undefined }), 'AUTH_MODE is required and must be "dev"');
   });
 
-  it("refuses AUTH_MODE other than dev", () => {
-    assertRefused(startServer({ AUTH_MODE: "oidc" }), 'AUTH_MODE must be "dev"');
+  it("refuses AUTH_MODE other than dev or oidc", () => {
+    assertRefused(startServer({ AUTH_MODE: "saml" }), 'AUTH_MODE must be "dev" or "oidc"');
+  });
+
+  // Contract v0.5 §2: sessions live in the database, so oidc mode without one
+  // is a startup failure rather than a backend that cannot authenticate.
+  it("refuses AUTH_MODE=oidc without DATABASE_URL", () => {
+    // Not a configuration problem: DATABASE_URL is optional in general, and
+    // only AUTH_MODE=oidc makes it required, which server.ts decides.
+    const result = startServer({
+      AUTH_MODE: "oidc",
+      DATABASE_URL: "",
+      OIDC_ISSUER_URL: "http://keycloak:8080/realms/cbdc",
+      OIDC_CLIENT_ID: "cbdc-backend",
+      OIDC_CLIENT_SECRET: "s",
+      OIDC_REDIRECT_URI: "http://localhost:8080/api/v1/auth/callback",
+      OIDC_ALLOW_INSECURE_ISSUER: "true",
+    });
+    assert.equal(result.status, 1, result.output);
+    assert.ok(result.output.includes("AUTH_MODE=oidc needs DATABASE_URL"), result.output);
+    assert.ok(!result.output.includes("Backend listening"), result.output);
+  });
+
+  it("refuses AUTH_MODE=oidc without the OIDC settings", () => {
+    assertRefused(startServer({ AUTH_MODE: "oidc" }), "OIDC_ISSUER_URL is required with AUTH_MODE=oidc");
   });
 
   it("refuses a missing token file", () => {

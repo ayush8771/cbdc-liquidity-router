@@ -30,7 +30,9 @@ export function observationStream(hub: StreamHub): RequestHandler {
       });
     }
     const user = authenticatedUser(req);
-    const reserved = hub.reserve(user.userId);
+    // The session, under AUTH_MODE=oidc, so revocation can close this stream
+    // and only this session's streams (D-27 C1). undefined under dev auth.
+    const reserved = hub.reserve(user.userId, req.session?.sessionIdSha256);
     if (!reserved.ok) {
       if (reserved.reason === "shutting_down") {
         throw new ApiError(503, "SHUTTING_DOWN", "The server is shutting down.", {}, {

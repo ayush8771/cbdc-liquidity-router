@@ -1,4 +1,6 @@
-import { createApp } from "./app.js";
+import { createApp, type AuthProvider } from "./app.js";
+import { createOidcAuth } from "./auth/oidc.js";
+import { createSessionAuth } from "./auth/session.js";
 import { ConfigError, isLoopbackHost, loadConfig, type Config } from "./config/config.js";
 import { createDatabaseProbe } from "./db/health.js";
 import { disconnectPrismaClient, getPrismaClient } from "./db/prisma.js";
@@ -7,6 +9,7 @@ import { createPrismaDashboardRepository } from "./db/dashboard.js";
 import { createPrismaExplanationStore } from "./db/explanations.js";
 import { createPrismaTransactionPersistence } from "./db/transactionPersistence.js";
 import { createPrismaTransactionRepository } from "./db/transactions.js";
+import { createPrismaSessionStore, createSecurityLog } from "./db/sessions.js";
 import { createInferenceClient } from "./inferenceClient/client.js";
 import { createInferenceHealthProbe } from "./inferenceClient/health.js";
 import { createShutdown } from "./lifecycle.js";
@@ -50,13 +53,56 @@ const comparisons = prisma === undefined ? undefined : createPrismaComparisonSto
 const inferenceClient = createInferenceClient(config.inference, { logger });
 const inference = createInferenceHealthProbe(inferenceClient, logger);
 // Phase 3 D-24 synthetic observations: only with OBSERVATIONS_URL (off by default).
+// The session backstop is set below, once the session code exists, and is read
+// through this indirection so neither side has to be built first.
+let sessionBackstop: ((sessionIdSha256: string) => Promise<boolean>) | undefined;
 const observations =
-  config.observations === undefined ? undefined : createObservationService({ url: config.observations.url, logger });
+  config.observations === undefined
+    ? undefined
+    : createObservationService({
+        url: config.observations.url,
+        logger,
+        verifySession: (sessionIdSha256) =>
+          sessionBackstop === undefined ? Promise.resolve(true) : sessionBackstop(sessionIdSha256),
+      });
+
+// Phase 3.2 cookie sessions (contract v0.5). AUTH_MODE selects exactly one
+// mode per process; `dev` keeps the v0.4 bearer path untouched.
+const securityLog = createSecurityLog(prisma, logger);
+let auth: AuthProvider | undefined;
+if (config.auth.mode === "oidc") {
+  if (prisma === undefined) {
+    console.error("Failed to start backend. AUTH_MODE=oidc needs DATABASE_URL: sessions are stored in the database.");
+    process.exit(1);
+  }
+  const sessions = createSessionAuth({
+    store: createPrismaSessionStore(prisma),
+    securityLog,
+    // Session-specific stream revocation (D-27 C1). The hub gets a plain
+    // function from here, the only module allowed to compose both sides
+    // (AD-6 B-3), so src/observations/ gains no import.
+    onSessionEnded: (sessionIdSha256) => observations?.hub.closeSession(sessionIdSha256),
+  });
+  const oidc = createOidcAuth({
+    config: config.auth,
+    sessions,
+    securityLog,
+    logger,
+    appOrigin: config.appOrigin,
+  });
+  auth = { mode: "oidc", authenticate: sessions.middleware, ...oidc };
+  // The heartbeat backstop, for a session that ended without passing through
+  // this process (expiry, retention, a direct DELETE).
+  sessionBackstop = (sessionIdSha256) => sessions.isLive(sessionIdSha256);
+}
 
 // No listen() callback: Express 5 would also route startup errors into it.
 const server = createApp({
   logger,
-  users: config.auth.users,
+  users: config.auth.mode === "dev" ? config.auth.users : undefined,
+  auth,
+  appOrigin: config.appOrigin,
+  securityLog,
   database,
   inference,
   inferenceClient,
@@ -71,7 +117,9 @@ const server = createApp({
 server.once("listening", () => {
   console.log(`Backend listening on http://${HOST}:${PORT}`);
   console.log(
-    `Auth mode: ${config.auth.mode} (${config.auth.users.length} development users); ` +
+    `Auth mode: ${config.auth.mode}` +
+      (config.auth.mode === "dev" ? ` (${config.auth.users.length} development users)` : " (cookie sessions)") +
+      "; " +
       `inference mode: ${config.inference.mode}`,
   );
   // Report the initial database and inference status in the log; the results

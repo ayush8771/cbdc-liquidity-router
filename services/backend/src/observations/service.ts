@@ -28,6 +28,11 @@ export interface ObservationServiceOptions {
   /** Tests only: replaces the HTTP fetch. */
   fetch?: FetchLatest;
   hubOptions?: Pick<Parameters<typeof createStreamHub>[0], "limits" | "timings">;
+  /**
+   * The session backstop, passed straight to the hub (AD10-D13). A plain
+   * function from app.ts or server.ts: this directory gains no import.
+   */
+  verifySession?: (sessionIdSha256: string) => Promise<boolean>;
 }
 
 export function createObservationService(options: ObservationServiceOptions): ObservationService {
@@ -50,6 +55,7 @@ export function createObservationService(options: ObservationServiceOptions): Ob
     sourceStatus: () => poller.status(),
     logger,
     clock,
+    verifySession: options.verifySession,
     ...options.hubOptions,
   });
   const streams = hub;

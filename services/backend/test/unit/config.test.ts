@@ -93,23 +93,25 @@ describe("loadConfig: valid configurations", () => {
 
 describe("loadConfig: development-only auth restrictions", () => {
   for (const nodeEnv of ["production", "Production", " production "]) {
-    it(`rejects NODE_ENV=${JSON.stringify(nodeEnv)}`, () => {
+    it(`rejects NODE_ENV=${JSON.stringify(nodeEnv)} with AUTH_MODE=dev`, () => {
       assert.deepEqual(problemsFor(validEnv({ NODE_ENV: nodeEnv })), [
-        "NODE_ENV=production is not allowed: Phase 2 authentication is development-only (arch §8.1)",
+        "NODE_ENV=production is not allowed with AUTH_MODE=dev: development authentication is not secure (arch §8.1)",
       ]);
     });
   }
 
   for (const authMode of [undefined, "", "   "]) {
     it(`rejects a missing AUTH_MODE (${JSON.stringify(authMode)})`, () => {
-      assert.deepEqual(problemsFor(validEnv({ AUTH_MODE: authMode })), ['AUTH_MODE is required and must be "dev"']);
+      assert.deepEqual(problemsFor(validEnv({ AUTH_MODE: authMode })), [
+        'AUTH_MODE is required and must be "dev" or "oidc"',
+      ]);
     });
   }
 
-  for (const authMode of ["prod", "DEV", "oidc", "none"]) {
+  for (const authMode of ["prod", "DEV", "OIDC", "none"]) {
     it(`rejects AUTH_MODE=${authMode}`, () => {
       assert.deepEqual(problemsFor(validEnv({ AUTH_MODE: authMode })), [
-        'AUTH_MODE must be "dev"; no other authentication mode is supported in Phase 2',
+        'AUTH_MODE must be "dev" or "oidc" (contract v0.5 §1)',
       ]);
     });
   }
@@ -255,7 +257,7 @@ describe("loadConfig: error reporting", () => {
       assert.ok(error instanceof ConfigError);
       assert.equal(
         error.message,
-        'Invalid backend configuration:\n  - AUTH_MODE must be "dev"; no other authentication mode is supported in Phase 2',
+        'Invalid backend configuration:\n  - AUTH_MODE must be "dev" or "oidc" (contract v0.5 §1)',
       );
     }
   });

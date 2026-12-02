@@ -14,8 +14,10 @@ import { after, describe, it } from "node:test";
 // 1. init: from empty to the schema before the second migration. That schema
 //    is rebuilt from schema.prisma by removing exactly what the second
 //    migration added (asserted present, so a stale rule fails loudly).
-// 2. failure_code_fee_cost_usd: from that schema to schema.prisma, then two
+// 2. failure_code_fee_cost_usd: from that schema to the one after it, then two
 //    manual edits appended (a CHECK constraint and a backfill).
+// 3. phase32_session_security_event: from that schema to schema.prisma, then
+//    three manual CHECK constraints appended (AD-11 Part A).
 
 const backendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const migrationsDir = path.join(backendDir, "prisma", "migrations");
@@ -36,6 +38,13 @@ const SECOND_ADDITIONS = [
 ];
 const SECOND_MANUAL_EDITS_START = "-- Manual edit 1:";
 
+// What the third migration added to schema.prisma (AD-11 Part A, D-27).
+const THIRD_ADDITIONS = [
+  /\n\/\/ ---- Phase 3\.2 \(AD-11 Part A, approved under D-27\) ----\n[\s\S]*$/,
+  /\n  sessions {12}Session\[\]\n/,
+];
+const THIRD_MANUAL_EDITS_START = "-- AD-11 Part A §3:";
+
 const migrationDirs = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name)
@@ -45,15 +54,28 @@ const migrationSql = (name: string) => lf(readFileSync(path.join(migrationsDir, 
 const scratch = mkdtempSync(path.join(tmpdir(), "cbdc-migration-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-function previousSchemaFile(): string {
+/** schema.prisma with the listed additions removed, written to a scratch file. */
+function schemaWithout(name: string, ...groups: RegExp[][]): string {
   let schema = lf(readFileSync(path.join(backendDir, "prisma", "schema.prisma"), "utf8"));
-  for (const addition of SECOND_ADDITIONS) {
-    assert.match(schema, addition, `schema.prisma no longer contains ${addition}`);
-    schema = schema.replace(addition, "\n");
+  for (const group of groups) {
+    for (const addition of group) {
+      assert.match(schema, addition, `schema.prisma no longer contains ${addition}`);
+      schema = schema.replace(addition, "\n");
+    }
   }
-  const file = path.join(scratch, "schema.previous.prisma");
+  const file = path.join(scratch, name);
   writeFileSync(file, schema);
   return file;
+}
+
+/** The schema as it was before the second migration. */
+function previousSchemaFile(): string {
+  return schemaWithout("schema.previous.prisma", THIRD_ADDITIONS, SECOND_ADDITIONS);
+}
+
+/** The schema as it was after the second migration and before the third. */
+function secondSchemaFile(): string {
+  return schemaWithout("schema.second.prisma", THIRD_ADDITIONS);
 }
 
 function migrateDiff(from: string[], to: string[]): string {
@@ -73,10 +95,11 @@ function migrateDiff(from: string[], to: string[]): string {
 }
 
 describe("prisma migrations", () => {
-  it("has the init migration, then the failureCode/feeCostUsd migration, in order", () => {
-    assert.equal(migrationDirs.length, 2);
+  it("has init, then failureCode/feeCostUsd, then the Phase 3.2 tables, in order", () => {
+    assert.equal(migrationDirs.length, 3);
     assert.match(migrationDirs[0]!, /^\d{14}_init$/);
     assert.match(migrationDirs[1]!, /^\d{14}_failure_code_fee_cost_usd$/);
+    assert.match(migrationDirs[2]!, /^\d{14}_phase32_session_security_event$/);
   });
 
   it("locks the provider to postgresql", () => {
@@ -103,9 +126,36 @@ describe("prisma migrations", () => {
     assert.ok(start > 0, "the manual edits are missing");
     const generated = migrateDiff(
       ["--from-schema-datamodel", previousSchemaFile()],
+      ["--to-schema-datamodel", secondSchemaFile()],
+    );
+    assert.equal(committed.slice(0, start).trimEnd(), generated.trimEnd());
+  });
+
+  it("the third migration matches Prisma's generated SQL, followed by its CHECK constraints", () => {
+    const committed = migrationSql(migrationDirs[2]!);
+    const start = committed.indexOf(THIRD_MANUAL_EDITS_START);
+    assert.ok(start > 0, "the AD-11 Part A CHECK constraints are missing");
+    const generated = migrateDiff(
+      ["--from-schema-datamodel", secondSchemaFile()],
       ["--to-schema-datamodel", "prisma/schema.prisma"],
     );
     assert.equal(committed.slice(0, start).trimEnd(), generated.trimEnd());
+  });
+
+  it("the third migration only adds, and leaves every Phase 2 table alone", () => {
+    const sql = migrationSql(migrationDirs[2]!);
+    assert.doesNotMatch(sql, /DROP|DELETE|TRUNCATE|RENAME/i);
+    // The only ALTERs are on the two new tables (their CHECK constraints) and
+    // Session's foreign key. No Phase 2 table is touched, so contract §6 and
+    // Q19 are unchanged.
+    for (const [, table] of sql.matchAll(/ALTER TABLE "(\w+)"/g)) {
+      assert.ok(table === "Session" || table === "SecurityEvent", `the third migration alters ${table}`);
+    }
+    assert.match(sql, /CREATE TABLE "Session"/);
+    assert.match(sql, /CREATE TABLE "SecurityEvent"/);
+    // AD-11 Part A §2: the id is never stored, only its SHA-256.
+    assert.match(sql, /"idSha256" CHAR\(64\) NOT NULL/);
+    assert.doesNotMatch(sql, /"sessionId" TEXT/);
   });
 
   it("only adds: no DROP, no NOT NULL column, no default, no data rewrite beyond the feeCostUsd backfill", () => {

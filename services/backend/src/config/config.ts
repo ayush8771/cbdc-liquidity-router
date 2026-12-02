@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import path from "node:path";
 import { readDevTokensFile, type DevUser } from "./devTokens.js";
@@ -8,6 +9,35 @@ import { readDevTokensFile, type DevUser } from "./devTokens.js";
 // file carries token hashes.
 
 export type InferenceMode = "live" | "mock";
+
+/**
+ * Phase 3.2 (contract v0.5 §1). Exactly one mode per process: a process honours
+ * bearer tokens or session cookies, never both.
+ */
+export type AuthMode = "dev" | "oidc";
+
+/** `AUTH_MODE=dev`: unchanged from v0.4 §3.0. */
+export interface DevAuthConfig {
+  mode: "dev";
+  devTokensFile: string;
+  users: readonly DevUser[];
+}
+
+/** `AUTH_MODE=oidc`: contract v0.5 §2, §3 (AD10-D3, AD10-D4). */
+export interface OidcAuthConfig {
+  mode: "oidc";
+  issuerUrl: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  /**
+   * The id-token claim whose value must equal an existing seeded `User.id`.
+   * Login never creates a user (D-27 R8), so an unmapped subject is refused.
+   */
+  userIdClaim: string;
+  /** Required to reach an http:// issuer. The loopback pilot has no TLS (AD10-D8). */
+  allowInsecureIssuer: boolean;
+}
 
 export interface Config {
   // The interface the server listens on. Loopback by default, because development
@@ -22,11 +52,13 @@ export interface Config {
     mode: InferenceMode;
     timeoutMs: number;
   };
-  auth: {
-    mode: "dev";
-    devTokensFile: string;
-    users: readonly DevUser[];
-  };
+  auth: DevAuthConfig | OidcAuthConfig;
+  /**
+   * This deployment's own origin, e.g. http://localhost:8080. The origin and
+   * CSRF guard compares `Origin` against it (contract v0.5 §4), and login
+   * redirects back to it. Defaults to the redirect URI's origin under `oidc`.
+   */
+  appOrigin: string | undefined;
   // Phase 3 D-24 synthetic observation feed (AD-1 v0.5 §3.1, §3.6). Off unless
   // OBSERVATIONS_URL is set: without it nothing polls and the stream route is
   // not registered.
@@ -39,6 +71,7 @@ export const DEFAULTS = {
   inferenceMode: "live",
   inferenceTimeoutMs: 15000,
   devTokensFile: "./dev-tokens.json",
+  oidcUserIdClaim: "preferred_username",
 } as const;
 
 export class ConfigError extends Error {
@@ -60,6 +93,36 @@ export function resolveDevTokensFile(env: NodeJS.ProcessEnv, cwd: string = proce
   return path.resolve(cwd, value ? value : DEFAULTS.devTokensFile);
 }
 
+/**
+ * A secret read from a file, as Compose `secrets:` mount them (AD10-D9,
+ * approved under D-27 R4). `NAME_FILE` wins over `NAME`; one trailing newline
+ * is an artefact of writing the file, not part of the secret.
+ *
+ * Returns the value, or a problem string naming the variable. A problem never
+ * includes the path or the value: a mounted path can be deployment-revealing
+ * and the value is a credential.
+ */
+export function readSecret(
+  env: NodeJS.ProcessEnv,
+  name: string,
+): { value: string | undefined; problem?: string } {
+  const file = env[`${name}_FILE`]?.trim();
+  if (!file) {
+    const inline = env[name]?.trim();
+    return { value: inline ? inline : undefined };
+  }
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+    return { value: undefined, problem: `${name}_FILE could not be read (${code})` };
+  }
+  const value = text.replace(/[\r\n]+$/, "");
+  if (value === "") return { value: undefined, problem: `${name}_FILE names an empty file` };
+  return { value };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {}): Config {
   const cwd = options.cwd ?? process.cwd();
   const problems: string[] = [];
@@ -69,17 +132,19 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     return value ? value : undefined;
   };
 
-  // Development-only authentication (arch §8.1).
-  if (read("NODE_ENV")?.toLowerCase() === "production") {
-    problems.push(
-      "NODE_ENV=production is not allowed: Phase 2 authentication is development-only (arch §8.1)",
-    );
-  }
   const authMode = read("AUTH_MODE");
   if (authMode === undefined) {
-    problems.push('AUTH_MODE is required and must be "dev"');
-  } else if (authMode !== "dev") {
-    problems.push('AUTH_MODE must be "dev"; no other authentication mode is supported in Phase 2');
+    problems.push('AUTH_MODE is required and must be "dev" or "oidc"');
+  } else if (authMode !== "dev" && authMode !== "oidc") {
+    problems.push('AUTH_MODE must be "dev" or "oidc" (contract v0.5 §1)');
+  }
+  // Development-only authentication must never run outside development
+  // (arch §8.1). Narrowed to AUTH_MODE=dev by D-27 R9: under `oidc` the reason
+  // no longer holds, and the pilot build may run with NODE_ENV=production.
+  if (authMode !== "oidc" && read("NODE_ENV")?.toLowerCase() === "production") {
+    problems.push(
+      "NODE_ENV=production is not allowed with AUTH_MODE=dev: development authentication is not secure (arch §8.1)",
+    );
   }
 
   const bindHost = read("BIND_HOST") ?? DEFAULTS.bindHost;
@@ -87,7 +152,9 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push('BIND_HOST must be an IPv4 or IPv6 address or "localhost"');
   }
 
-  const databaseUrl = read("DATABASE_URL");
+  const databaseSecret = readSecret(env, "DATABASE_URL");
+  if (databaseSecret.problem !== undefined) problems.push(databaseSecret.problem);
+  const databaseUrl = databaseSecret.value;
   if (databaseUrl !== undefined && !isPostgresUrl(databaseUrl)) {
     problems.push("DATABASE_URL must be a postgresql:// or postgres:// URL with a host");
   }
@@ -113,11 +180,61 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     if (observationsUrlProblem) problems.push(observationsUrlProblem);
   }
 
-  const devTokensFile = resolveDevTokensFile(env, cwd);
-  const tokens = readDevTokensFile(devTokensFile);
-  problems.push(...tokens.problems.map((p) => `DEV_TOKENS_FILE: ${p}`));
+  // Exactly one mode's settings are read and validated: `dev` never needs an
+  // issuer, and `oidc` never reads the token file (contract v0.5 §1).
+  let auth: DevAuthConfig | OidcAuthConfig;
+  let appOrigin = read("APP_ORIGIN");
+  if (appOrigin !== undefined && originProblem(appOrigin, "APP_ORIGIN") !== undefined) {
+    problems.push(originProblem(appOrigin, "APP_ORIGIN")!);
+    appOrigin = undefined;
+  }
 
-  if (problems.length > 0) throw new ConfigError(problems);
+  if (authMode === "oidc") {
+    const issuerUrl = read("OIDC_ISSUER_URL");
+    const clientId = read("OIDC_CLIENT_ID");
+    const redirectUri = read("OIDC_REDIRECT_URI");
+    const secret = readSecret(env, "OIDC_CLIENT_SECRET");
+    if (secret.problem !== undefined) problems.push(secret.problem);
+    const allowInsecureIssuer = read("OIDC_ALLOW_INSECURE_ISSUER") === "true";
+
+    if (issuerUrl === undefined) problems.push("OIDC_ISSUER_URL is required with AUTH_MODE=oidc");
+    else {
+      const problem = httpUrlProblem(issuerUrl, "OIDC_ISSUER_URL");
+      if (problem !== undefined) problems.push(problem);
+      else if (new URL(issuerUrl).protocol === "http:" && !allowInsecureIssuer) {
+        problems.push(
+          "OIDC_ISSUER_URL is http://; set OIDC_ALLOW_INSECURE_ISSUER=true to accept it (there is no TLS on the loopback pilot, AD10-D8)",
+        );
+      }
+    }
+    if (clientId === undefined) problems.push("OIDC_CLIENT_ID is required with AUTH_MODE=oidc");
+    if (secret.value === undefined && secret.problem === undefined) {
+      problems.push("OIDC_CLIENT_SECRET_FILE (or OIDC_CLIENT_SECRET) is required with AUTH_MODE=oidc");
+    }
+    if (redirectUri === undefined) problems.push("OIDC_REDIRECT_URI is required with AUTH_MODE=oidc");
+    else {
+      const problem = httpUrlProblem(redirectUri, "OIDC_REDIRECT_URI");
+      if (problem !== undefined) problems.push(problem);
+      else if (appOrigin === undefined) appOrigin = new URL(redirectUri).origin;
+    }
+
+    if (problems.length > 0) throw new ConfigError(problems);
+    auth = {
+      mode: "oidc",
+      issuerUrl: issuerUrl!.replace(/\/+$/, ""),
+      clientId: clientId!,
+      clientSecret: secret.value!,
+      redirectUri: redirectUri!,
+      userIdClaim: read("OIDC_USER_ID_CLAIM") ?? DEFAULTS.oidcUserIdClaim,
+      allowInsecureIssuer,
+    };
+  } else {
+    const devTokensFile = resolveDevTokensFile(env, cwd);
+    const tokens = readDevTokensFile(devTokensFile);
+    problems.push(...tokens.problems.map((p) => `DEV_TOKENS_FILE: ${p}`));
+    if (problems.length > 0) throw new ConfigError(problems);
+    auth = { mode: "dev", devTokensFile, users: tokens.users };
+  }
 
   return deepFreeze({
     bindHost,
@@ -127,13 +244,34 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
       mode: inferenceMode as InferenceMode,
       timeoutMs,
     },
-    auth: {
-      mode: "dev" as const,
-      devTokensFile,
-      users: tokens.users,
-    },
+    auth,
+    appOrigin,
     observations: observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin },
   });
+}
+
+/** A problem with an http(s) URL setting, or undefined. */
+function httpUrlProblem(value: string, name: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return `${name} must be a valid http:// or https:// URL`;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return `${name} must be http:// or https://`;
+  if (url.username || url.password) return `${name} must not contain credentials`;
+  return undefined;
+}
+
+/** A problem with an origin setting (scheme, host, optional port, nothing else). */
+function originProblem(value: string, name: string): string | undefined {
+  const problem = httpUrlProblem(value, name);
+  if (problem !== undefined) return problem;
+  const url = new URL(value);
+  if (url.pathname !== "/" || url.search || url.hash || value.endsWith("/")) {
+    return `${name} must be an origin only, e.g. http://localhost:8080`;
+  }
+  return undefined;
 }
 
 /** True for addresses reachable only from this machine (or this container). */

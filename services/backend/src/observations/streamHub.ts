@@ -43,6 +43,15 @@ export interface StreamSink {
 
 export interface Slot {
   readonly userId: string;
+  /**
+   * The session this stream belongs to, under AUTH_MODE=oidc: the SHA-256 of
+   * its id. undefined under AUTH_MODE=dev, where there is no session and a
+   * stream is therefore never revoked.
+   *
+   * Revocation is keyed on THIS, not on the user (D-27 correction C1), so
+   * ending one session leaves the same user's other sessions untouched.
+   */
+  readonly sessionIdSha256: string | undefined;
   /** Idempotent; true only on the call that actually released it. */
   release(): boolean;
 }
@@ -50,7 +59,13 @@ export interface Slot {
 export type ReserveResult = { ok: true; slot: Slot } | { ok: false; reason: "limit" | "shutting_down" };
 
 export interface StreamHub {
-  reserve(userId: string): ReserveResult;
+  reserve(userId: string, sessionIdSha256?: string): ReserveResult;
+  /**
+   * Closes every stream of ONE session and returns how many were closed
+   * (AD10-D13). Streams of other sessions, including the same user's, are
+   * untouched. Called on logout and on expiry, from app.ts.
+   */
+  closeSession(sessionIdSha256: string): number;
   /** Writes the snapshot and keeps the stream open. The slot belongs to the stream from here. */
   open(slot: Slot, sink: StreamSink, meta?: { requestId?: string }): void;
   /** One `update` to every stream, for the pair's current event. */
@@ -72,6 +87,14 @@ export interface StreamHubOptions {
   clock?: Clock;
   profile?: SourceProfile;
   limits?: { perUser?: number; total?: number };
+  /**
+   * The session backstop (AD10-D13): asked at each heartbeat whether a
+   * stream's session is still live. A false answer closes that stream.
+   *
+   * It arrives as a plain function from app.ts, the only module allowed to
+   * compose both sides (AD-6 B-3), so this directory gains no import.
+   */
+  verifySession?: (sessionIdSha256: string) => Promise<boolean>;
   timings?: { heartbeatMs?: number; drainTimeoutMs?: number; shutdownDestroyMs?: number };
 }
 
@@ -93,6 +116,7 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
   // Express refuses to serve a stream whose profile has no positive
   // withdrawal threshold (§3.2): fail at construction, before any stream.
   assertServableProfile(profile);
+  const verifySession = options.verifySession;
   const perUser = options.limits?.perUser ?? MAX_STREAMS_PER_USER;
   const total = options.limits?.total ?? MAX_STREAMS_TOTAL;
   const heartbeatMs = options.timings?.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
@@ -107,7 +131,7 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
   let ended = false;
   let nextConnectionId = 1;
 
-  function reserve(userId: string): ReserveResult {
+  function reserve(userId: string, sessionIdSha256?: string): ReserveResult {
     if (shuttingDown) return { ok: false, reason: "shutting_down" };
     const mine = reservedByUser.get(userId) ?? 0;
     if (reservedTotal >= total || mine >= perUser) return { ok: false, reason: "limit" };
@@ -118,6 +142,7 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
       ok: true,
       slot: {
         userId,
+        sessionIdSha256,
         release() {
           if (released) return false;
           released = true;
@@ -153,6 +178,11 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
 
   class Connection {
     readonly id = nextConnectionId++;
+    /** The session this stream belongs to, for session-specific revocation. */
+    get sessionIdSha256(): string | undefined {
+      return this.slot.sessionIdSha256;
+    }
+
     private seq = 0;
     private closed = false;
     private blocked = false;
@@ -244,6 +274,20 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
         if (this.closed) return;
         this.send("heartbeat");
         this.armHeartbeat();
+        // The backstop (AD10-D13): a session that has disappeared from the
+        // store — expired, revoked elsewhere, removed by retention — closes
+        // the stream within one heartbeat. Immediate revocation goes through
+        // closeSession(); this catches everything that did not.
+        const session = this.slot.sessionIdSha256;
+        if (verifySession === undefined || session === undefined) return;
+        void verifySession(session).then(
+          (live) => {
+            if (!live && !this.closed) this.close("session_ended", true);
+          },
+          () => {
+            // Unknown, not dead: a transient fault must not tear down streams.
+          },
+        );
       }, heartbeatMs);
     }
 
@@ -308,6 +352,15 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
 
   return {
     reserve,
+    closeSession(sessionIdSha256) {
+      let closed = 0;
+      for (const c of [...connections]) {
+        if (c.sessionIdSha256 !== sessionIdSha256) continue;
+        c.close("session_ended", true);
+        closed += 1;
+      }
+      return closed;
+    },
     open(slot, sink, meta = {}) {
       if (shuttingDown) {
         slot.release();

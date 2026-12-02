@@ -1,4 +1,4 @@
-import express, { type Express } from "express";
+import express, { type Express, type RequestHandler } from "express";
 import { createAuthenticator, requireAuth } from "./auth/devAuth.js";
 import type { DevUser } from "./config/devTokens.js";
 import type { ComparisonStore } from "./db/comparisons.js";
@@ -16,6 +16,8 @@ import { jsonBody } from "./middleware/jsonBody.js";
 import { methodNotAllowed, methodNotAllowedError, type RouteMethods } from "./middleware/methodNotAllowed.js";
 import { requestId } from "./middleware/requestId.js";
 import { requestLogger } from "./middleware/requestLogger.js";
+import { originGuard, rateLimit } from "./middleware/requestGuards.js";
+import type { SecurityLog } from "./auth/sessionStore.js";
 import { authMe } from "./routes/auth.js";
 import { createComparison, getComparison } from "./routes/comparisons.js";
 import { getDashboardSummary } from "./routes/dashboard.js";
@@ -60,7 +62,53 @@ export interface AppOptions {
    * OBSERVATIONS_URL), the stream route is not registered, so it is 404.
    */
   observationStreams?: StreamHub;
+  /**
+   * Phase 3.2 cookie sessions (contract v0.5). Without it the app keeps the
+   * v0.4 development bearer check, unchanged, on every protected route.
+   */
+  auth?: AuthProvider;
+  /** Writes P-7 security events. Fail-open: see src/db/sessions.ts. */
+  securityLog?: SecurityLog;
+  /**
+   * This deployment's own origin, for the contract v0.5 §4 origin check.
+   * Without it the origin comparison is skipped and only the Fetch Metadata
+   * and custom-header rules apply.
+   */
+  appOrigin?: string;
 }
+
+/**
+ * An authentication mode (contract v0.5 §1). Exactly one is active per
+ * process: a process honours bearer tokens or session cookies, never both.
+ */
+export interface AuthProvider {
+  mode: "dev" | "oidc";
+  /** Replaces the development bearer check on every protected route. */
+  authenticate: RequestHandler;
+  /** Registered only when present, under /api/v1/auth (contract v0.5 §3). */
+  login?: RequestHandler;
+  callback?: RequestHandler;
+  logout?: RequestHandler;
+}
+
+/** The contract v0.5 §3 endpoints, registered only under AUTH_MODE=oidc. */
+export const AUTH_ROUTES: RouteMethods = Object.freeze({
+  "/api/v1/auth/login": ["GET"],
+  "/api/v1/auth/callback": ["GET"],
+  "/api/v1/auth/logout": ["POST"],
+});
+
+/** Public under AUTH_MODE=oidc: login starts and ends without a session. */
+export const AUTH_PUBLIC_PATHS: readonly string[] = Object.freeze([
+  "/api/v1/auth/login",
+  "/api/v1/auth/callback",
+]);
+
+/**
+ * Exempt from the contract v0.5 §4 non-safe rules. The callback is a top-level
+ * cross-site GET navigation from the IdP, protected by state, PKCE and nonce.
+ */
+export const ORIGIN_EXEMPT_PATHS: readonly string[] = Object.freeze(["/api/v1/auth/callback"]);
 
 /**
  * Every registered path and its methods, for 405 responses. Keep in step with
@@ -96,7 +144,13 @@ export function createApp(options: AppOptions = {}): Express {
   const logger = options.logger ?? createLogger();
   const database = options.database ?? createDatabaseProbe(undefined, logger);
   const inference = options.inference ?? createInferenceHealthProbe(undefined, logger);
-  const authenticated = requireAuth(createAuthenticator(options.users ?? []));
+  const authenticated = options.auth?.authenticate ?? requireAuth(createAuthenticator(options.users ?? []));
+  const authMode = options.auth?.mode ?? "dev";
+  const oidc = authMode === "oidc";
+  // Registered paths and their methods, for 405s. The v0.4 table is unchanged;
+  // the three v0.5 auth paths are added only when they are actually routed.
+  const routeTable: RouteMethods = oidc ? { ...API_ROUTES, ...AUTH_ROUTES } : API_ROUTES;
+  const publicPaths = oidc ? [...PUBLIC_PATHS, ...AUTH_PUBLIC_PATHS] : PUBLIC_PATHS;
   const client = options.inferenceClient;
   const cache = options.inferenceCache ?? (client === undefined ? undefined : createInferenceCache(client, { logger }));
   const app = express();
@@ -104,14 +158,38 @@ export function createApp(options: AppOptions = {}): Express {
 
   app.use(requestId);
   app.use(requestLogger(logger));
+  // Contract v0.5 §4, by method and prefix, before every route: a route added
+  // later cannot fall through.
+  //
+  // Only under AUTH_MODE=oidc. These controls exist because a cookie is sent
+  // automatically by the browser; a bearer token is not, so in dev mode they
+  // would add nothing and would change approved v0.4 behaviour, which D-27 §3
+  // preserves. The same goes for the per-user limits below, whose key is the
+  // session's user.
+  if (oidc) {
+    app.use(
+      originGuard({
+        appOrigin: options.appOrigin,
+        exemptPaths: ORIGIN_EXEMPT_PATHS,
+        securityLog: options.securityLog,
+      }),
+    );
+  }
 
   // Public (API contract §3.0, §3.9): readiness, 503 when the database is down.
   app.get("/api/v1/health", healthCheck(database, inference));
   // Public (§3.9): liveness, 200 {"status": "ok"}; checks no dependency.
   app.get("/api/v1/health/live", livenessCheck);
 
+  // Contract v0.5 §3. Public: login starts and returns without a session.
+  if (options.auth?.login !== undefined) app.get("/api/v1/auth/login", options.auth.login);
+  if (options.auth?.callback !== undefined) app.get("/api/v1/auth/callback", options.auth.callback);
+  if (options.auth?.logout !== undefined) {
+    app.post("/api/v1/auth/logout", authenticated, options.auth.logout);
+  }
+
   // Protected: auth runs per route, so unknown paths still return 404.
-  app.get("/api/v1/auth/me", authenticated, authMe);
+  app.get("/api/v1/auth/me", authenticated, authMe(authMode));
   app.get("/api/v1/meta", authenticated, getMeta(cache, client?.mode, logger));
   app.get("/api/v1/network", authenticated, getNetwork(cache, logger));
   app.get("/api/v1/replay/calendar", authenticated, replayCalendar(cache, logger));
@@ -120,9 +198,15 @@ export function createApp(options: AppOptions = {}): Express {
   // read-only GETs: it calls inference but stores nothing.
   app.get("/api/v1/state", authenticated, getState(client, logger));
   app.get("/api/v1/transactions", authenticated, listTransactions(options.transactions));
+  // Per-user limits (contract v0.5 §6), after authentication because the key
+  // is the user id. A no-op in dev mode, as above.
+  const engineLimit: RequestHandler = oidc
+    ? rateLimit({ limit: 10, windowMs: 60_000, inFlight: 2, securityLog: options.securityLog })
+    : (_req, _res, next) => next();
   app.post(
     "/api/v1/transactions",
     authenticated,
+    engineLimit,
     jsonBody(),
     createTransaction(options.transactionPersistence, options.inferenceClient, logger),
   );
@@ -139,7 +223,13 @@ export function createApp(options: AppOptions = {}): Express {
     getTransactionExplanation(options.explanations, client, cache, logger),
   );
   // §3.6. POST only: GET and HEAD on the collection are 405 with Allow: POST.
-  app.post("/api/v1/comparisons", authenticated, jsonBody(), createComparison(options.comparisons, client, logger));
+  app.post(
+    "/api/v1/comparisons",
+    authenticated,
+    engineLimit,
+    jsonBody(),
+    createComparison(options.comparisons, client, logger),
+  );
   // A database read only, so HEAD is answered by this GET route.
   app.get("/api/v1/comparisons/:id", authenticated, getComparison(options.comparisons, logger));
   // Database reads only (§3.8), any role. HEAD is answered by this GET route,
@@ -161,10 +251,10 @@ export function createApp(options: AppOptions = {}): Express {
   // Protected paths authenticate first (§10 Q14): 401 without a valid token,
   // 405 with one. The health paths stay public: 405 with no token.
   app.use(
-    methodNotAllowed(API_ROUTES, {
+    methodNotAllowed(routeTable, {
       getWithoutHead: GET_WITHOUT_HEAD,
       authenticate: authenticated,
-      publicPaths: PUBLIC_PATHS,
+      publicPaths,
     }),
   );
   app.use(notFound);
