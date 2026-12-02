@@ -1,5 +1,5 @@
 import type { RequestHandler } from "express";
-import type { SecurityLog } from "../auth/sessionStore.js";
+import { neverThrows, type SecurityLog } from "../auth/sessionStore.js";
 import { ApiError } from "./errors.js";
 
 // Origin, CSRF and per-user rate limiting (contract v0.5 §4, §6; AD10-D5 and
@@ -34,6 +34,7 @@ export const REQUIRED_CSRF_HEADER = "X-Requested-With";
  */
 export function originGuard(options: OriginGuardOptions): RequestHandler {
   const exempt = new Set(options.exemptPaths ?? []);
+  const securityLog = neverThrows(options.securityLog);
   const header = options.requiredHeader ?? REQUIRED_CSRF_HEADER;
 
   return (req, _res, next) => {
@@ -47,7 +48,7 @@ export function originGuard(options: OriginGuardOptions): RequestHandler {
     // "null" is sent by sandboxed frames, file: pages and some redirects. It is
     // never treated as same-origin.
     if (origin === "null") {
-      options.securityLog?.({
+      securityLog({
         action: "origin_refused",
         outcome: "refused",
         requestId: req.requestId,
@@ -57,7 +58,7 @@ export function originGuard(options: OriginGuardOptions): RequestHandler {
       return;
     }
     if (origin !== undefined && options.appOrigin !== undefined && origin !== options.appOrigin) {
-      options.securityLog?.({
+      securityLog({
         action: "origin_refused",
         outcome: "refused",
         requestId: req.requestId,
@@ -74,7 +75,7 @@ export function originGuard(options: OriginGuardOptions): RequestHandler {
       // methods only, because a SameSite cookie is not sent cross-site anyway.
       const site = req.get("Sec-Fetch-Site");
       if (site !== undefined && site !== "same-origin" && site !== "none") {
-        options.securityLog?.({
+        securityLog({
           action: "origin_refused",
           outcome: "refused",
           requestId: req.requestId,
@@ -89,7 +90,7 @@ export function originGuard(options: OriginGuardOptions): RequestHandler {
 
     // Non-safe: Origin must be present and must match.
     if (origin === undefined) {
-      options.securityLog?.({
+      securityLog({
         action: "origin_refused",
         outcome: "refused",
         requestId: req.requestId,
@@ -100,7 +101,7 @@ export function originGuard(options: OriginGuardOptions): RequestHandler {
     }
     // A cross-site form cannot set a custom header.
     if (req.get(header) === undefined) {
-      options.securityLog?.({
+      securityLog({
         action: "csrf_refused",
         outcome: "refused",
         requestId: req.requestId,
@@ -139,11 +140,12 @@ interface Bucket {
  */
 export function rateLimit(options: RateLimitOptions): RequestHandler {
   const now = options.now ?? (() => Date.now());
+  const securityLog = neverThrows(options.securityLog);
   const inFlightLimit = options.inFlight ?? 0;
   const buckets = new Map<string, Bucket>();
 
   function refuse(req: Parameters<RequestHandler>[0], retryAfterMs: number): ApiError {
-    options.securityLog?.({
+    securityLog({
       action: "rate_limited",
       outcome: "refused",
       userId: req.user?.userId,

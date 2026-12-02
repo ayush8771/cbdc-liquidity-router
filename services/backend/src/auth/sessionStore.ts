@@ -77,3 +77,23 @@ export interface SecurityEventInput {
  * authorization do not use this escape.
  */
 export type SecurityLog = (event: SecurityEventInput) => void;
+
+/**
+ * Wraps a security log so a throwing one cannot reach its caller.
+ *
+ * The contract above says a SecurityLog never throws, but the guarantee has to
+ * be enforced where it is called, not merely documented: a fault in the one
+ * fail-open component must not turn a 403 into a 500, or a sign-out into an
+ * error. Every factory that takes a SecurityLog wraps it with this, so no call
+ * site can forget.
+ */
+export function neverThrows(log: SecurityLog | undefined): SecurityLog {
+  return (event) => {
+    try {
+      log?.(event);
+    } catch {
+      // Nothing to do and nowhere safe to report it: the caller is mid-request
+      // and the logger itself is what failed.
+    }
+  };
+}

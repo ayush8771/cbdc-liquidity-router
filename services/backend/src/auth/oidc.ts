@@ -13,7 +13,7 @@ import {
   SESSION_COOKIE,
   type SessionAuth,
 } from "./session.js";
-import type { SecurityLog } from "./sessionStore.js";
+import { neverThrows, type SecurityLog } from "./sessionStore.js";
 
 // OpenID Connect authorization code flow with PKCE (contract v0.5 §3;
 // AD10-D3, approved under D-27 with correction C2).
@@ -56,6 +56,17 @@ export interface OidcAuthOptions {
   appOrigin?: string;
   /** Injectable for tests; otherwise OIDC discovery against the issuer. */
   discover?: () => Promise<client.Configuration>;
+  /**
+   * Injectable for tests; otherwise `openid-client`'s authorization code
+   * grant, which performs the signature, issuer, audience, expiry, nonce and
+   * PKCE verification. A test can assert exactly which checks were handed to
+   * it (D-27 C2); the cryptographic verification itself stays the library's.
+   */
+  exchange?: (
+    configuration: client.Configuration,
+    currentUrl: URL,
+    checks: client.AuthorizationCodeGrantChecks,
+  ) => Promise<{ claims(): client.IDToken | undefined }>;
   now?: () => number;
 }
 
@@ -71,7 +82,8 @@ function refused(): ApiError {
 }
 
 export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
-  const { config, sessions, securityLog, logger } = options;
+  const { config, sessions, logger } = options;
+  const securityLog = neverThrows(options.securityLog);
   const now = options.now ?? (() => Date.now());
   const flows = new Map<string, Flow>();
 
@@ -82,23 +94,23 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
   const discover =
     options.discover ??
     (async () => {
-      const configuration = await client.discovery(
-        new URL(config.issuerUrl),
-        config.clientId,
-        config.clientSecret,
-      );
-      // The loopback pilot has no TLS (AD10-D8); the issuer is an internal
-      // Compose address. Only an explicitly configured http issuer gets here.
-      if (config.allowInsecureIssuer) client.allowInsecureRequests(configuration);
-      return configuration;
+      return await client.discovery(new URL(config.issuerUrl), config.clientId, config.clientSecret);
     });
 
   async function configuration(): Promise<client.Configuration> {
     if (discovered === undefined) {
-      discovered = discover().catch((error: unknown) => {
-        discovered = undefined;
-        throw error;
-      });
+      discovered = discover()
+        .then((configured) => {
+          // The loopback pilot has no TLS (AD10-D8) and the issuer is an
+          // internal Compose address. Applied here, not inside discover(), so
+          // an injected discover() in a test behaves exactly as production.
+          if (config.allowInsecureIssuer) client.allowInsecureRequests(configured);
+          return configured;
+        })
+        .catch((error: unknown) => {
+          discovered = undefined;
+          throw error;
+        });
     }
     return discovered;
   }
@@ -202,7 +214,8 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
       let claims: client.IDToken | undefined;
       try {
         const configured = await configuration();
-        const tokens = await client.authorizationCodeGrant(configured, currentUrl, {
+        const exchange = options.exchange ?? client.authorizationCodeGrant;
+        const tokens = await exchange(configured, currentUrl, {
           expectedState: flow.state,
           expectedNonce: flow.nonce,
           pkceCodeVerifier: flow.pkceCodeVerifier,

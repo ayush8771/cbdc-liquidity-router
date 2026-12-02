@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Request, RequestHandler, Response } from "express";
 import { ApiError } from "../middleware/errors.js";
 import type { AuthUser } from "./devAuth.js";
-import type { SecurityLog, SessionStore, StoredSession } from "./sessionStore.js";
+import { neverThrows, type SecurityLog, type SessionStore, type StoredSession } from "./sessionStore.js";
 
 // Cookie sessions for AUTH_MODE=oidc (contract v0.5 §2; AD10-D4, approved
 // under D-27).
@@ -144,7 +144,9 @@ export interface SessionAuth {
 }
 
 export function createSessionAuth(options: SessionAuthOptions): SessionAuth {
-  const { store, securityLog } = options;
+  const { store } = options;
+  // The one fail-open component cannot be allowed to break what it records.
+  const securityLog = neverThrows(options.securityLog);
   const now = options.now ?? (() => new Date());
   const idleMs = options.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   const absoluteMs = options.absoluteTimeoutMs ?? ABSOLUTE_TIMEOUT_MS;
