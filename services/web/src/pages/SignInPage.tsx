@@ -42,6 +42,10 @@ export function SignInPage() {
   const preview = useSignInPreview();
   const auth = useAuth();
   const location = useLocation();
+  // Contract v0.5 §3: under AUTH_MODE=oidc there is no token to paste. The
+  // identity provider collects the credential, so this page offers one button
+  // and no field.
+  const cookieSession = auth.authMode === "oidc";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -121,9 +125,27 @@ export function SignInPage() {
                 <h2 id="signin-heading" className="font-serif-display text-title text-ink-primary">
                   Sign in
                 </h2>
-                <p className="text-ui text-ink-muted">Use the development token you generated on this machine.</p>
+                <p className="text-ui text-ink-muted">
+                  {cookieSession
+                    ? "Sign in with your organisation account."
+                    : "Use the development token you generated on this machine."}
+                </p>
               </div>
 
+              {cookieSession ? (
+                <div className="space-y-6">
+                  <Button type="button" className="w-full" iconEnd={<Icon name="arrowRight" size={16} />} onClick={auth.startSignIn}>
+                    Continue to sign-in
+                  </Button>
+                  <div aria-live="polite" className="space-y-3">
+                    {real ? (
+                      <Notice tone={real.tone} role={real.role} title={real.title}>
+                        {real.body}
+                      </Notice>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
               <form noValidate onSubmit={handleSubmit} className="space-y-6">
                 <FormField
                   label="Development token"
@@ -211,6 +233,7 @@ export function SignInPage() {
                   ) : null}
                 </div>
               </form>
+              )}
 
               <details className="group mt-8 border-t border-line-subtle pt-5">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-pill text-ui font-medium text-ink-secondary hover:text-paper-white [&::-webkit-details-marker]:hidden">
