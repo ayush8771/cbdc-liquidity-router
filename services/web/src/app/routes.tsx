@@ -3,6 +3,7 @@ import { RequireAuth } from "../auth/RequireAuth";
 import { AppShell } from "../components/layout/AppShell";
 import { BridgeMonitorPage } from "../pages/BridgeMonitorPage";
 import { ComparePage } from "../pages/ComparePage";
+import { DashboardLab } from "../pages/DashboardLab";
 import { DashboardPage } from "../pages/DashboardPage";
 import { HistoryPage } from "../pages/HistoryPage";
 import { NetworkPage } from "../pages/NetworkPage";
@@ -20,6 +21,9 @@ export const routes: RouteObject[] = [
   {
     element: <RequireAuth />,
     children: [
+      // Dashboard visual prototype, for review only. Outside AppShell so it can
+      // carry its own compact navigation; nothing on / imports it.
+      { path: "/lab/dashboard", element: <DashboardLab /> },
       {
         element: <AppShell />,
         children: [

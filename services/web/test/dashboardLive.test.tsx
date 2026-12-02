@@ -37,24 +37,33 @@ afterEach(() => {
 afterAll(() => server.close());
 
 const PREVIEW_NOTICE = "Preview data — illustrative, not from the API";
-const LIVE_FOOTNOTE = "A dash means the value isn't available.";
+// The live and preview footnotes open with the same sentence, so this must
+// match what only the live one says next.
+const LIVE_FOOTNOTE = /never zero\. Reward, latency and risk use placeholder weights/;
 const PREVIEW_FOOTNOTE = /The preview data has no fee cost, reward, latency or risk values/;
 const live = (search = "") => renderRoute(`/${search}`, { data: "live" });
 const fixture = fixtureSummary();
-const totalsRegion = () => screen.getByRole("region", { name: "Totals" });
+const totalsRegion = () => screen.getByRole("region", { name: "This window" });
 const recentCard = () => screen.getByRole("region", { name: "Recent transactions" });
 const policyTable = () => screen.getByRole("table", { name: "Metrics by policy" });
-// The loading skeleton is also a region named "Totals", so wait until its status is gone.
+// Two header rows: the four means share a group label above them.
+const policyRows = () =>
+  within(policyTable())
+    .getAllByRole("row")
+    .filter((r) => within(r).queryAllByRole("cell").length > 0);
+// The reference column only exists once a summary has arrived, so waiting for
+// it is waiting for the summary; the loading state has no such region.
 const findTotals = () =>
   waitFor(() => {
-    const region = screen.getByRole("region", { name: "Totals" });
-    expect(within(region).queryByRole("status")).toBeNull();
+    const region = screen.getByRole("region", { name: "This window" });
+    expect(screen.queryByText("Loading dashboard")).toBeNull();
     return region;
   });
 const errorAlerts = () => screen.queryAllByRole("alert");
 
 function tile(label: string) {
-  return within(totalsRegion()).getByText(label, { selector: "p" }).previousElementSibling;
+  const key = { "Rejected by feasibility": "\u2014 rejected by feasibility", "Allowed routed": "\u2014 allowed routed" }[label] ?? label;
+  return within(totalsRegion()).getByText(key).nextElementSibling;
 }
 
 type Seen = { kind: "summary" | "recent"; url: URL; authorization: string | null };
@@ -105,47 +114,41 @@ describe("Dashboard (desktop) on the live API: the summary", () => {
     expect(tile("Rejected by feasibility")).toHaveTextContent(formatCount(fixture.totals.rejectedByFeasibility));
   });
 
-  it("shows the activity bars: corridors by routed count, policies by request count", async () => {
+  it("shows one corridor row per corridor, with its routed count and completion denominator", async () => {
     mockWidth(1280);
     live();
     await findTotals();
-    const corridors = within(screen.getByRole("list", { name: "Routed transactions" })).getAllByRole("listitem");
+    const corridors = within(screen.getByRole("list", { name: "Routed decisions by corridor" })).getAllByRole("listitem");
     expect(corridors).toHaveLength(fixture.byCorridor.length);
     expect(corridors[1]).toHaveTextContent("GBR → PHL");
     expect(corridors[1]).toHaveTextContent("5");
-    const policies = within(screen.getByRole("list", { name: "Requests by policy" })).getAllByRole("listitem");
-    expect(policies).toHaveLength(fixture.byPolicy.length);
-    expect(policies[0]).toHaveTextContent("Waterfall");
-    expect(policies[0]).toHaveTextContent("5");
+    expect(corridors[1]).toHaveTextContent("4 allowed routed");
+    expect(corridors[1]).toHaveTextContent("50.0%");
   });
 
   it("shows the policy metrics from the API: counts, completion, and the means, with the fee cost as the percentage it is", async () => {
     mockWidth(1280);
     live();
     await findTotals();
-    const rows = within(policyTable()).getAllByRole("row").slice(1);
+    const rows = policyRows();
     expect(rows).toHaveLength(3);
     const waterfall = within(rows[0]!).getAllByRole("cell");
     expect(waterfall[1]).toHaveTextContent("5"); // requests
     expect(waterfall[2]).toHaveTextContent("3"); // allowed routed
     expect(waterfall[3]).toHaveTextContent("66.7%"); // 0.666667
-    expect(waterfall[4]).toHaveTextContent("1.56%"); // 1.563333, already a percentage: not multiplied
-    expect(waterfall[5]).toHaveTextContent("-0.2514");
+    expect(waterfall[4]).toHaveTextContent("-0.2514"); // mean reward
+    expect(waterfall[5]).toHaveTextContent("1.56%"); // 1.563333, already a percentage: not multiplied
     expect(waterfall[6]).toHaveTextContent("0.2571");
     expect(waterfall[7]).toHaveTextContent("0");
-    expect(within(rows[1]!).getAllByRole("cell")[4]).toHaveTextContent("1.40%");
+    expect(within(rows[1]!).getAllByRole("cell")[5]).toHaveTextContent("1.40%");
     expect(rows[2]).toHaveTextContent(/Experimental/);
   });
 
-  it("shows the corridor metrics and the summary's note", async () => {
+  it("shows the summary's own note, never one written by the page", async () => {
     mockWidth(1280);
     live();
     await findTotals();
-    const rows = within(screen.getByRole("table", { name: "Metrics by corridor" })).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(2);
-    expect(rows[1]).toHaveTextContent("GBR → PHL");
-    expect(within(rows[1]!).getAllByRole("cell")[3]).toHaveTextContent("50.0%");
-    expect(screen.getByText(fixture.note)).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Note from the summary" })).getByText(fixture.note)).toBeInTheDocument();
   });
 
   it("keeps the placeholder-weights label, the filters and the carry-over notice", async () => {
@@ -173,7 +176,7 @@ describe("Dashboard (desktop) on the live API: the summary", () => {
     live();
     await findTotals();
 
-    const rows = within(policyTable()).getAllByRole("row").slice(1);
+    const rows = policyRows();
     const cells = within(rows[1]!).getAllByRole("cell");
     for (const i of [3, 4, 5, 6, 7]) expect(within(cells[i]!).getByText("Not available")).toBeInTheDocument();
     expect(within(rows[0]!).getAllByRole("cell")[7]).toHaveTextContent("0"); // a real zero risk
@@ -295,10 +298,10 @@ describe("Dashboard (desktop): empty states", () => {
     server.use(dashboardHandler(empty()), transactionsHandler([]));
     live();
 
-    expect(await screen.findByText("No transactions yet", { selector: "h2, h3, p" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Totals" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "No transactions yet." })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Window composition" })).not.toBeInTheDocument();
     // The recent card has its own empty line.
-    expect(await within(recentCard()).findByText("No transactions yet.")).toBeInTheDocument();
+    expect(await within(recentCard()).findByText(/No transactions yet\. Routed transactions and their outcomes/)).toBeInTheDocument();
   });
 
   it("shows 'No transactions in this window' for a filtered, empty summary, and Clear filters goes back", async () => {
@@ -307,7 +310,7 @@ describe("Dashboard (desktop): empty states", () => {
     const user = userEvent.setup();
     const { router } = live("?policy=waterfall");
 
-    expect(await screen.findByText("No transactions in this window")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "No transactions in this window." })).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "Clear filters" }).at(-1)!);
 
     await waitFor(() => expect(router.state.location.search).toBe(""));
@@ -361,7 +364,7 @@ describe("Dashboard (desktop): independent errors", () => {
     expect(alert).toHaveTextContent("req-500");
     expect(alert).not.toHaveTextContent("BACKEND TEXT");
     expect(await within(recentCard()).findByRole("table", { name: "Recent transactions" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Totals" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "This window" })).not.toBeInTheDocument();
     await delay(60);
     expect(calls).toBe(1); // nothing was retried by itself
   });
@@ -466,8 +469,8 @@ describe("Dashboard (desktop): independent errors", () => {
       const { unmount } = live();
       expect(await screen.findByText("Couldn't load the dashboard")).toBeInTheDocument();
       expect(screen.getByRole("alert")).toHaveTextContent("response this page couldn't read");
-      expect(screen.queryByText("No transactions yet", { selector: "h2, h3" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("region", { name: "Totals" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { level: 1, name: "No transactions yet." })).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "This window" })).not.toBeInTheDocument();
       unmount();
     }
   });
@@ -550,13 +553,13 @@ describe("preview mode and the narrow layout are unchanged", () => {
     expect(tile("Transactions")).toHaveTextContent(formatCount(fixture.totals.transactions));
   });
 
-  it("below 1024px the dashboard is still the original, on preview data, with no request, even in live mode", () => {
+  it("below 1024px the dashboard is the same one, live, with no preview notice", async () => {
     mockWidth(800);
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
     live();
 
-    expect(screen.getByText(PREVIEW_NOTICE)).toBeInTheDocument();
-    expect(screen.queryByText("Live data")).not.toBeInTheDocument();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await findTotals();
+    expect(screen.queryByText(PREVIEW_NOTICE)).not.toBeInTheDocument();
+    expect(screen.getByText("Live data")).toBeInTheDocument();
+    expect(tile("Transactions")).toHaveTextContent(formatCount(fixture.totals.transactions));
   });
 });

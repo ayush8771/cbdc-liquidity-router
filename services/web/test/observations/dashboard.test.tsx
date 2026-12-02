@@ -69,7 +69,7 @@ describe("the desktop dashboard and the observation panel (D-24)", () => {
     expect(within(panel).getByText("USD/INR")).toBeInTheDocument();
     expect(seen).toEqual([{ pathname: "/api/rt/v1/observations/stream", authorization: "Bearer mock-analyst", accept: "text/event-stream" }]);
 
-    await waitFor(() => expect(within(screen.getByRole("region", { name: "Totals" })).queryByRole("status")).toBeNull());
+    await waitFor(() => expect(screen.getByRole("region", { name: "This window" })).toBeInTheDocument());
     expect(await screen.findByRole("region", { name: "Recent transactions" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Metrics by policy" })).toBeInTheDocument();
     expect(screen.getByText("Observations are shown for context. They do not affect routing.")).toBeInTheDocument();

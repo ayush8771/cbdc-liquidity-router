@@ -58,50 +58,75 @@ function StackedHeader({ over, children }: { over: string; children: ReactNode }
   );
 }
 
-const policyColumns: TableColumn<PolicySummary>[] = [
-  {
-    key: "policy",
-    header: "Policy",
-    cell: (p) => <PolicyCell policy={p.policy} tier={TIER[p.policy] ?? null} />,
-  },
-  { key: "count", header: "Requests", numeric: true, cell: (p) => formatCount(p.count) },
-  {
-    key: "allowed",
-    header: <StackedHeader over="Allowed">routed</StackedHeader>,
-    numeric: true,
-    cell: (p) => formatCount(p.allowedRouted),
-  },
-  {
-    key: "completion",
-    header: <StackedHeader over="Completion">rate</StackedHeader>,
-    numeric: true,
-    cell: (p) => rate(p.completionRate),
-  },
-  {
-    key: "fee",
-    header: <StackedHeader over="Mean">fee cost</StackedHeader>,
-    numeric: true,
-    cell: (p) => orUnavailable(formatMeanFeeCostPct(p.meanFeeCostPct)),
-  },
-  {
-    key: "reward",
-    header: <StackedHeader over="Mean">reward</StackedHeader>,
-    numeric: true,
-    cell: (p) => orUnavailable(formatMean(p.meanRewardAmountBased)),
-  },
-  {
-    key: "latency",
-    header: <StackedHeader over="Mean">latency</StackedHeader>,
-    numeric: true,
-    cell: (p) => orUnavailable(formatMean(p.meanLatencyTerm)),
-  },
-  {
-    key: "risk",
-    header: <StackedHeader over="Mean">risk</StackedHeader>,
-    numeric: true,
-    cell: (p) => orUnavailable(formatMean(p.meanRiskTerm)),
-  },
+/**
+ * The four means, which the engine may not report at all. When a column has no
+ * value in any row it is not worth the width of a populated one, so it is
+ * narrowed and dimmed rather than dropped: the reader still sees which metrics
+ * exist and that none of them is available, instead of four wide empty bands
+ * competing with the counts. Nothing is recomputed or hidden.
+ */
+const MEANS: { key: string; name: string; read: (p: PolicySummary) => string | null }[] = [
+  { key: "reward", name: "Reward", read: (p) => formatMean(p.meanRewardAmountBased) },
+  { key: "fee", name: "Fee cost %", read: (p) => formatMeanFeeCostPct(p.meanFeeCostPct) },
+  { key: "latency", name: "Latency", read: (p) => formatMean(p.meanLatencyTerm) },
+  { key: "risk", name: "Risk", read: (p) => formatMean(p.meanRiskTerm) },
 ];
+
+/** What the four mean columns share, said once above them instead of on each. */
+const MEANS_GROUP = "Means over allowed routed · placeholder weights";
+
+/**
+ * A completion rate with its own share as a short bar. The bar is decorative:
+ * the percentage it encodes is printed beside it, and nothing is ranked or
+ * sorted by it.
+ */
+function CompletionCell({ value }: { value: number | null }) {
+  if (value === null) return <Unavailable />;
+  return (
+    <span className="inline-flex items-center justify-end gap-3">
+      {/* Only where the eight columns have room for it: below 1280px the bar's
+          width is what pushes the last column out of the card. */}
+      <span aria-hidden="true" className="hidden h-1 w-14 shrink-0 rounded-pill bg-surface-panel xl:block">
+        <span className="block h-full rounded-pill bg-chart-mark" style={{ width: `${Math.min(100, value * 100)}%` }} />
+      </span>
+      <span className="tabular-nums">{formatPercent(value)}</span>
+    </span>
+  );
+}
+
+function policyColumns(rows: PolicySummary[]): TableColumn<PolicySummary>[] {
+  return [
+    {
+      key: "policy",
+      header: "Policy",
+      cell: (p) => <PolicyCell policy={p.policy} tier={TIER[p.policy] ?? null} />,
+    },
+    { key: "count", header: "Requests", numeric: true, cell: (p) => formatCount(p.count) },
+    {
+      key: "allowed",
+      header: <StackedHeader over="Allowed">routed</StackedHeader>,
+      numeric: true,
+      cell: (p) => formatCount(p.allowedRouted),
+    },
+    {
+      key: "completion",
+      header: "Completion",
+      numeric: true,
+      cell: (p) => <CompletionCell value={p.completionRate} />,
+    },
+    ...MEANS.map((m) => {
+      const absent = rows.length > 0 && rows.every((p) => m.read(p) === null);
+      return {
+        key: m.key,
+        header: m.name,
+        group: MEANS_GROUP,
+        numeric: true,
+        className: absent ? "w-px px-2 text-ink-subtle" : undefined,
+        cell: (p: PolicySummary) => orUnavailable(m.read(p)),
+      } satisfies TableColumn<PolicySummary>;
+    }),
+  ];
+}
 
 /**
  * One row per policy, in the order the API gives them: never sorted or
@@ -112,7 +137,7 @@ export function PolicyMetricsTable({ rows }: { rows: PolicySummary[] }) {
   return (
     <Table
       caption="Metrics by policy"
-      columns={policyColumns}
+      columns={policyColumns(rows)}
       rows={rows}
       getRowKey={(p) => p.policy}
       empty={<p className="text-ui text-ink-muted">No policy requests in this window.</p>}

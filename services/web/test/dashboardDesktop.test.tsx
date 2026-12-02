@@ -30,29 +30,79 @@ afterEach(() => {
 
 const PREVIEW_NOTICE = "Preview data — illustrative, not from the API";
 const all = () => queryPreviewDashboard({ window: { from: null, to: null } });
-const totalsRegion = () => screen.getByRole("region", { name: "Totals" });
-const policyRows = () => within(screen.getByRole("table", { name: "Metrics by policy" })).getAllByRole("row").slice(1);
+// The window's figures live in the reference column's "This window" block.
+const thisWindow = () => screen.getByRole("region", { name: "This window" });
+// Two header rows: the group label sits above the four means.
+const policyRows = () => within(screen.getByRole("table", { name: "Metrics by policy" })).getAllByRole("row").slice(2);
+const corridorRows = () => within(screen.getByRole("list", { name: "Routed decisions by corridor" })).getAllByRole("listitem");
 
 function expectTotals(totals: { transactions: number; routed: number; failed: number; rejectedByFeasibility: number }) {
-  const region = within(totalsRegion());
+  const region = within(thisWindow());
   for (const [label, value] of [
     ["Transactions", totals.transactions],
     ["Routed", totals.routed],
     ["Failed", totals.failed],
-    ["Rejected by feasibility", totals.rejectedByFeasibility],
+    ["\u2014 rejected by feasibility", totals.rejectedByFeasibility],
   ] as const) {
-    expect(region.getByText(label, { selector: "p" }).previousElementSibling).toHaveTextContent(formatCount(value));
+    expect(region.getByText(label).nextElementSibling).toHaveTextContent(formatCount(value));
   }
 }
 
-describe("DashboardPage at 1024px and above", () => {
-  it.each([1024, 1280, 1440])("shows the desktop dashboard at %ipx", (width) => {
+/** Allowed routed is the sum of the contract's own per-policy field, never routed \u2212 rejected. */
+function expectAllowedRouted(byPolicy: { allowedRouted: number }[]) {
+  const total = byPolicy.reduce((sum, p) => sum + p.allowedRouted, 0);
+  expect(within(thisWindow()).getByText("\u2014 allowed routed").nextElementSibling).toHaveTextContent(formatCount(total));
+}
+
+const MEANS_GROUP = "Means over allowed routed \u00b7 placeholder weights";
+const COLUMNS = ["Policy", "Requests", "Allowed routed", "Completion", MEANS_GROUP, "Reward", "Fee cost %", "Latency", "Risk"];
+
+describe("The dashboard, at every width", () => {
+  it.each([375, 768, 1024, 1280, 1440])("shows the same dashboard at %ipx", (width) => {
     mockWidth(width);
     renderRoute("/");
-    expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    const { totals } = all();
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: `${formatCount(totals.routed)} of ${formatCount(totals.transactions)} transactions returned a routing decision.`,
+      }),
+    ).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("region", { name: "Filters" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Metrics by policy" })).toBeInTheDocument();
+    expect(thisWindow()).toBeInTheDocument();
+  });
+
+  it("opens on a sentence that keeps routed, allowed routed, rejected and failed apart", () => {
+    mockWidth(1280);
+    renderRoute("/");
+    const { totals, byPolicy } = all();
+    const allowed = byPolicy.reduce((sum, p) => sum + p.allowedRouted, 0);
+    const lede = screen.getByRole("heading", { level: 1 }).parentElement!;
+    expect(lede).toHaveTextContent(
+      `${formatCount(totals.rejectedByFeasibility)} of those ${formatCount(totals.routed)} decisions were rejected by the feasibility rules, leaving ${formatCount(allowed)} allowed routed decisions as the denominator of every completion rate and mean below.`,
+    );
+    expect(lede).toHaveTextContent(
+      `The remaining ${formatCount(totals.failed)} transactions failed after validation and have no corridor.`,
+    );
+  });
+
+  it("says rejected by feasibility is counted inside routed, not beside it", () => {
+    mockWidth(1280);
+    renderRoute("/");
+    const composition = screen.getByRole("region", { name: "Window composition" });
+    expect(composition).toHaveTextContent("Rejected by feasibility is counted inside Routed, not beside it");
+    expect(composition).toHaveTextContent("Completed is a further subset of the allowed routed decisions");
+  });
+
+  it("defines each of the five words once, in the reference column", () => {
+    mockWidth(1280);
+    renderRoute("/");
+    const definitions = within(screen.getByRole("region", { name: "Definitions" }));
+    for (const term of ["Routed", "Rejected by feasibility", "Allowed routed", "Failed", "Completed"]) {
+      expect(definitions.getByText(term)).toBeInTheDocument();
+    }
   });
 
   it("labels the data as preview, with the required labels and notes", () => {
@@ -71,46 +121,38 @@ describe("DashboardPage at 1024px and above", () => {
     expect(screen.getByTestId("window")).toHaveTextContent("All time");
   });
 
-  it("shows one tile per contract total, with the summary's values", () => {
+  it("shows every contract total, with the summary's values", () => {
     mockWidth(1280);
     renderRoute("/");
     expectTotals(all().totals);
+    expectAllowedRouted(all().byPolicy);
   });
 
-  it("calls the corridor series Routed transactions, and the policy series Requests", () => {
+  it("gives one corridor row per corridor, and says a failed transaction has no corridor", () => {
     mockWidth(1280);
     renderRoute("/");
-    const corridors = screen.getByRole("list", { name: "Routed transactions" });
-    expect(within(corridors).getAllByRole("listitem")).toHaveLength(all().byCorridor.length);
-    expect(screen.getByText("Routed transactions per corridor. Failed transactions have no corridor.")).toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: "Requests by policy" })).getAllByRole("listitem")).toHaveLength(
-      all().byPolicy.length,
-    );
-    expect(screen.queryByRole("list", { name: "Transactions by corridor" })).not.toBeInTheDocument();
+    expect(corridorRows()).toHaveLength(all().byCorridor.length);
+    expect(screen.getByRole("heading", { level: 2, name: "Corridors" })).toBeInTheDocument();
+    expect(screen.getByText(/A failed transaction has no corridor, so it appears in no row/)).toBeInTheDocument();
   });
 
-  it("gives each corridor bar its routed count, not a total that includes failed transactions", () => {
+  it("shows each corridor's routed count and the allowed routed its completion was taken over", () => {
     mockWidth(1280);
     renderRoute("/");
-    const first = all().byCorridor[0]!;
-    const bars = within(screen.getByRole("list", { name: "Routed transactions" })).getAllByRole("listitem");
-    expect(bars[0]!.getAttribute("aria-label")).toContain(`${first.routed} transactions`);
+    all().byCorridor.forEach((c, i) => {
+      const row = corridorRows()[i]!;
+      expect(row).toHaveTextContent(`${formatCount(c.routed)}Routed`);
+      expect(row).toHaveTextContent(`${formatCount(c.allowedRouted)} allowed routed`);
+    });
+    // The completion denominator is not the corridor's routed count.
+    expect(all().byCorridor.some((c) => c.routed !== c.allowedRouted)).toBe(true);
   });
 
   it("shows the policy metrics table with requests and allowed routed as separate columns", () => {
     mockWidth(1280);
     renderRoute("/");
     const table = screen.getByRole("table", { name: "Metrics by policy" });
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Policy",
-      "Requests",
-      "Allowed routed",
-      "Completion rate",
-      "Mean fee cost",
-      "Mean reward",
-      "Mean latency",
-      "Mean risk",
-    ]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(COLUMNS);
     const summary = all();
     expect(policyRows()).toHaveLength(summary.byPolicy.length);
     summary.byPolicy.forEach((p, i) => {
@@ -126,16 +168,7 @@ describe("DashboardPage at 1024px and above", () => {
     mockWidth(1024);
     renderRoute("/");
     const table = screen.getByRole("table", { name: "Metrics by policy" });
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Policy",
-      "Requests",
-      "Allowed routed",
-      "Completion rate",
-      "Mean fee cost",
-      "Mean reward",
-      "Mean latency",
-      "Mean risk",
-    ]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(COLUMNS);
     expect(screen.queryByText(/Scroll sideways/)).not.toBeInTheDocument();
   });
 
@@ -165,15 +198,11 @@ describe("DashboardPage at 1024px and above", () => {
     );
   });
 
-  it("shows corridor metrics with the completion denominator", () => {
+  it("never prints a completed count the API did not return", () => {
     mockWidth(1280);
     renderRoute("/");
-    const rows = within(screen.getByRole("table", { name: "Metrics by corridor" })).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(all().byCorridor.length);
-    const first = all().byCorridor[0]!;
-    const cells = within(rows[0]!).getAllByRole("cell");
-    expect(cells[1]).toHaveTextContent(formatCount(first.routed));
-    expect(cells[2]).toHaveTextContent(formatCount(first.allowedRouted));
+    // Completion is a rate; "N of M allowed routed" would be a completed count derived from it.
+    expect(screen.queryByText(/\d+ of \d+ allowed routed/)).not.toBeInTheDocument();
   });
 
   it("keeps recent transactions separate, and says the filters don't apply to them", () => {
@@ -225,7 +254,7 @@ describe("Dashboard filters (URL-backed)", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Corridor" }), "GBR->PHL");
     expect(router.state.location.search).toBe(`?corridor=${encodeURIComponent("GBR->PHL")}`);
     expectTotals(queryPreviewDashboard({ corridor: "GBR->PHL", window: { from: null, to: null } }).totals);
-    expect(within(screen.getByRole("list", { name: "Routed transactions" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(corridorRows()).toHaveLength(1);
   });
 
   it("filters the summary by policy", async () => {
@@ -305,7 +334,7 @@ describe("Dashboard invalid filters", () => {
     mockWidth(1280);
     renderRoute("/?from=2026-11-03&to=2026-11-03");
     expect(screen.queryByText(RANGE_MESSAGE)).not.toBeInTheDocument();
-    expect(screen.getByText("No transactions in this window")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "No transactions in this window." })).toBeInTheDocument();
   });
 
   it("reports a malformed date and an unknown corridor or policy", () => {
@@ -332,31 +361,51 @@ describe("Dashboard states", () => {
     mockWidth(1280);
     const user = userEvent.setup();
     const { router } = renderRoute("/?from=2000-01-01&to=2000-01-02");
-    expect(screen.getByText("No transactions in this window")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "No transactions in this window." })).toBeInTheDocument();
+    expect(screen.getByText("This window is empty")).toBeInTheDocument();
     expect(screen.getByTestId("window")).toHaveTextContent(describeWindow(toWindow({ from: "2000-01-01", to: "2000-01-02" })));
-    expect(screen.queryByRole("table", { name: "Metrics by policy" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Totals" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Window composition" })).not.toBeInTheDocument();
     // One Clear filters button in the filter bar, and one in the empty state.
     const clear = screen.getAllByRole("button", { name: "Clear filters" });
     expect(clear).toHaveLength(2);
     await user.click(clear[1]!);
     expect(router.state.location.search).toBe("");
-    expect(screen.getByRole("table", { name: "Metrics by policy" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Window composition" })).toBeInTheDocument();
   });
 
-  it("shows ?state=empty as no transactions yet, even with all the data present", () => {
+  it("an empty window leaves the unfiltered Recent transactions list alone", () => {
+    mockWidth(1280);
+    renderRoute("/?from=2000-01-01&to=2000-01-02");
+    // The filters apply to the summary only, so the history must not look emptied.
+    const recent = within(screen.getByRole("region", { name: "Recent transactions" }));
+    expect(recent.getAllByRole("row")).toHaveLength(6); // header + 5
+    expect(recent.getAllByRole("link", { name: /^View transaction/ })[0]).toHaveAttribute(
+      "href",
+      `/transactions/${PREVIEW_TRANSACTIONS[0]!.id}`,
+    );
+    // The corridor and policy sections stay too, each saying it has nothing, not zero.
+    expect(screen.getByText("No corridor returned a routed decision in this window.")).toBeInTheDocument();
+    expect(screen.getByText("No policy requests in this window.")).toBeInTheDocument();
+  });
+
+  it("shows ?state=empty as a window of real zeros, not the populated preview figures", () => {
     mockWidth(1280);
     renderRoute("/?state=empty");
-    expect(screen.getByText("No transactions yet")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "No transactions yet." })).toBeInTheDocument();
+    expectTotals({ transactions: 0, routed: 0, failed: 0, rejectedByFeasibility: 0 });
+    expect(screen.getByText(/Every figure above is a real zero returned for this window/)).toBeInTheDocument();
     // Scoped to the page content: the sidebar has its own link to the same screen.
-    expect(within(screen.getByRole("main")).getByRole("link", { name: "Simulate a transfer" })).toHaveAttribute("href", "/transactions/new");
+    expect(within(screen.getByRole("main")).getAllByRole("link", { name: "Simulate a transfer" })[0]).toHaveAttribute(
+      "href",
+      "/transactions/new",
+    );
   });
 
   it("shows the loading state", () => {
     mockWidth(1280);
     renderRoute("/?state=loading");
     expect(screen.getAllByRole("status").some((s) => s.textContent?.includes("Loading dashboard"))).toBe(true);
-    expect(screen.queryByRole("table", { name: "Metrics by policy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Window composition" })).not.toBeInTheDocument();
   });
 
   it("shows the error state, keeps the filters, and recovers with Try again", async () => {
@@ -372,37 +421,32 @@ describe("Dashboard states", () => {
   });
 });
 
-describe("Dashboard below 1024px", () => {
-  it.each([1023, 768, 375])("keeps the existing dashboard, unchanged, at %ipx", (width) => {
+describe("Below 1024px", () => {
+  it.each([1023, 768, 375])("shows the one dashboard, with its filters and figures, at %ipx", (width) => {
     mockWidth(width);
     renderRoute("/");
-    // The existing page's own content and wording, including its footnote.
-    expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     expect(screen.getByText(PREVIEW_NOTICE)).toBeInTheDocument();
-    expect(screen.getByText("Transactions per corridor.")).toBeInTheDocument();
-    expect(screen.getByText("Transactions per requested policy.")).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Transactions by corridor" })).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Transactions by policy" })).toBeInTheDocument();
-    expect(screen.getByText(/What the per-group counts include is still being agreed in the API contract/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Filters" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Metrics by policy" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Routed decisions by corridor" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Recent transactions" })).toBeInTheDocument();
-    // None of the desktop additions.
-    expect(screen.queryByRole("region", { name: "Filters" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Metrics by policy" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Metrics by corridor" })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("window")).not.toBeInTheDocument();
-    expect(screen.queryByText("Routed transactions per corridor. Failed transactions have no corridor.")).not.toBeInTheDocument();
+    expectTotals(all().totals);
+    // Every mandatory disclosure is present at phone width too.
+    expect(screen.getAllByText("Placeholder weights").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Simulated").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Replay transactions don't consume liquidity/)).toBeInTheDocument();
   });
 
-  it("ignores the new filter parameters", () => {
+  it("applies the filter parameters at every width", () => {
     mockWidth(800);
     renderRoute("/?policy=waterfall&from=2026-11-05&to=2026-11-01");
-    expect(screen.queryByText(RANGE_MESSAGE)).not.toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Transactions by policy" })).toBeInTheDocument();
+    expect(screen.getByText(RANGE_MESSAGE)).toBeInTheDocument();
+    expect(screen.getByText("The summary isn't shown")).toBeInTheDocument();
   });
 
   it.each([
-    ["loading", () => expect(screen.getByRole("status")).toHaveTextContent("Loading dashboard")],
-    ["empty", () => expect(screen.getByText("No transactions yet")).toBeInTheDocument()],
+    ["loading", () => expect(screen.getAllByRole("status").some((n) => n.textContent?.includes("Loading dashboard"))).toBe(true)],
+    ["empty", () => expect(screen.getByRole("heading", { level: 1, name: "No transactions yet." })).toBeInTheDocument()],
     ["error", () => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the dashboard")],
   ])("keeps the %s state", (state, check) => {
     mockWidth(1023);

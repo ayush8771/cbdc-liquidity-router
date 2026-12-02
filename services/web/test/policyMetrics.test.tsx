@@ -22,10 +22,14 @@ const policy = (patch: Partial<PolicySummary> = {}): PolicySummary => ({
 
 /** The cells of a row, by column name. */
 function cells(row: HTMLElement) {
-  const [name, count, allowed, completion, fee, reward, latency, risk] = within(row).getAllByRole("cell");
+  const [name, count, allowed, completion, reward, fee, latency, risk] = within(row).getAllByRole("cell");
   return { name: name!, count: count!, allowed: allowed!, completion: completion!, fee: fee!, reward: reward!, latency: latency!, risk: risk! };
 }
-const bodyRows = () => within(screen.getByRole("table")).getAllByRole("row").slice(1);
+// The policy table has two header rows (the means share a group label), the corridor table one.
+const bodyRows = () =>
+  within(screen.getByRole("table"))
+    .getAllByRole("row")
+    .filter((r) => within(r).queryAllByRole("cell").length > 0);
 
 describe("formatMeanFeeCostPct", () => {
   // meanFeeCostPct is already a percentage number: 1.56 means 1.56%.
@@ -71,17 +75,18 @@ describe("formatMean", () => {
 });
 
 describe("PolicyMetricsTable", () => {
-  it("has the eight columns, with requests and allowed routed as separate columns", () => {
+  it("has the eight columns, with requests and allowed routed as separate columns, and the four means grouped", () => {
     render(<PolicyMetricsTable rows={[policy()]} />);
     expect(within(screen.getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Policy",
       "Requests",
       "Allowed routed",
-      "Completion rate",
-      "Mean fee cost",
-      "Mean reward",
-      "Mean latency",
-      "Mean risk",
+      "Completion",
+      "Means over allowed routed · placeholder weights",
+      "Reward",
+      "Fee cost %",
+      "Latency",
+      "Risk",
     ]);
   });
 

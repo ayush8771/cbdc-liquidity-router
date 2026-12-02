@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { cx } from "../../lib/cx";
 import { Label } from "./Label";
 import { Icon } from "./Icon";
 
@@ -15,18 +16,20 @@ type FormFieldProps = {
   helper?: ReactNode;
   error?: string | null;
   required?: boolean;
+  /** Sizing for the field as a whole, e.g. a fixed width inside a control row. */
+  className?: string;
   /** Renders the control with the ids and ARIA attributes that link it to its label, helper and error. */
   children: (control: FieldControlProps) => ReactNode;
 };
 
-export function FormField({ label, helper, error, required, children }: FormFieldProps) {
+export function FormField({ label, helper, error, required, className, children }: FormFieldProps) {
   const id = useId();
   const helperId = helper ? `${id}-helper` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [errorId, helperId].filter(Boolean).join(" ") || undefined;
 
   return (
-    <div className="space-y-2">
+    <div className={cx("space-y-2", className)}>
       <Label htmlFor={id} required={required}>
         {label}
       </Label>
