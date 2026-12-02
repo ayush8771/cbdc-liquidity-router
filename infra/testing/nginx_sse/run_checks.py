@@ -14,8 +14,8 @@ Checks (each prints PASS or FAIL; exit status 1 on any FAIL):
   3  a quiet stream with 15 s heartbeats stays open past 60 s   control: a silent stream is cut by Nginx's read timeout
   4  a client abort reaches the backend and frees its slot      control: the open stream is counted first
   5  401, 429, 503 and 405 arrive with status, headers and JSON body intact, and request headers are forwarded
-  7  the Phase 3.2-S1 security headers arrive on every response: the stream, /healthz, an /assets/ 404 and a
-     proxied 401   control: the headers are read from real responses, not from the template
+  7  the Phase 3.2-S1 security headers arrive on every response: the stream, /healthz, the SPA route /, an
+     /assets/ 404 and a proxied 401   control: the headers are read from real responses, not from the template
   6  a 502 while the backend is gone, and recovery after it returns on a NEW address   control: the address did change
      (a filler container takes the freed address first, because Docker would otherwise hand it to the restarted backend)
 Every socket and docker call has a deadline. Everything created is named with $P3_PROJECT and removed at the end.
@@ -155,6 +155,11 @@ def check_security_headers(rig: Rig) -> None:
     cases = [
         ("the stream", STREAM, None, 200),
         ("/healthz", "/healthz", None, 200),
+        # The SPA route the browser actually loads, and the location a stray add_header would most
+        # plausibly be added to. The app bundle is absent in this rig, so what answers 200 here is the
+        # Nginx image's own index page; either way the response comes from `location /`, which is what
+        # this case checks.
+        ("the SPA shell /", "/", None, 200),
         ("an /assets/ 404", "/assets/p3-does-not-exist.js", None, 404),
         ("a proxied 401", STREAM, {"X-Stub-Scenario": "401"}, 401),
     ]

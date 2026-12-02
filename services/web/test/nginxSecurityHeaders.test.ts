@@ -10,14 +10,56 @@ import { describe, expect, it } from "vitest";
 // assertions are in infra/testing/nginx_sse/run_checks.py, which boots the real template in the
 // pinned image.
 const templatePath = resolve(process.cwd(), "nginx.conf.template");
-// Comment lines are dropped first: they name the directives this slice must NOT ship.
-const template = readFileSync(templatePath, "utf8")
-  .split(/\r?\n/)
-  .filter((line) => !line.trim().startsWith("#"))
-  .join("\n");
-const rendered = template.replace(/\$\{(\w+)\}/g, (_m, name: string) =>
+const raw = readFileSync(templatePath, "utf8");
+const rendered = raw.replace(/\$\{(\w+)\}/g, (_m, name: string) =>
   ({ BACKEND_HOST: "backend", BACKEND_PORT: "4000", NGINX_LOCAL_RESOLVERS: "127.0.0.11" })[name] ?? "",
 );
+
+/**
+ * The config as Nginx reads it: comments removed, each statement on its own entry with the brace
+ * depth it sits at. A `#` inside a quoted value is not a comment, and a statement may be spread
+ * over several lines, so this scans characters instead of matching lines - a line-based match
+ * silently skips a directive it cannot parse, which is the one thing this file must never do.
+ */
+function statements(): { text: string; depth: number }[] {
+  const found: { text: string; depth: number }[] = [];
+  let depth = 0;
+  let current = "";
+  let quote: string | null = null;
+  let comment = false;
+  for (const ch of rendered) {
+    if (comment) {
+      if (ch === "\n") comment = false;
+      continue;
+    }
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+    } else if (ch === "#") {
+      comment = true;
+    } else if (ch === ";" || ch === "{" || ch === "}") {
+      const text = current.trim();
+      if (text) found.push({ text, depth });
+      current = "";
+      if (ch === "{") depth += 1;
+      if (ch === "}") depth -= 1;
+    } else {
+      current += ch === "\n" ? " " : ch;
+    }
+  }
+  const leftover = current.trim();
+  // Nothing may follow the last statement: an unterminated directive would be invisible below.
+  expect(leftover, `unterminated text at the end of ${templatePath}`).toBe("");
+  expect(quote, "an unclosed quote in nginx.conf.template").toBeNull();
+  return found;
+}
+
+const allStatements = statements();
 
 interface Directive {
   name: string;
@@ -35,24 +77,25 @@ interface Directive {
  * be able to hide that.
  */
 function directives(): Directive[] {
-  const found: Directive[] = [];
-  let depth = 0;
-  for (const line of rendered.split("\n")) {
-    const match = line.match(/^\s*add_header\s+(\S+)\s+(.*?)\s*(always)?;\s*$/);
-    if (match) {
-      found.push({
-        name: match[1] ?? "",
-        value: (match[2] ?? "").replace(/^"|"$/g, ""),
+  return allStatements
+    .filter((s) => /^add_header(\s|$)/.test(s.text))
+    .map(({ text, depth }) => {
+      const match = text.match(/^add_header\s+(\S+)\s+(.*?)(\s+always)?$/);
+      // Every add_header statement must parse. An unparsed one would otherwise be left out of the
+      // depth and duplicate checks below, which is how a directive hides in a location block.
+      expect(match, `could not parse the directive \`${text}\``).not.toBeNull();
+      return {
+        name: match?.[1] ?? "",
+        value: (match?.[2] ?? "").replace(/^"|"$/g, ""),
         depth,
-        always: match[3] === "always",
-      });
-    }
-    depth += (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
-  }
-  return found;
+        always: match?.[3] !== undefined,
+      };
+    });
 }
 
 const all = directives();
+/** The config without comments: what Nginx acts on, for the "must not ship" assertions. */
+const config = allStatements.map((s) => s.text).join(";") + ";";
 
 /** The one value of `add_header <name> …;`. Fails when the directive is absent or repeated. */
 function header(name: string): string {
@@ -70,8 +113,8 @@ function policyDirectives(value: string): string[] {
 
 describe("web response security headers (AD-10 §5.2, slice 3.2-S1)", () => {
   it("renders with no placeholder left and no empty substitution", () => {
-    expect(rendered).not.toContain("${");
-    expect(rendered).toContain("http://backend:4000");
+    expect(config).not.toContain("${");
+    expect(config).toContain("http://backend:4000");
   });
 
   it("sets every add_header at server level, so none of them is dropped", () => {
@@ -124,12 +167,12 @@ describe("web response security headers (AD-10 §5.2, slice 3.2-S1)", () => {
     expect(csp).not.toMatch(/report-uri|report-to/);
     expect(csp).not.toContain("http");
     expect(csp).not.toContain("unsafe-");
-    expect(rendered).not.toMatch(/report_to|Reporting-Endpoints/);
+    expect(config).not.toMatch(/report_to|Reporting-Endpoints/);
   });
 
   it("adds no HSTS and no upgrade-insecure-requests", () => {
     // No TLS exists (AD10-D8 unapproved) and the stack is plain HTTP on loopback.
     expect(all.map((d) => d.name)).not.toContain("Strict-Transport-Security");
-    expect(rendered).not.toContain("upgrade-insecure-requests");
+    expect(config).not.toContain("upgrade-insecure-requests");
   });
 });

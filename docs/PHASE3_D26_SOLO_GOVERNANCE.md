@@ -15,7 +15,7 @@ Target B continues as a solo project. The reviewer roles of `docs/PHASE3_SCOPE.m
 | Earlier decision | Status under D-26 |
 |---|---|
 | **D-19** (gate technical reviewers per gate) | The project owner is the **sole** technical reviewer and approver. Gate reviews still happen and are recorded as `review: owner (solo), no independent reviewer`. |
-| **D-20** (second-reviewer rule when approver is also lead) | **Not satisfiable, and not claimed.** Replaced by a mechanical second check: a written self-review checklist in the pull request, plus CI — the Phase 1 suite, the ingestion suite, the A-4 demonstrations and `e2e/stack-security.py`. A mechanical check is **not** equivalent to human review. |
+| **D-20** (second-reviewer rule when approver is also lead) | **Not satisfiable, and not claimed.** Replaced by a mechanical second check: a written self-review checklist in the pull request, plus the test suites. **What CI enforces:** the Phase 1 suite, the ingestion suite (`phase3-observations.yml`) and `e2e/stack-security.py` (`phase2-stack.yml`). **What is verified locally only:** the A-4 demonstrations (`run_demo.py`, `run_fixture_demo.py`) — no workflow runs them, so they are a manual step, not an enforced gate. A mechanical check is **not** equivalent to human review, and a locally-run check is weaker still. |
 | **D-21** (milestone 3.1 deliverable leads) | The owner is the lead of all remaining deliverables. Past leads stay recorded as history. |
 | **D-23** (adjusted AD-2, AD-5, AD-12 reviewers) | **Superseded by D-26** for future reviews. Kept verbatim in `docs/PHASE3_SCOPE.md` as the record of what was confirmed on 24 November 2026. |
 
@@ -67,18 +67,37 @@ draft**, so the audit and security-log half of milestone 3.2 is not approvable b
 `services/web/nginx.conf.template`, server level, every header with `always` so error and 404 responses
 carry them too:
 
+**Enforced** by this slice:
+
 - `X-Content-Type-Options: nosniff` (pre-existing, unchanged)
-- `X-Frame-Options: DENY` — **enforced** framing protection
+- `X-Frame-Options: DENY` — framing protection, enforced
 - `Referrer-Policy: no-referrer`
-- `Permissions-Policy` — an explicit, short deny list
-- `Content-Security-Policy-Report-Only` — the §5.2 policy with `form-action 'self'`
+- `Permissions-Policy` — an explicit **short** deny list of nine features. Powerful features it does not
+  name (for example `bluetooth`, `serial`, `hid`, `idle-detection`, `clipboard-read`) stay at the
+  browser default; this is not an "everything off" policy.
+
+**Not enforced — reporting only:**
+
+- `Content-Security-Policy-Report-Only` — the §5.2 policy with `form-action 'self'`. **This header
+  blocks nothing.** It reports what an enforcing policy *would* block. Script injection, exfiltration
+  to any origin, an injected `<base>`, off-site form posts and object embedding all remain fully
+  available to an attacker, so threat-model **S-4 is not mitigated by this slice**. `frame-ancestors
+  'none'` is likewise unenforced, which is why `X-Frame-Options: DENY` ships enforced alongside it.
+  Promotion to an enforcing `Content-Security-Policy` is a later slice and needs a run with zero
+  violations first (AD10-D6).
 
 **Verification:** `services/web/test/nginxSecurityHeaders.test.ts` renders the template's `${…}`
 placeholders and asserts each directive, that the report-only header carries no reporting destination
 and no IdP origin, that no HSTS or `upgrade-insecure-requests` directive is present, and that no
-`location` block sets `add_header` — because Nginx **replaces** rather than merges `add_header`, so a
-location-level header would silently drop every server-level one. The test needs no Docker, no running
-stack and no network.
+nested block sets `add_header` — because Nginx **replaces** rather than merges `add_header`, so a
+location-level header would silently drop every server-level one. The config is scanned as Nginx reads
+it (comments removed, quotes respected, statements not lines), and **any `add_header` statement the
+test cannot parse fails the test**, so a directive cannot hide behind a trailing comment or a line
+break. The test needs no Docker, no running stack and no network.
+
+The live counterpart is check 7 of `infra/testing/nginx_sse/run_checks.py`, which boots this template
+in the pinned Nginx image and asserts the headers and the exact report-only CSP directive set on the
+stream, `/healthz`, the SPA route `/`, an `/assets/` 404 and a proxied 401.
 
 **Not verified by this slice:** that the built bundle emits no inline script, and that React's `style`
 prop on `services/web/src/features/dashboard/ActivityBars.tsx` survives `style-src 'self'`. Both are
