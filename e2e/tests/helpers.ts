@@ -77,6 +77,16 @@ export function watchBrowser(page: Page, secrets: string[] = []): Watch {
   const clean = (text: string) => scrubbed(text, secrets).message.split("\n")[0].slice(0, 200);
 
   page.on("pageerror", (error) => problems.push(`page error: ${clean(`${error.name}: ${error.message}`)}`));
+  // Phase 3.2-S1 (AD10-D6): the CSP ships report-only and has no report-uri, so the browser console
+  // is the only place a violation appears. Chrome logs them as `[Report Only] Refused to ...`.
+  // Promoting the policy to enforcing needs a run with zero of these, so every browser test that
+  // calls assertClean() is that evidence.
+  page.on("console", (message) => {
+    const text = message.text();
+    if (/Content Security Policy|Refused to (load|execute|apply|connect|frame)/i.test(text)) {
+      problems.push(`CSP violation: ${clean(text)}`);
+    }
+  });
   page.on("response", (response) => {
     const url = new URL(response.url());
     if (url.origin === origin && response.status() >= 400) {
