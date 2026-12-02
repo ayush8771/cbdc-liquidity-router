@@ -1,0 +1,78 @@
+-- Phase 3.2 database roles (AD-10 §5.6 minus the observation roles; AD-11
+-- Part A §4), approved under D-27 (AD10-D10).
+--
+-- Idempotent: safe to re-run after every migration. Applied by
+-- `services/backend/scripts/apply-db-roles.mjs`, which substitutes the three
+-- :NAME placeholders from the *_FILE secrets and runs each statement in one
+-- transaction as the schema owner.
+--
+-- Passwords are NEVER written here. :app_password, :retention_password and
+-- :seed_password are bound as literals by the applier, which reads them from
+-- the mounted secret files and never logs them.
+--
+-- What this enforces:
+--   * contract §6.1 append-only: cbdc_app has no UPDATE and no DELETE on any
+--     business or audit table;
+--   * AD-11 Part A: Session is the one mutable table; SecurityEvent is
+--     INSERT-only for cbdc_app;
+--   * AD-6 B-5: the inference service gets no role at all.
+-- There is deliberately no cbdc_security_log role: with INSERT-only
+-- SecurityEvent privileges on cbdc_app and no privileged mutation in 3.2 to
+-- make atomic, it would add a second pool for no property this milestone
+-- needs. Reopening it is AD10-D14 / AD11-D10, which stay out of scope.
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cbdc_app') THEN
+        CREATE ROLE cbdc_app LOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cbdc_retention') THEN
+        CREATE ROLE cbdc_retention LOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cbdc_seed') THEN
+        CREATE ROLE cbdc_seed LOGIN;
+    END IF;
+END
+$$;
+
+ALTER ROLE cbdc_app PASSWORD :app_password;
+ALTER ROLE cbdc_retention PASSWORD :retention_password;
+ALTER ROLE cbdc_seed PASSWORD :seed_password;
+
+-- No role may create objects in the schema; only the owner (migrate) may.
+REVOKE ALL ON SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed;
+GRANT USAGE ON SCHEMA public TO cbdc_app, cbdc_retention, cbdc_seed;
+
+-- Start from nothing, so a re-run after a privilege change cannot leave a
+-- stale grant behind.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed;
+
+-- cbdc_app: read and append only, on the Phase 2 business and audit tables.
+GRANT SELECT, INSERT ON
+    "User",
+    "TransactionRequest",
+    "RoutingDecision",
+    "Allocation",
+    "Comparison",
+    "Explanation",
+    "AuditLog"
+TO cbdc_app;
+
+-- Session (P-8) is the one mutable table: AD-10 §5.6 carves it out of the
+-- append-only rule, and no business record is involved.
+GRANT SELECT, INSERT, UPDATE, DELETE ON "Session" TO cbdc_app;
+
+-- SecurityEvent (P-7) is INSERT-only: the application writes events and can
+-- never read, alter or remove them.
+GRANT INSERT ON "SecurityEvent" TO cbdc_app;
+
+-- cbdc_retention: the 3.7 retention job. Created now, used by nothing yet.
+-- Never a Phase 2 business record.
+GRANT SELECT, DELETE ON "Session", "SecurityEvent" TO cbdc_retention;
+
+-- cbdc_seed: development seeding of User only (seedDevUsers.ts).
+GRANT SELECT, INSERT, UPDATE ON "User" TO cbdc_seed;
+
+-- Prisma's own migration bookkeeping stays with the owner.
+REVOKE ALL ON "_prisma_migrations" FROM cbdc_app, cbdc_retention, cbdc_seed;

@@ -71,6 +71,7 @@ model User {
   transactionRequests TransactionRequest[]
   comparisons         Comparison[]
   auditLogs           AuditLog[]
+  sessions            Session[]
 }
 
 /// Append-only. Saved once, after the inference outcome is known (§3.2, §6.1).
@@ -223,4 +224,54 @@ model AuditLog {
 
   @@index([at]) // PROVISIONAL
   @@index([requestId]) // PROVISIONAL
+}
+
+// ---- Phase 3.2 (AD-11 Part A, approved under D-27) ----
+
+/// P-8. Server-side sessions for AUTH_MODE=oidc. The only table the application
+/// role may UPDATE and DELETE; contract §6.1's append-only rule covers business
+/// records, which this is not. The table is the single owner of session state:
+/// there is no in-process cache, so a DELETE is visible to the next reader.
+model Session {
+  /// SHA-256 hex of the session id. The id itself is NEVER stored, so a database
+  /// read yields no usable cookie.
+  idSha256   String   @id @db.Char(64)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  /// Start of the idle window; updated on each authenticated request.
+  lastSeenAt DateTime @default(now()) @db.Timestamptz(3)
+  /// createdAt + the absolute lifetime. Never extended.
+  expiresAt  DateTime @db.Timestamptz(3)
+  /// The authenticated (iss, sub). Recorded for the audit trail; never trusted
+  /// for authorization, which uses User.role alone.
+  idpIssuer  String
+  idpSubject String
+
+  @@index([expiresAt]) // the 3.7 retention job
+  @@index([userId]) // session listing and session-specific revocation
+}
+
+/// P-7. Append-only security events, outside AuditLog so contract §6 and Q19 are
+/// unchanged. INSERT-only for cbdc_app. detail holds a fixed reason string and
+/// never a token, cookie, header, claim set or payload.
+model SecurityEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  at              DateTime @default(now()) @db.Timestamptz(3)
+  /// CHECK constraint in migration SQL; Prisma cannot express it.
+  action          String
+  /// "success" or "refused"; CHECK constraint in migration SQL.
+  outcome         String
+  /// Nullable and with no foreign key: a refused login has no user, and erasing
+  /// a user must not erase the record of its own refusal.
+  userId          String?
+  idpIssuer       String?
+  idpSubject      String?
+  /// No foreign key: the event must outlive the session row it describes.
+  sessionIdSha256 String?  @db.Char(64)
+  requestId       String?
+  detail          String?
+
+  @@index([at])
+  @@index([userId])
 }

@@ -20,6 +20,8 @@
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
     "prisma:seed": "prisma db seed",
+    "db:roles": "node scripts/apply-db-roles.mjs",
+    "db:roles:verify": "node scripts/verify-db-roles.mjs",
     "test": "node scripts/run-tests.mjs"
   },
   "prisma": {
@@ -28,6 +30,7 @@
   "dependencies": {
     "@prisma/client": "6.19.3",
     "express": "5.3.0",
+    "openid-client": "^6.9.1",
     "prisma": "6.19.3"
   },
   "devDependencies": {
