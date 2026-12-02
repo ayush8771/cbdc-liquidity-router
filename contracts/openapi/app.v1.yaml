@@ -35,7 +35,11 @@ servers:
   - url: /
     description: Same origin (Vite proxy → backend :4000). Paths carry the full /api/v1 prefix.
 security:
+  # Exactly one is active per backend process (contract v0.5 §1): AUTH_MODE=dev
+  # honours the bearer token, AUTH_MODE=oidc the session cookie. There is no
+  # dual-accept mode, so this list is an either/or, not a both.
   - devBearer: []
+  - sessionCookie: []
 tags:
   - name: system
   - name: auth
@@ -86,6 +90,66 @@ paths:
                 required: [status]
                 properties:
                   status: {type: string, const: ok}
+
+  # The three endpoints below exist only under AUTH_MODE=oidc (contract v0.5 §3).
+  # Under AUTH_MODE=dev they are not registered and answer 404.
+  /api/v1/auth/login:
+    get:
+      tags: [auth]
+      operationId: startLogin
+      summary: Start login (v0.5 §3). Public; reached by a plain top-level navigation.
+      security: []
+      responses:
+        '302':
+          description: |
+            Redirect to the provider's authorization endpoint, with PKCE S256,
+            state and nonce. Sets a short-lived HttpOnly flow cookie holding
+            only an opaque flow id; the verifier, state and nonce stay
+            server-side.
+          headers:
+            Location: {schema: {type: string}, description: The authorization URL.}
+            Set-Cookie: {schema: {type: string}, description: 'cbdc_login=<flow id>; HttpOnly; SameSite=Lax'}
+        '503': {$ref: '#/components/responses/IdpUnavailable'}
+
+  /api/v1/auth/callback:
+    get:
+      tags: [auth]
+      operationId: completeLogin
+      summary: Provider redirect target (v0.5 §3). Public; validates state, nonce and PKCE.
+      security: []
+      parameters:
+        - {name: code, in: query, required: false, schema: {type: string}}
+        - {name: state, in: query, required: false, schema: {type: string}}
+      responses:
+        '302':
+          description: Signed in. Sets the session cookie and redirects to the app.
+          headers:
+            Location: {schema: {type: string}}
+            Set-Cookie: {schema: {type: string}, description: The session cookie.}
+        '403':
+          description: |
+            Refused. The body never says which check failed: a wrong or missing
+            state, a wrong nonce, a failed PKCE exchange, a replayed callback,
+            an expired flow and an IdP subject that maps to no seeded user all
+            answer the same way. Each is recorded as a SecurityEvent.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '503': {$ref: '#/components/responses/IdpUnavailable'}
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the session (v0.5 §3)
+      description: |
+        Deletes the session row, clears the cookie, and closes that session's
+        open observation streams. Only that session: the same user's other
+        sessions are untouched.
+      parameters: [{$ref: '#/components/parameters/RequestId'}]
+      responses:
+        '204': {description: Signed out.}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/RequestRefused'}
+        '503': {$ref: '#/components/responses/SessionStoreUnavailable'}
 
   /api/v1/auth/me:
     get:
@@ -347,9 +411,25 @@ components:
       type: http
       scheme: bearer
       description: |
-        Development only (arch §8). A 64-hex token generated locally; the
-        backend stores only its SHA-256. MSW mock mode accepts only
-        "mock-viewer" and "mock-analyst", which the real backend rejects.
+        AUTH_MODE=dev only (arch §8). A 64-hex token generated locally; the
+        backend stores only its SHA-256.
+
+        The v0.4 sentence about MSW mock mode is struck by contract v0.5 §1:
+        no MSW exists in the web application.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: cbdc_session
+      description: |
+        AUTH_MODE=oidc only (contract v0.5 §2). An opaque 256-bit session id in
+        an HttpOnly, SameSite=Lax, Path=/ cookie; the server stores only its
+        SHA-256. 30 minutes idle, 8 hours absolute, a new id on every login.
+        No credential exists in JavaScript.
+
+        Every non-safe request under /api/ must also carry Origin matching the
+        app's own origin and the X-Requested-With header (contract v0.5 §4).
+        The one exception is GET /api/v1/auth/callback, a top-level navigation
+        protected by state, PKCE and nonce instead.
 
   parameters:
     RequestId:
@@ -377,7 +457,40 @@ components:
       description: MALFORMED_REQUEST
       content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
     Unauthenticated:
-      description: UNAUTHENTICATED — missing, malformed or unknown token.
+      description: |
+        UNAUTHENTICATED — missing, malformed or unknown token (AUTH_MODE=dev),
+        or missing, unknown, expired or revoked session (AUTH_MODE=oidc). One
+        message for all of them.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    RequestRefused:
+      description: |
+        ORIGIN_REFUSED or CSRF_REFUSED (contract v0.5 §4, §5). The origin or
+        Fetch Metadata rule refused the request, or a non-safe request under
+        /api/ did not carry X-Requested-With. Applied by method and prefix, so
+        a route added later is covered without being listed.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    RateLimited:
+      description: |
+        RATE_LIMITED (contract v0.5 §5, §6). The per-user limit was exceeded.
+      headers:
+        Retry-After: {schema: {type: string}, description: Seconds to wait.}
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    SessionStoreUnavailable:
+      description: |
+        SESSION_STORE_UNAVAILABLE (contract v0.5 §5). The session store could
+        not be read. Deliberately NOT a 401: authentication never fails open,
+        and this is recoverable, so the client retries rather than signing the
+        user out. Distinct from SHUTTING_DOWN, so the cause is never
+        mislabelled.
+      headers:
+        Retry-After: {schema: {type: string}, description: Seconds to wait.}
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    IdpUnavailable:
+      description: |
+        IDP_UNAVAILABLE — the identity provider could not be reached to start
+        or complete login.
+      headers:
+        Retry-After: {schema: {type: string}, description: Seconds to wait.}
       content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
     ForbiddenPolicy:
       description: FORBIDDEN_POLICY — a non-analyst requested ppoProjected.

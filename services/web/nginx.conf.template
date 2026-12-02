@@ -1,4 +1,15 @@
 # Rendered by the nginx image's entrypoint (envsubst) into conf.d/default.conf.
+#
+# conf.d/*.conf is included inside nginx's `http` block, so these two zones — which may only be
+# declared in `http` — belong here, outside `server`.
+#
+# Per-IP edge limits (AD10-D7, approved under D-27 as a WEAK control): behind Docker's published
+# ports nginx commonly sees the gateway address for every client, which turns these into one global
+# bucket. They are flood protection, not a per-client guarantee; the per-user limits in the backend
+# are the real control.
+limit_req_zone $binary_remote_addr zone=cbdc_api:10m rate=20r/s;
+limit_req_zone $binary_remote_addr zone=cbdc_auth:10m rate=10r/m;
+
 server {
     listen 80;
     server_name _;
@@ -13,13 +24,18 @@ server {
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy no-referrer always;
     add_header Permissions-Policy "accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()" always;
-    # Report-only first (AD10-D6). No report-uri/report-to: an off-host collector would be egress, so
-    # violations go to the browser console and the Playwright suites capture them. form-action is
-    # 'self' only; AD-10's `<IdP origin>` stays open under AD10-D3 and must not ship. No HSTS and no
+    # ENFORCED since Phase 3.2 (AD10-D6, approved under D-27). The policy is byte-identical to the
+    # 3.2-S1 report-only one, which the Playwright suites ran with zero violations; only the header
+    # name changed. `form-action 'self'` needs no identity-provider origin, because login starts as
+    # a plain top-level navigation to this same origin (contract v0.5 §3) and the provider itself is
+    # served under /idp/ here, so every step stays same-origin. Still no report-uri/report-to: an
+    # off-host collector would be egress (D-26 §2.1). Still no HSTS and no
     # upgrade-insecure-requests: there is no TLS (AD10-D8 unapproved) and the stack is HTTP loopback.
-    add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml;
+
+    limit_req_status 429;
 
     # Docker's DNS (set by the image from /etc/resolv.conf). With a variable in proxy_pass the
     # backend name is looked up per request, so nginx starts without the backend and follows it
@@ -32,8 +48,10 @@ server {
         return 200 "ok\n";
     }
 
-    # No URI part on proxy_pass: the request path and query go to the backend unchanged.
-    location /api/ {
+    # The three auth endpoints get the stricter zone (contract v0.5 §6). Declared before /api/ so
+    # the longest matching prefix wins.
+    location /api/v1/auth/ {
+        limit_req zone=cbdc_auth burst=10 nodelay;
         set $backend "http://${BACKEND_HOST}:${BACKEND_PORT}";
         proxy_pass $backend;
         proxy_http_version 1.1;
@@ -41,6 +59,40 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # No URI part on proxy_pass: the request path and query go to the backend unchanged.
+    location /api/ {
+        limit_req zone=cbdc_api burst=40 nodelay;
+        set $backend "http://${BACKEND_HOST}:${BACKEND_PORT}";
+        proxy_pass $backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Deliberately NOT changing proxy_buffering or proxy_read_timeout. The stream is unbuffered
+        # because the backend sends X-Accel-Buffering: no per response, and the default 60 s read
+        # timeout is a safety net that cuts a stream which has stopped sending heartbeats. Raising
+        # it removes that net; infra/testing/nginx_sse/run_checks.py has a control check that fails
+        # when it is gone.
+    }
+
+    # The identity provider, same origin (AD10-D3). Keeping it here rather than on a published port
+    # is what lets CSP stay `form-action 'self'` and `connect-src 'self'` with no provider origin:
+    # every step of login is same-origin. The name is resolved per request (a variable in
+    # proxy_pass), so without the `oidc` profile nginx still starts and only this path fails.
+    location /idp/ {
+        limit_req zone=cbdc_auth burst=20 nodelay;
+        set $idp "http://${IDP_HOST}:${IDP_PORT}";
+        proxy_pass $idp;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Keycloak builds absolute URLs from KC_HOSTNAME, so nothing is rewritten here.
+        proxy_redirect off;
     }
 
     # Vite's hashed files: never fall back to index.html, cache for a year.

@@ -53,6 +53,8 @@ function fixedSession(
     status,
     user: status === "signedIn" ? user : null,
     sessionNotice: null,
+    authMode: "dev",
+    startSignIn: () => {},
     signIn: async () => ({ ok: false, reason: "unavailable" }),
     signOut: () => {},
     api: createApiClient({ getToken: () => (status === "signedIn" ? MOCK_TOKENS[role] : null), fetchImpl }),

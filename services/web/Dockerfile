@@ -44,8 +44,10 @@ FROM ${NGINX_IMAGE} AS runtime
 # image set NGINX_LOCAL_RESOLVERS from /etc/resolv.conf (Docker's DNS), used by the template.
 ENV BACKEND_HOST=backend \
     BACKEND_PORT=4000 \
+    IDP_HOST=keycloak \
+    IDP_PORT=8080 \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
-    NGINX_ENVSUBST_FILTER="^(BACKEND_|NGINX_LOCAL_RESOLVERS)"
+    NGINX_ENVSUBST_FILTER="^(BACKEND_|IDP_|NGINX_LOCAL_RESOLVERS)"
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

@@ -88,6 +88,38 @@ def check_no_secrets(label: str, text: str, needles: list[str]) -> None:
     assert found == 0, f"{found} generated secret value(s) appear in {label}"
 
 
+def check_no_secrets_in_inspect(by_service: dict, needles: list[str]) -> str:
+    """AD10-D9 (D-27 R4, C3): no secret value in any container's configured environment.
+
+    Under the `secrets` profile every value arrives as a file under /run/secrets, so the
+    environment must carry only *_FILE paths. This is the check that would catch a well-meant
+    `DATABASE_URL: ${...}` creeping back into compose.yaml.
+    """
+    checked = []
+    for name, c in sorted(by_service.items()):
+        env = c.get("Config", {}).get("Env") or []
+        text = "\n".join(env)
+        check_no_secrets(f"the {name} container's environment", text, needles)
+        # A *_FILE variable must name a path, never hold the value itself.
+        for entry in env:
+            key, _, value = entry.partition("=")
+            if key.endswith("_FILE"):
+                assert value.startswith("/"), f"{name}: {key} is not a path"
+        checked.append(name)
+    return f"{len(checked)} container environments"
+
+
+def check_no_secrets_in_image_history(by_service: dict, needles: list[str]) -> str:
+    """No secret value baked into an image layer (AD10-D9). Build arguments included."""
+    images = sorted({c.get("Config", {}).get("Image") or c["Image"] for c in by_service.values()})
+    for image in images:
+        p = docker("history", "--no-trunc", "--format", "{{.CreatedBy}}{{.Comment}}", image)
+        if p.returncode != 0:
+            continue  # an image pulled by digest may have no local history; nothing to leak from
+        check_no_secrets(f"the history of {image}", p.stdout, needles)
+    return f"{len(images)} images"
+
+
 # --- checks that need the live stack ------------------------------------------------------------
 
 def check_token_file_not_writable(container_id: str) -> None:
@@ -147,6 +179,31 @@ def read_needles(tokens_file: str, env_file: str) -> list[str]:
     return [n for n in needles if len(n) >= 16]  # refuse to search for a trivially short value
 
 
+def read_secret_needles(secrets_dir: str | None) -> list[str]:
+    """The Phase 3.2 Compose secret values (AD10-D9), so they can be searched for too.
+
+    Reading them here is the only way to prove they are absent everywhere else. The file contents
+    are never printed; only counts and labels are.
+    """
+    if not secrets_dir:
+        return []
+    needles = []
+    for name in ("database_url", "oidc_client_secret", "keycloak_admin_password",
+                 "db_app_password", "db_retention_password", "db_seed_password"):
+        path = Path(secrets_dir) / name
+        if not path.is_file():
+            continue
+        value = path.read_text(encoding="utf-8").rstrip("\r\n")
+        if name == "database_url":
+            # The URL itself is not the secret; the password inside it is.
+            m = re.search(r"://[^:/@]+:([^@]+)@", value)
+            if m:
+                needles.append(m.group(1))
+            continue
+        needles.append(value)
+    return [n for n in needles if len(n) >= 16]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--project", required=True, help="the exact Compose project name")
@@ -154,10 +211,12 @@ def main(argv=None) -> int:
     ap.add_argument("--tokens-file", required=True)
     ap.add_argument("--env-file", required=True, help="postgres.env, for the generated password")
     ap.add_argument("--scan", action="append", default=[], help="extra file to scan for the secrets (repeatable)")
+    ap.add_argument("--secrets-dir", default=None,
+                    help="CBDC_SECRETS_DIR, for the Phase 3.2 Compose secret values (AD10-D9)")
     args = ap.parse_args(argv)
 
     try:
-        needles = read_needles(args.tokens_file, args.env_file)
+        needles = read_needles(args.tokens_file, args.env_file) + read_secret_needles(args.secrets_dir)
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"cannot read the tokens or env file ({type(e).__name__})", file=sys.stderr)
         return 2
@@ -170,6 +229,9 @@ def main(argv=None) -> int:
     r.check("the token file is mounted read-only, and only in the backend", lambda: check_token_mounts(by_service))
     r.check("a write to the mounted token file fails", lambda: check_token_file_not_writable(by_service["backend"]["Id"]))
     r.check("no container restarted", lambda: check_no_restart_loops(by_service))
+    # AD10-D9 (D-27 R4, C3): the two places a secret would leak if it were passed as a value.
+    r.check("no secret value in any container's environment", lambda: check_no_secrets_in_inspect(by_service, needles))
+    r.check("no secret value in any image's history", lambda: check_no_secrets_in_image_history(by_service, needles))
     for name, c in sorted(by_service.items()):
         def scan_logs(c=c, name=name):
             p = docker("logs", c["Id"])

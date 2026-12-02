@@ -25,6 +25,7 @@ const CONFIG: OidcAuthConfig = {
   redirectUri: "http://localhost:8080/api/v1/auth/callback",
   userIdClaim: "preferred_username",
   allowInsecureIssuer: true,
+  metadataUrl: undefined,
 };
 
 /**

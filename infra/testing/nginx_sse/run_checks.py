@@ -90,7 +90,12 @@ class Rig:
         self.start_stub()
         docker("run", "-d", "--name", self.nginx, "--network", self.net, "-p", "127.0.0.1::80",
                "-e", "BACKEND_HOST=backend", "-e", "BACKEND_PORT=4000", "-e", "NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1",
-               "-e", "NGINX_ENVSUBST_FILTER=^(BACKEND_|NGINX_LOCAL_RESOLVERS)",
+               # Must mirror services/web/Dockerfile: a placeholder the filter does not substitute
+               # stays in the config as a literal ${NAME}, which Nginx reads as an unknown variable
+               # and refuses to start on. There is no identity provider in this rig, so /idp/ simply
+               # has nothing behind it.
+               "-e", "IDP_HOST=keycloak", "-e", "IDP_PORT=8080",
+               "-e", "NGINX_ENVSUBST_FILTER=^(BACKEND_|IDP_|NGINX_LOCAL_RESOLVERS)",
                "-v", f"{(REPO / 'services' / 'web' / 'nginx.conf.template').as_posix()}:/etc/nginx/templates/default.conf.template:ro",
                nginx_image())
         self.port = int(docker("port", self.nginx, "80/tcp").splitlines()[0].rsplit(":", 1)[1])
@@ -169,12 +174,14 @@ def check_security_headers(rig: Rig) -> None:
             check(r.status == expected_status, f"7 {label} answers {expected_status}", f"status {r.status}")
             for name, value in EXPECTED_SECURITY_HEADERS.items():
                 check(h.get(name) == value, f"7 {label} carries {name}: {value}", repr(h.get(name)))
-            csp = h.get("content-security-policy-report-only", "")
+            # Phase 3.2 (AD10-D6, approved under D-27): the same directive set, now ENFORCED.
+            csp = h.get("content-security-policy", "")
             got = {part.strip() for part in csp.split(";") if part.strip()}
-            check(got == EXPECTED_CSP_DIRECTIVES, f"7 {label} carries the report-only CSP, unchanged",
+            check(got == EXPECTED_CSP_DIRECTIVES, f"7 {label} carries the enforced CSP, unchanged",
                   f"unexpected {sorted(got - EXPECTED_CSP_DIRECTIVES)}, missing {sorted(EXPECTED_CSP_DIRECTIVES - got)}")
-            # The policy must not be enforcing yet, and must name no reporting destination (it would be egress).
-            check("content-security-policy" not in h, f"7 {label} sends no enforcing CSP", repr(h.get("content-security-policy")))
+            # One policy only: a report-only header beside it would allow what the enforced one blocks.
+            check("content-security-policy-report-only" not in h, f"7 {label} sends no report-only CSP",
+                  repr(h.get("content-security-policy-report-only")))
             check("report-uri" not in csp and "report-to" not in csp, f"7 {label} names no CSP reporting destination")
             check("strict-transport-security" not in h, f"7 {label} sends no HSTS (there is no TLS)")
             permissions = h.get("permissions-policy", "")

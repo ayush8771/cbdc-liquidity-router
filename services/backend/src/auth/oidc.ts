@@ -94,7 +94,24 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
   const discover =
     options.discover ??
     (async () => {
-      return await client.discovery(new URL(config.issuerUrl), config.clientId, config.clientSecret);
+      if (config.metadataUrl === undefined) {
+        return await client.discovery(new URL(config.issuerUrl), config.clientId, config.clientSecret);
+      }
+      // The browser and this process reach the provider at different
+      // addresses, so the document is fetched from the internal one and its
+      // own `issuer` is taken as authoritative (see OidcAuthConfig.metadataUrl).
+      // Every id_token is still verified against that issuer.
+      const response = await fetch(config.metadataUrl, {
+        headers: { Accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`provider metadata returned ${response.status}`);
+      const metadata = (await response.json()) as client.ServerMetadata;
+      if (typeof metadata.issuer !== "string" || metadata.issuer === "") {
+        throw new Error("provider metadata has no issuer");
+      }
+      return new client.Configuration(metadata, config.clientId, config.clientSecret);
     });
 
   async function configuration(): Promise<client.Configuration> {

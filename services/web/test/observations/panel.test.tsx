@@ -18,6 +18,8 @@ function session(status: "signedIn" | "signedOut" = "signedIn"): AuthContextValu
     status,
     user: status === "signedIn" ? TEST_USER : null,
     sessionNotice: null,
+    authMode: "dev",
+    startSignIn: () => {},
     signIn: async () => ({ ok: false, reason: "unavailable" }),
     signOut: () => {},
     api: createApiClient({ getToken: () => null, fetchImpl: () => Promise.reject(new Error("the API client must not be used")) }),

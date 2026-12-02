@@ -13,6 +13,7 @@
  * - A 401 on a request that carried a token calls `onUnauthorized` (arch §8.3:
  *   "a 401 clears the token and returns to sign-in"). A 403 does not.
  */
+import { CSRF_HEADER, CSRF_HEADER_VALUE, type AuthMode } from "../auth/authMode";
 import { isErrorEnvelope, type ApiErrorDetails } from "./types";
 
 export const API_BASE_PATH = "/api/v1";
@@ -83,7 +84,17 @@ export type ApiClient = {
 export type ApiClientOptions = {
   /** Read on every request, so a token set after sign-in is used straight away. */
   getToken: () => string | null;
-  /** Called when a request that carried a token got 401. The session is over. */
+  /**
+   * Contract v0.5 §1. In `oidc` mode no token exists: the browser sends the
+   * HttpOnly session cookie itself, and every state-changing request carries
+   * the required custom header. Defaults to `dev`, which is v0.4 unchanged.
+   */
+  authMode?: AuthMode;
+  /**
+   * Called when a 401 ends the session. In `dev` mode that means a 401 on a
+   * request that carried a token; in `oidc` mode there is no token to check,
+   * so any 401 on a request the browser sent with its cookie ends it.
+   */
   onUnauthorized?: () => void;
   /** Defaults to `/api/v1`. */
   baseUrl?: string;
@@ -131,13 +142,16 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     init: { query?: RequestOptions["query"]; body?: unknown; signal?: AbortSignal; timeoutMs?: number },
   ): Promise<T> {
     assertSafePath(path);
-    const token = options.getToken();
+    const cookieSession = (options.authMode ?? "dev") === "oidc";
+    const token = cookieSession ? null : options.getToken();
     const headers: Record<string, string> = { Accept: "application/json" };
     if (token) headers.Authorization = `Bearer ${token}`;
     let body: string | undefined;
     if (method === "POST") {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(init.body ?? {});
+      // Contract v0.5 §4: required on every state-changing /api/ request.
+      if (cookieSession) headers[CSRF_HEADER] = CSRF_HEADER_VALUE;
     }
 
     const doFetch = options.fetchImpl ?? ((input, requestInit) => globalThis.fetch(input, requestInit));
@@ -176,8 +190,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         method,
         headers,
         body,
-        // No cookies: the only credential is the bearer token.
-        credentials: "omit",
+        // In dev mode the only credential is the bearer token, so no cookie is
+        // ever sent. In oidc mode the session cookie is the credential, and it
+        // goes same-origin only (contract v0.5 §2).
+        credentials: cookieSession ? "same-origin" : "omit",
         signal: controller ? controller.signal : init.signal,
       });
       text = await response.text();
@@ -222,7 +238,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return parsed as T;
     }
 
-    if (response.status === 401 && token) options.onUnauthorized?.();
+    // The session ended. In oidc mode there is no token to test for, so the
+    // mode itself decides whether a credential was sent (contract v0.5 §7).
+    if (response.status === 401 && (token || cookieSession)) options.onUnauthorized?.();
 
     if (isJson && isErrorEnvelope(parsed)) {
       const { code, message, details, requestId } = parsed.error;

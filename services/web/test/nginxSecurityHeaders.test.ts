@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 const templatePath = resolve(process.cwd(), "nginx.conf.template");
 const raw = readFileSync(templatePath, "utf8");
 const rendered = raw.replace(/\$\{(\w+)\}/g, (_m, name: string) =>
-  ({ BACKEND_HOST: "backend", BACKEND_PORT: "4000", NGINX_LOCAL_RESOLVERS: "127.0.0.11" })[name] ?? "",
+  ({ BACKEND_HOST: "backend", BACKEND_PORT: "4000", IDP_HOST: "keycloak", IDP_PORT: "8080", NGINX_LOCAL_RESOLVERS: "127.0.0.11" })[name] ?? "",
 );
 
 /**
@@ -142,10 +142,14 @@ describe("web response security headers (AD-10 §5.2, slice 3.2-S1)", () => {
     expect(permissions.filter((p) => !p.endsWith("=()"))).toEqual([]);
   });
 
-  it("sets the CSP in report-only mode, as exactly the §5.2 directive set", () => {
+  it("sets the CSP ENFORCED, as exactly the §5.2 directive set", () => {
+    // Phase 3.2 (AD10-D6, approved under D-27): the same policy, enforced. The
+    // directive list below is unchanged from the report-only slice, so a run
+    // that was clean in report-only mode cannot start failing because the
+    // policy widened or narrowed with the switch.
     // Exact equality, not substring: `script-src 'self'` is a substring of
     // `script-src 'self' * blob:`, so toContain would accept a wildcard widening.
-    expect(policyDirectives(header("Content-Security-Policy-Report-Only")).sort()).toEqual([
+    expect(policyDirectives(header("Content-Security-Policy")).sort()).toEqual([
       "base-uri 'none'",
       "connect-src 'self'",
       "default-src 'self'",
@@ -157,12 +161,13 @@ describe("web response security headers (AD-10 §5.2, slice 3.2-S1)", () => {
       "script-src 'self'",
       "style-src 'self'",
     ].sort());
-    // Report-only until a browser run shows zero violations; enforcing it is a later slice.
-    expect(all.map((d) => d.name)).not.toContain("Content-Security-Policy");
+    // The report-only header is gone: one policy, enforced, so a violation
+    // cannot be reported-but-allowed.
+    expect(all.map((d) => d.name)).not.toContain("Content-Security-Policy-Report-Only");
   });
 
   it("ships no reporting destination, no IdP origin and no unsafe-* source", () => {
-    const csp = header("Content-Security-Policy-Report-Only");
+    const csp = header("Content-Security-Policy");
     // An off-host collector would be egress (D-26 §2.1 item 1); AD-10's `<IdP origin>` is open.
     expect(csp).not.toMatch(/report-uri|report-to/);
     expect(csp).not.toContain("http");

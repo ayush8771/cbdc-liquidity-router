@@ -1,0 +1,195 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthProvider } from "../src/auth/AuthProvider";
+import { useAuth } from "../src/auth/AuthContext";
+import { CSRF_HEADER, LOGIN_PATH } from "../src/auth/authMode";
+import { tokenStore } from "../src/auth/tokenStore";
+
+// The cookie-session path in the browser (API contract v0.5 §2, §4, §7;
+// D-27 R7). The dev-mode behaviour of v0.4 is covered by test/auth.test.tsx
+// and is unchanged.
+
+const ME = {
+  userId: "u-analyst-1",
+  email: "analyst@example.test",
+  role: "analyst",
+  authMode: "oidc",
+  permissions: { experimentalPolicies: true },
+};
+
+type Call = { url: string; init: RequestInit };
+
+/** A fetch double that records every call and answers from a queue. */
+function fetchDouble(answers: Array<() => Response>) {
+  const calls: Call[] = [];
+  const impl = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    calls.push({ url: String(input), init });
+    const next = answers.shift();
+    if (next === undefined) throw new Error(`unexpected request to ${String(input)}`);
+    return next();
+  }) as unknown as typeof fetch;
+  return { impl, calls };
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const envelope = (status: number, code: string) =>
+  new Response(JSON.stringify({ error: { code, message: code, details: {}, requestId: "r" } }), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+/** Renders the provider in oidc mode and exposes the context for assertions. */
+function renderOidc(options: { fetchImpl: typeof fetch; navigate?: (url: string) => void }) {
+  const seen: { value: ReturnType<typeof useAuth> | null } = { value: null };
+  function Probe() {
+    const auth = useAuth();
+    seen.value = auth;
+    return <span data-testid="status">{auth.status}</span>;
+  }
+  render(
+    <AuthProvider authMode="oidc" fetchImpl={options.fetchImpl} navigate={options.navigate}>
+      <Probe />
+    </AuthProvider>,
+  );
+  return seen;
+}
+
+beforeEach(() => {
+  tokenStore.clear();
+});
+
+describe("oidc mode: requests carry the cookie, not a token", () => {
+  it("restores the session by asking /auth/me, with no Authorization header", async () => {
+    const { impl, calls } = fetchDouble([() => json(ME)]);
+    const seen = renderOidc({ fetchImpl: impl });
+
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+    expect(seen.value?.user?.userId).toBe("u-analyst-1");
+    expect(seen.value?.authMode).toBe("oidc");
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toContain("/api/v1/auth/me");
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    expect(headers.Authorization).toBeUndefined();
+    // Contract v0.5 §2: the cookie is the credential, same-origin only.
+    expect(calls[0]!.init.credentials).toBe("same-origin");
+  });
+
+  it("asks even with nothing in sessionStorage: only the server knows", async () => {
+    // The cookie is HttpOnly, so there is nothing local to look for.
+    const { impl, calls } = fetchDouble([() => json(ME)]);
+    renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(calls).toHaveLength(1));
+  });
+
+  it("adds the CSRF header to a POST, and never to a GET", async () => {
+    const { impl, calls } = fetchDouble([() => json(ME), () => json({ ok: true }), () => json({ ok: true })]);
+    const seen = renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+
+    await seen.value!.api.post("/transactions", { a: 1 });
+    await seen.value!.api.get("/meta");
+
+    const post = calls[1]!.init.headers as Record<string, string>;
+    const get = calls[2]!.init.headers as Record<string, string>;
+    expect(post[CSRF_HEADER]).toBe("fetch");
+    expect(get[CSRF_HEADER]).toBeUndefined();
+  });
+
+  it("ends the session on a 401 even though no token exists (R7)", async () => {
+    const { impl } = fetchDouble([() => json(ME), () => envelope(401, "UNAUTHENTICATED")]);
+    const seen = renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+
+    await expect(seen.value!.api.get("/meta")).rejects.toThrow();
+    // Keying expiry on token presence would have left a cookie session
+    // permanently "signed in" after the server had ended it.
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedOut"));
+    expect(seen.value?.sessionNotice).toBe("expired");
+  });
+});
+
+describe("oidc mode: sign-in and sign-out", () => {
+  it("starts sign-in as a plain navigation to the backend", async () => {
+    const navigate = vi.fn();
+    const { impl } = fetchDouble([() => envelope(401, "UNAUTHENTICATED")]);
+    const seen = renderOidc({ fetchImpl: impl, navigate });
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedOut"));
+
+    seen.value!.startSignIn();
+    // Contract v0.5 §3: a top-level navigation, never a form submit, so CSP
+    // form-action 'self' needs no identity-provider origin.
+    expect(navigate).toHaveBeenCalledWith(LOGIN_PATH);
+  });
+
+  it("signs out through the backend, with the CSRF header and the cookie", async () => {
+    const { impl, calls } = fetchDouble([() => json(ME), () => new Response(null, { status: 204 })]);
+    const seen = renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+
+    seen.value!.signOut();
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedOut"));
+    await waitFor(() => expect(calls).toHaveLength(2));
+
+    const logout = calls[1]!;
+    expect(logout.url).toContain("/api/v1/auth/logout");
+    expect(logout.init.method).toBe("POST");
+    expect((logout.init.headers as Record<string, string>)[CSRF_HEADER]).toBe("fetch");
+    expect(logout.init.credentials).toBe("same-origin");
+    expect(logout.init.redirect).toBe("error");
+  });
+
+  it("signs out of this tab even if the logout request fails", async () => {
+    const { impl } = fetchDouble([
+      () => json(ME),
+      () => {
+        throw new Error("offline");
+      },
+    ]);
+    const seen = renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+
+    seen.value!.signOut();
+    // The local state is cleared first: a failed sign-out must not leave the
+    // user apparently signed in. The session still expires on its own.
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedOut"));
+  });
+
+  it("keeps no credential in sessionStorage at any point", async () => {
+    const { impl } = fetchDouble([() => json(ME)]);
+    renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+    expect(tokenStore.get()).toBeNull();
+    expect(globalThis.sessionStorage.length).toBe(0);
+  });
+});
+
+describe("oidc mode: the observation stream", () => {
+  it("sends the cookie, no token, and follows no redirect", async () => {
+    const { impl, calls } = fetchDouble([
+      () => json(ME),
+      () => new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    ]);
+    const seen = renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+
+    await seen.value!.openObservationStream(new AbortController().signal);
+    const stream = calls[1]!;
+    expect(stream.url).toContain("/api/rt/v1/observations/stream");
+    expect((stream.init.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(stream.init.credentials).toBe("same-origin");
+    expect(stream.init.redirect).toBe("error");
+    expect(stream.init.cache).toBe("no-store");
+    expect((stream.init.headers as Record<string, string>)["Last-Event-ID"]).toBeUndefined();
+  });
+
+  it("ends the session when the stream answers 401 (R7)", async () => {
+    const { impl } = fetchDouble([() => json(ME), () => envelope(401, "UNAUTHENTICATED")]);
+    const seen = renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+
+    await seen.value!.openObservationStream(new AbortController().signal);
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedOut"));
+  });
+});

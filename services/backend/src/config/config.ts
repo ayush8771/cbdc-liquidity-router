@@ -37,6 +37,22 @@ export interface OidcAuthConfig {
   userIdClaim: string;
   /** Required to reach an http:// issuer. The loopback pilot has no TLS (AD10-D8). */
   allowInsecureIssuer: boolean;
+  /**
+   * Where to FETCH the provider's metadata, when that address differs from the
+   * issuer the browser sees.
+   *
+   * The browser reaches the identity provider through the same origin as the
+   * app (`http://localhost:8080/idp`), while the backend reaches it on the
+   * private Compose network (`http://keycloak:8080/idp`). The `iss` claim can
+   * only be one of those, so discovery by issuer URL would always mismatch on
+   * one side. Fetching the document from the internal address and taking its
+   * `issuer` as authoritative is the standard answer: the issuer is still
+   * verified against every id_token, it is just not required to equal the
+   * address the document came from.
+   *
+   * Unset means ordinary OIDC discovery against `issuerUrl`.
+   */
+  metadataUrl: string | undefined;
 }
 
 export interface Config {
@@ -196,6 +212,11 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     const secret = readSecret(env, "OIDC_CLIENT_SECRET");
     if (secret.problem !== undefined) problems.push(secret.problem);
     const allowInsecureIssuer = read("OIDC_ALLOW_INSECURE_ISSUER") === "true";
+    const metadataUrl = read("OIDC_METADATA_URL");
+    if (metadataUrl !== undefined) {
+      const problem = httpUrlProblem(metadataUrl, "OIDC_METADATA_URL");
+      if (problem !== undefined) problems.push(problem);
+    }
 
     if (issuerUrl === undefined) problems.push("OIDC_ISSUER_URL is required with AUTH_MODE=oidc");
     else {
@@ -227,6 +248,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
       redirectUri: redirectUri!,
       userIdClaim: read("OIDC_USER_ID_CLAIM") ?? DEFAULTS.oidcUserIdClaim,
       allowInsecureIssuer,
+      metadataUrl,
     };
   } else {
     const devTokensFile = resolveDevTokensFile(env, cwd);
