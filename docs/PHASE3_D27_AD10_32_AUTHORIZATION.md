@@ -112,7 +112,35 @@ Approved as the acceptance set; `/qa` input is
 | D-2 | D-24 contract: `observationStream.test.ts` plus both A-4 demonstrations |
 | R-1 | The Phase 2 and D-24 suites pass unchanged under `AUTH_MODE=dev` |
 
-## 7. Sign-off
+## 7. Implementation notes, recorded after the work (2 December 2026)
+
+What was actually built, where it differs from §2 to §6 above. This section records facts; it
+changes no decision.
+
+| # | Note |
+|---|---|
+| 1 | **`SESSION_SIGNING_KEY_FILE` (§4 R4) does not exist and is not needed.** The cookie carries an opaque 256-bit random id that is looked up in the store; it is not a signed payload, so there is nothing to sign. Two secrets are read from files, not three: `DATABASE_URL_FILE` and `OIDC_CLIENT_SECRET_FILE`, plus the three role passwords used by the role applier. |
+| 2 | **`cbdc_security_log` is not created.** With INSERT-only `SecurityEvent` privileges on `cbdc_app` and no privileged mutation in 3.2 to make atomic, a second role and pool would buy no property this milestone needs. Recorded in AD-11 Part A §4; reopening it belongs to AD10-D14 / AD11-D10. |
+| 3 | **Secrets and the provider arrive as an overlay**, `infra/compose.oidc.yaml`, rather than as edits to `infra/compose.yaml`. The Phase 2 stack is therefore provably unchanged: `docker compose -f infra/compose.yaml --profile full config` renders byte-identically to before the work. AD10-D1a's overlay-versus-edit concern was about the `engine` network, which stays out of scope; this note records that the secrets change took the overlay form. |
+| 4 | **`OIDC_METADATA_URL` is new and is not in §2.** The browser reaches the provider at `http://localhost:8080/idp/...` and the backend at `http://keycloak:8080/idp/...`, so the `iss` claim can only equal one of them and discovery-by-issuer would always fail on the other side. The document is fetched from the internal address and its own `issuer` is authoritative; every id_token is still verified against it. The provider is proxied under `/idp/` by the web service, which is what keeps every step of login same-origin and lets CSP stay `form-action 'self'`. |
+| 5 | **The origin, CSRF and per-user rate-limit guards are active only under `AUTH_MODE=oidc`.** A bearer token is not sent automatically by a browser, so in dev mode they would add nothing while changing approved v0.4 behaviour, which §3 preserves. |
+| 6 | **Fail-open is enforced in code, not only documented.** `neverThrows()` wraps the security log inside `createSessionAuth`, `createOidcAuth`, `originGuard` and `rateLimit`. A test found that a throwing log had turned a 403 into a 500, which is exactly the failure C4 forbids. |
+| 7 | **`npm run db:roles:verify` was added**, so the privilege split in §2 AD10-D10 is a re-runnable check against a live database rather than a one-off observation. |
+
+### 7.1 Required verification NOT obtained
+
+| Test | State |
+|---|---|
+| O-1 to O-6 **against a live Keycloak** | **Not run.** The flow is covered at the unit level, with `openid-client`'s own grant replaced by an injectable double, so what is proven is that PKCE, `state` and `nonce` are all generated, held server-side, required at the callback, and handed to the library, and that each refusal is classified and recorded. The library's cryptographic verification — signature, issuer, audience, expiry — is **not** exercised here, and no end-to-end login has been performed. |
+| The web suite, including the 18 new cookie-session tests | **Not run to a result.** Node on the development machine is 24.11.1 while `.nvmrc` pins 20.20.2, and vitest aborts whole runs with "failed to find the current suite". The committed baseline fails the same way, so this is the environment, not the change. `tsc --noEmit` and `eslint` are clean. |
+| G-4 under real load | **Not run.** The limiter is covered by unit tests over its window, its per-user keying and its in-flight cap; no load test was performed, and the ENGINE_BUSY claim in AD-10 §5.3 is unmeasured. |
+| The per-IP edge limit behind Docker NAT | **Not verified.** AD-10 §5.3 predicts Nginx sees the gateway for every client; nothing here measured it. The limits are shipped as the weak control AD10-D7 accepts. |
+
+These four gaps are **the** reason this milestone is not a gate pass. Gate 4 still needs an external
+security review, which no part of this work substitutes for.
+
+## 8. Sign-off
 
 - [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.
 - [ ] External security review — **required for Gate 4, not obtained, not substituted.**
+- [ ] Live Keycloak login, the web suite, and a load test of the limits — see §7.1.
