@@ -42,7 +42,7 @@ const status = (page: Page) => panel(page).getByRole("status");
 async function signedIn(browser: Browser, token: string, viewport = { width: 1280, height: 800 }) {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
-  const watch = watchBrowser(page, [token]);
+  const watch = await watchBrowser(page, [token]);
   const streams = trackStreams(page);
   const requests = trackRequests(page);
   await page.goto("/");
@@ -309,7 +309,7 @@ for (const mode of ["off", "preview"] as const) {
     const token = analystToken();
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
-    const watch = watchBrowser(page, [token]);
+    const watch = await watchBrowser(page, [token]);
     const requests = trackRequests(page);
     const streams = trackStreams(page);
     try {

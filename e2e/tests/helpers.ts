@@ -68,10 +68,14 @@ export type Watch = { problems: string[]; assertClean: () => void };
 
 /**
  * Collects fatal problems: uncaught page errors, requests that failed, and same-origin responses with a
- * status of 400 or more (the API, but also a missing script or stylesheet). Console warnings and errors
- * are ignored on purpose. Only the method, the path and the status are recorded: no query, header or body.
+ * status of 400 or more (the API, but also a missing script or stylesheet), and CSP violations. Other
+ * console warnings and errors are ignored on purpose. Only the method, the path and the status are
+ * recorded: no query, header or body.
+ *
+ * Async because the CSP listener is installed with addInitScript, which must be in place before the
+ * first navigation; await it before page.goto().
  */
-export function watchBrowser(page: Page, secrets: string[] = []): Watch {
+export async function watchBrowser(page: Page, secrets: string[] = []): Promise<Watch> {
   const problems: string[] = [];
   const origin = new URL(process.env.E2E_BASE_URL ?? "http://127.0.0.1:8080").origin;
   const clean = (text: string) => scrubbed(text, secrets).message.split("\n")[0].slice(0, 200);
@@ -83,7 +87,7 @@ export function watchBrowser(page: Page, secrets: string[] = []): Watch {
   // calls assertClean() is that evidence.
   page.on("console", (message) => {
     const text = message.text();
-    if (/Content Security Policy|Refused to (load|execute|apply|connect|frame)/i.test(text)) {
+    if (/securitypolicyviolation|Content Security Policy|Refused to (load|execute|apply|connect|frame)/i.test(text)) {
       problems.push(`CSP violation: ${clean(text)}`);
     }
   });
@@ -98,6 +102,16 @@ export function watchBrowser(page: Page, secrets: string[] = []): Watch {
     const reason = request.failure()?.errorText ?? "failed";
     // A request cancelled by a navigation is normal.
     if (url.origin === origin && !reason.includes("ERR_ABORTED")) problems.push(`${request.method()} ${url.pathname} failed: ${reason}`);
+  });
+
+  // The page's own report of a blocked (or, in report-only mode, would-be-blocked) resource. The console
+  // message above is Chrome-specific and carries no disposition; this event is the standard signal and
+  // works the same for an enforced policy. It reaches `problems` through the console hook above.
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) => {
+      // eslint-disable-next-line no-console
+      console.error(`securitypolicyviolation: ${event.effectiveDirective} blocked ${event.blockedURI || "inline"} (${event.disposition})`);
+    });
   });
 
   return {

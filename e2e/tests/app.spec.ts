@@ -11,7 +11,7 @@ const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 
 test("an unauthenticated visitor is sent to the sign-in page", async ({ page }) => {
-  const watch = watchBrowser(page);
+  const watch = await watchBrowser(page);
   await page.goto("/");
   await expect(page).toHaveURL(/\/sign-in$/);
   await expect(page.getByRole("heading", { level: 2, name: "Sign in" })).toBeVisible();
@@ -39,7 +39,7 @@ test.describe("signed in as the analyst", () => {
   test.beforeAll(async ({ browser }) => {
     token = analystToken();
     page = await browser.newPage();
-    watch = watchBrowser(page, [token]);
+    watch = await watchBrowser(page, [token]);
   });
 
   test.afterEach(() => watch.assertClean());
