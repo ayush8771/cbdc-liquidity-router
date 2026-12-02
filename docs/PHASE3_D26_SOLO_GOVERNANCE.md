@@ -99,7 +99,25 @@ The live counterpart is check 7 of `infra/testing/nginx_sse/run_checks.py`, whic
 in the pinned Nginx image and asserts the headers and the exact report-only CSP directive set on the
 stream, `/healthz`, the SPA route `/`, an `/assets/` 404 and a proxied 401.
 
-**Not verified by this slice:** that the built bundle emits no inline script, and that React's `style`
-prop on `services/web/src/features/dashboard/ActivityBars.tsx` survives `style-src 'self'`. Both are
-reasoned, not measured; a browser run against the live stack is what confirms them, and until it runs
-the report-only policy is the safeguard.
+### 3.1 Verification obtained, 2 December 2026
+
+All of it on one developer machine, under D-26, with no independent human review.
+
+| What | Result |
+|---|---|
+| Live headers through the real Nginx image (`infra/testing/nginx_sse/run_checks.py`, check 7) | all Nginx streaming checks passed, five response kinds |
+| The app in a browser behind Nginx (`e2e/` Playwright, against a stack built from the tree) | 7 passed, **zero report-only CSP violations** |
+| Does the violation watch actually fire? | Negative control, scratch only: an injected cross-origin script and an inline script each produced a console report **and** a `securitypolicyviolation` event |
+| D-24 observation acceptance (`e2e/p3_browser_acceptance.py`) | **10 of 10**: `@on` 8, `@off` 1, `@preview` 1 |
+| The web package on the supported Node (`node:20.20.2`, in a container) | lint clean, `tsc --noEmit` clean, **1775 tests passed** in 53 files |
+
+So the two assumptions recorded here earlier — that the built bundle emits no inline script, and that
+React's `style` prop on `services/web/src/features/dashboard/ActivityBars.tsx` survives
+`style-src 'self'` — are now **measured, not reasoned**: a real Chromium run against the real bundle
+reported no violation of `script-src` or `style-src`.
+
+**Still unverified.** The evidence is Chromium-only: the console branch of the watch uses Chrome
+wording, and no other engine has been run. The watch is per-page, so a popup would be unwatched. The
+`@on` streaming-stability test was run with a 60-second soak rather than the default 300, because a
+300-second attempt lost the host network mid-run. And zero violations in report-only mode is a
+precondition for promoting the policy, not the promotion itself (AD10-D6).
