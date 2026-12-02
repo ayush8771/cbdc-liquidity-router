@@ -1,0 +1,104 @@
+# AD-11 Part A: `Session` (P-8) and `SecurityEvent` (P-7)
+
+**Status:** **APPROVED by the project owner, 2 December 2026**, for milestone 3.2 only.
+**Approved under D-26: no independent human review.** Authorized by `docs/PHASE3_D27_AD10_32_AUTHORIZATION.md`.
+
+`docs/PHASE3_AD11_AUDIT_PERSISTENCE.md` stays **DRAFT v0.3** as a document. This record defines **only**
+P-7 and P-8, the two record families milestone 3.2 needs. It approves no other family and no other
+decision.
+
+**Why this record exists.** AD-11 v0.3 §3 names P-8 as "session storage" and AD-10 §5.6 grants
+`cbdc_app` "SELECT, INSERT, UPDATE and DELETE only on the session table" — but no such table has ever
+existed. `services/backend/prisma/schema.prisma` defines `User`, `TransactionRequest`,
+`RoutingDecision`, `Allocation`, `Comparison`, `Explanation` and `AuditLog`, and nothing else. P-7 and
+P-8 are therefore the **work** of 3.2, not a deferral from it.
+
+## 1. Decisions approved (3.2 scope)
+
+| Decision | Approved scope |
+|---|---|
+| **AD11-D1** | Physical placement: **same database, same schema** as Phase 2. No separate schema or database in 3.2. |
+| **AD11-D2** | Append-only enforcement: **privileges only** in 3.2. No triggers. `SecurityEvent` is INSERT-only for the application roles; nobody but `cbdc_retention` may DELETE. |
+| **AD11-D6** | Retention: `Session` **30 days** after `expiresAt`; `SecurityEvent` **1 year**. The retention **job** is milestone 3.7 and is not built here; only the values and the `cbdc_retention` privilege are recorded. Gate 3 may revise both. |
+| **AD11-D7** | Security-event and session storage: **as AD-10 §6 and §4**, with the schema below. |
+| **AD11-D8** | `action` / `outcome` values: **finalized in this migration** for the security-event family. The Phase 2 `AuditLog` enums are **not** touched, so contract §6 and Q19 are unchanged. |
+
+**Not approved here, unchanged:** AD11-D3, D-4, D-5, D-9, **D-10**, D-11, D-12, D-13, D-14, D-15, and P-1
+to P-6, P-9 and P-10. AD-11 as a whole remains an unapproved draft.
+
+## 2. P-8 `Session`
+
+| Column | Type | Rule |
+|---|---|---|
+| `idSha256` | `char(64)` primary key | **SHA-256 hex of the session id. The id itself is never stored.** A database read therefore yields no usable cookie. |
+| `userId` | `text` → `User.id` | `onDelete: Restrict`. The user must already exist (D-27 R8). |
+| `createdAt` | `timestamptz(3)` | Start of the absolute lifetime. |
+| `lastSeenAt` | `timestamptz(3)` | Updated on each authenticated request; start of the idle window. |
+| `expiresAt` | `timestamptz(3)` | `createdAt + 8 h`. Absolute, never extended. |
+| `idpIssuer`, `idpSubject` | `text` | The authenticated `(iss, sub)`. Recorded for the audit trail, never trusted for authorization. |
+
+- Indexes: primary key; `expiresAt` (for the 3.7 retention job); `userId` (session listing and revocation).
+- **Mutable by design.** This is the one table the application role may UPDATE and DELETE; AD-10 §5.6
+  already carves it out of the append-only rule, and contract §6.1 is unaffected because no business
+  record is involved.
+- A session is valid only while `now < expiresAt` **and** `now - lastSeenAt < 30 min`. Both are checked
+  on every request, in the database read, so an expired row can never authenticate.
+- Revocation is a `DELETE`. The table is the single owner of session state: there is **no in-process
+  session cache**, so a delete is visible to the next reader with no invalidation step.
+
+## 3. P-7 `SecurityEvent`
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | `uuid` primary key | |
+| `at` | `timestamptz(3)` | |
+| `action` | `text` + CHECK | one of the values below |
+| `outcome` | `text` + CHECK | `success` or `refused` |
+| `userId` | `text`, **nullable** | No foreign key: a refused login has no user, and an erased user must not erase its own refusal record. |
+| `idpIssuer`, `idpSubject` | `text`, nullable | Present on login events. |
+| `sessionIdSha256` | `char(64)`, nullable | No foreign key: the event must outlive the session row it describes. |
+| `requestId` | `text`, nullable | Correlates with the request log. |
+| `detail` | `text`, nullable | A fixed reason string. **Never a token, cookie, header, claim set or payload.** |
+
+- `action` ∈ `login`, `logout`, `session_expired`, `session_revoked`, `login_refused_unmapped_subject`,
+  `login_refused_state`, `login_refused_nonce`, `login_refused_pkce`, `login_refused_replay`,
+  `authz_refused`, `origin_refused`, `csrf_refused`, `rate_limited`.
+- Indexes: `at`; `userId`.
+- **INSERT-only.** No UPDATE, no DELETE, except `cbdc_retention` past the retention bound.
+- **Fail open, and only here** (D-27 C4): a failed insert is logged to stdout with `durable: false` and
+  the request, sign-in or sign-out proceeds. Authentication and authorization never fail open.
+- No `AuditLog` row is written for any of these, so contract §6 and Q19 are unchanged.
+
+## 4. Roles (AD-10 §5.6, 3.2 subset)
+
+| Role | Privileges |
+|---|---|
+| `cbdc_owner` | DDL; owns the schema. `migrate` only. |
+| `cbdc_app` | SELECT, INSERT on the Phase 2 business and audit tables (**no UPDATE, no DELETE**); SELECT, INSERT, UPDATE, DELETE on `Session`; **INSERT only** on `SecurityEvent`. |
+| `cbdc_retention` | DELETE on `Session` and `SecurityEvent` past retention. Never on a Phase 2 business record. A scheduled job in 3.7; the role is created now, used by nothing. |
+| `cbdc_seed` | INSERT, UPDATE on `User`. Development seeding only. |
+| Inference | **None** (AD-6 B-5 holds). |
+
+A separate `cbdc_security_log` role is **not** created: with INSERT-only `SecurityEvent` privileges on
+`cbdc_app` and no privileged mutation in 3.2 to make atomic, it would add a second connection pool for
+no property this milestone needs. AD-10 §5.6's `cbdc_security_log` row therefore stays **unimplemented**,
+and reopening it is part of AD10-D14 / AD11-D10, which stay out of scope.
+
+The **test** database takes the same split. The backend integration suite cleans up on a separate
+privileged fixture connection; the code under test stays on `cbdc_app`.
+
+## 5. Acceptance
+
+Covered by D-27 §6: A-1, A-2, A-3, A-4, O-6, S-1, S-2, S-3, X-1.
+
+Additionally:
+- UPDATE or DELETE as `cbdc_app` on a Phase 2 business table **fails**.
+- UPDATE or DELETE as `cbdc_app` on `SecurityEvent` **fails**; INSERT succeeds.
+- UPDATE and DELETE as `cbdc_app` on `Session` **succeed**.
+- A `Session` row whose `expiresAt` has passed, or whose `lastSeenAt` is older than the idle window,
+  does not authenticate even though the row is still present.
+
+## 6. Sign-off
+
+- [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.
+- [ ] Dev A, Dev D review — not obtainable under D-26, not claimed.

@@ -1,6 +1,8 @@
 # Major Phase 2 — API Contract
 
 **Status:** v0.4, **approved**. The project owner merged it into `feature/phase2-platform` through PR #3 on 4 November 2026. The approved follow-up corrections of PR #4 were merged into `feature/phase2-platform` on 4 November 2026 (`dc6cf48`). `docs/TEAM_REVIEW_RESOLUTION.md` records what each review changed and what is still open; its §16 reconciles this document with the backend implementation as of 16 November 2026. Implementation progress is tracked in `docs/PHASE2_STATUS.md`, not here.
+**Amended by v0.5.** `docs/PHASE2_API_CONTRACT_V05.md` (approved 2 December 2026, under D-26) replaces **§3.0** and adds the session model, the login/callback/logout endpoints, the origin and CSRF rules and four error codes. Everything else in this document is unchanged and remains normative. §3.0's rules still hold verbatim for `AUTH_MODE=dev`.
+
 **Normative source.** This document is the authoritative, approved Phase 2 v0.4 specification. Both OpenAPI files in `contracts/openapi/` remain DRAFT pending separate approval; they are machine-readable representations, not independently normative. The approved contract takes precedence over any discrepancy (`docs/TEAM_REVIEW_RESOLUTION.md` §15).
 **Architecture and roles:** `docs/PHASE2_ARCHITECTURE.md`. Section references written "arch §n" point there.
 
