@@ -55,6 +55,8 @@ KINDS = {
     "envelope": "event-envelope.v1.schema.json",
     "ingestion-latest": "ingestion-latest.v1.schema.json",  # Dev A's schema: the 200 body and the error body
     "stream-message": "stream-message.v1.schema.json",
+    # Phase 3.4-S (S-6): the durable handoff page, GET /v2/events (AD-3 H-1).
+    "handoff-page": "handoff-page.v1.schema.json",
 }
 # AD-1 section 3.4: the allowlist, in the order of the snapshot's values.
 PAIRS = [("AED", "MXN"), ("EUR", "USD"), ("GBP", "PHP"), ("USD", "INR")]
@@ -141,6 +143,34 @@ def profile_problems(p: dict) -> list[str]:
     return out
 
 
+def handoff_page_problems(page: dict) -> list[str]:
+    """What the handoff page's schema cannot say (S-6; authorization §3 item 2).
+
+    Every rule here is one the backend's own client enforces on a live page, so
+    the two languages judge the same thing.
+    """
+    out = []
+    events, positions = page["events"], page["positions"]
+    after, nxt = page["position"]["after"], page["position"]["next"]
+    if len(positions) != len(events):
+        out.append(f"positions has {len(positions)} entries for {len(events)} events")
+    for i, offset in enumerate(positions):
+        if offset <= after:
+            out.append(f"position {offset} is not above position.after {after}")
+        # Contiguity is checked BETWEEN the page's own entries: the first may sit
+        # above after + 1, because the producer discards what was acknowledged.
+        if i > 0 and offset != positions[i - 1] + 1:
+            out.append(f"positions are not contiguous: {positions[i - 1]} then {offset}")
+    want_next = positions[-1] if positions else after
+    if nxt != want_next:
+        out.append(f"position.next is {nxt}, not {want_next}")
+    for e in events:
+        out += event_problems(e)
+        if e.get("validation", {}).get("status") != "validated":
+            out.append("only validated envelopes are handed off")
+    return out
+
+
 def semantic_problems(kind: str, instance: dict, status) -> list[str]:
     if kind == "envelope":
         return envelope_problems(instance)
@@ -153,6 +183,15 @@ def semantic_problems(kind: str, instance: dict, status) -> list[str]:
     if kind == "ingestion-latest":
         want = ERROR_STATUS[instance["error"]["code"]]
         return [] if status is None or status == want else [f"{instance['error']['code']} is sent with status {want}, not {status}"]
+    if kind == "handoff-page" and "error" not in instance:
+        return handoff_page_problems(instance)
+    if kind == "handoff-page":
+        want = ERROR_STATUS[instance["error"]["code"]]
+        out = [] if status is None or status == want else [f"{instance['error']['code']} is sent with status {want}, not {status}"]
+        # The same no-internal-detail rule as /v1/latest's error body.
+        if "/" in instance["error"]["message"] or ".py" in instance["error"]["message"]:
+            out.append("an error body must carry no path or internal detail")
+        return out
     if kind == "stream-message":
         out = []
         if instance["type"] == "snapshot":
@@ -279,6 +318,17 @@ class Checker:
         sizes = {len(fx["instance"]["events"]) for fx in valid.get("ingestion-latest", []) if "events" in fx["instance"]}
         if not {0, 4} <= sizes:
             self.fail("fixtures/ingestion-latest: needs a valid empty response and a valid response with four events")
+        handoff = valid.get("handoff-page", [])
+        handoff_codes = {fx["instance"]["error"]["code"] for fx in handoff if "error" in fx["instance"]}
+        for c in ERROR_STATUS:
+            if c not in handoff_codes:
+                self.fail(f"fixtures/handoff-page: no valid error {c}")
+        handoff_sizes = {len(fx["instance"]["events"]) for fx in handoff if "events" in fx["instance"]}
+        if not {0, 4} <= handoff_sizes:
+            self.fail("fixtures/handoff-page: needs a valid empty page and a valid page with four events")
+        if not any("error" not in fx["instance"] and fx["instance"]["positions"]
+                   and fx["instance"]["positions"][0] > fx["instance"]["position"]["after"] + 1 for fx in handoff):
+            self.fail("fixtures/handoff-page: needs a valid page starting above after + 1 (an acknowledged prefix)")
         path = self.dir / "fixtures" / AD4_EXAMPLE_FIXTURE
         try:
             ok = json.loads(path.read_text(encoding="utf-8"))["instance"]["payload_sha256"] == AD4_EXAMPLE_HASH

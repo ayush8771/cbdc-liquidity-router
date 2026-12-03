@@ -14,6 +14,10 @@ import { createInferenceClient } from "./inferenceClient/client.js";
 import { createInferenceHealthProbe } from "./inferenceClient/health.js";
 import { createShutdown } from "./lifecycle.js";
 import { createLogger } from "./logger.js";
+import { createAcceptor } from "./observations/acceptance.js";
+import { createHandoffClient } from "./observations/handoffClient.js";
+import { createHandoffRunner } from "./observations/handoffRunner.js";
+import { createHandoffCursor, type RawSql } from "./observations/replayStore.js";
 import { createObservationService } from "./observations/service.js";
 
 const PORT = 4000;
@@ -64,6 +68,23 @@ const observations =
         logger,
         verifySession: (sessionIdSha256) =>
           sessionBackstop === undefined ? Promise.resolve(true) : sessionBackstop(sessionIdSha256),
+      });
+
+// Phase 3.4-S: the durable handoff (AD-3 H-1). OFF unless OBSERVATIONS_HANDOFF=on,
+// which config.ts also makes require OBSERVATIONS_URL and DATABASE_URL. It runs
+// beside the D-24 poller and changes nothing about it: the poller still fills the
+// in-memory store that /api/rt streams, while this path accepts the same events
+// durably and replays them to server-side consumers. Routing never waits on it.
+const handoff =
+  config.observations?.handoff !== true || prisma === undefined
+    ? undefined
+    : createHandoffRunner({
+        logger,
+        client: createHandoffClient({
+          url: config.observations.url,
+          acceptor: createAcceptor(prisma as unknown as RawSql),
+          cursor: createHandoffCursor(prisma as unknown as RawSql, "synthetic.fx"),
+        }),
       });
 
 // Phase 3.2 cookie sessions (contract v0.5). AUTH_MODE selects exactly one
@@ -131,6 +152,10 @@ server.once("listening", () => {
     console.log("Observations: synthetic feed enabled (display only; does not affect routing)");
     observations.start();
   }
+  if (handoff !== undefined) {
+    console.log("Observations: durable handoff enabled (synthetic only; display only; does not affect routing)");
+    void handoff.start();
+  }
 });
 
 server.on("error", (error: NodeJS.ErrnoException) => {
@@ -150,7 +175,13 @@ const shutdown = createShutdown({
   disconnect: disconnectPrismaClient,
   logger,
   exit: (code) => process.exit(code),
-  beforeClose: observations === undefined ? undefined : () => observations.shutdown(),
+  beforeClose:
+    observations === undefined && handoff === undefined
+      ? undefined
+      : async () => {
+          handoff?.stop();
+          await observations?.shutdown();
+        },
 });
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void shutdown(signal));

@@ -1,0 +1,11 @@
+{
+  "description": "A bad `after` or `limit`.",
+  "valid": true,
+  "instance": {
+    "error": {
+      "code": "INVALID_REQUEST",
+      "message": "This endpoint takes no query parameters and no body."
+    }
+  },
+  "status": 400
+}

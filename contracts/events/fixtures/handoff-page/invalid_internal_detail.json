@@ -1,0 +1,12 @@
+{
+  "description": "An error body carrying a path.",
+  "valid": false,
+  "instance": {
+    "error": {
+      "code": "INTERNAL_ERROR",
+      "message": "failed at /app/cbdc_ingestion/spool.py line 42"
+    }
+  },
+  "reason": "an error body carries no internal detail",
+  "status": 500
+}

@@ -107,6 +107,16 @@ def test_ingestion_is_on_observations_only_with_the_p6_controls(overlay):
     assert s["environment"]["CBDC_INGESTION_HOST"] == "0.0.0.0"
 
 
+def test_the_durable_handoff_is_off_unless_the_operator_sets_it(overlay):
+    """Phase 3.4-S (S-4): the backend half is opt-in, like the spool."""
+    env = overlay["services"]["backend"]["environment"]
+    assert env["OBSERVATIONS_HANDOFF"] == "${OBSERVATIONS_HANDOFF-}", "off by default"
+    assert env["OBSERVATIONS_URL"] == "http://ingestion:8300"
+    # Both halves are documented together, so neither is turned on alone by accident.
+    text = OVERLAY.read_text(encoding="utf-8")
+    assert "CBDC_INGESTION_SPOOL_DIR=/var/lib/cbdc-ingestion/spool OBSERVATIONS_HANDOFF=on" in text
+
+
 def test_backend_lists_both_networks_because_naming_one_removes_the_default(overlay):
     assert sorted(overlay["services"]["backend"]["networks"]) == ["default", "observations"]
 
@@ -258,7 +268,10 @@ def test_merged_backend_and_web_keep_their_phase2_settings(merged, default_cfg):
             assert a.get(key) == b.get(key), f"{name}.{key} changed"
     be = merged["services"]["backend"]["environment"]
     assert be["OBSERVATIONS_URL"] == f"http://ingestion:{PORT}"
-    assert {k: v for k, v in be.items() if k != "OBSERVATIONS_URL"} == default_cfg["services"]["backend"]["environment"]
+    # Phase 3.4-S adds one empty variable, so the handoff stays off by default.
+    assert be["OBSERVATIONS_HANDOFF"] == ""
+    added = {"OBSERVATIONS_URL", "OBSERVATIONS_HANDOFF"}
+    assert {k: v for k, v in be.items() if k not in added} == default_cfg["services"]["backend"]["environment"]
     assert merged["services"]["web"]["build"]["args"] == {"VITE_OBSERVATIONS": "on"}
     assert "ingestion" not in (merged["services"]["backend"].get("depends_on") or {})
 

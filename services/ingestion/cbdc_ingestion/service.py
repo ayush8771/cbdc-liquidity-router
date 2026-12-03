@@ -88,12 +88,17 @@ class IngestionService:
         # directory was configured, and then /v1/latest, the generator and the
         # store behave exactly as they do today.
         self.spool = None
+        self.handoff_status = None
         # Events a full spool refused: never handed off, counted exactly.
         self.spool_rejected = 0
         if spool_dir:
             from .spool import HandoffSpool
+            from .status import HandoffStatus
 
             self.spool = HandoffSpool(spool_dir, clock=self.clock)
+            # AD-2 §7 L-1: a stalled consumer puts the handoff in the INTERNAL
+            # `degraded` state. Its own axis, never a published status.
+            self.handoff_status = HandoffStatus(SOURCE_ID, stale_after_ms=self.spool.stale_after_ms)
         self._state = "starting"
         self._state_lock = threading.Lock()
         self._stop = threading.Event()
@@ -207,6 +212,10 @@ class IngestionService:
             # configured, which is the D-24 default.
             if self.spool is not None and event.get("validation", {}).get("status") == "validated":
                 self._spool_event(event)
+        if self.spool is not None:
+            # Recomputed every tick, so a backlog becomes visible without a
+            # reader having to ask for the counters first.
+            self._evaluate_handoff({**self.spool.counters(), "handoff_rejected": self.spool_rejected})
         return applied
 
     def _spool_event(self, event: dict) -> None:
@@ -229,10 +238,23 @@ class IngestionService:
                 logger.warning("handoff spool full: %d event(s) not handed off", self.spool_rejected)
 
     def spool_counters(self) -> dict:
-        """The spool's counters plus the service-side refusal count (AD-2 R-17)."""
+        """The spool's counters, the refusal count and the internal handoff state."""
         if self.spool is None:
             return {}
-        return {**self.spool.counters(), "handoff_rejected": self.spool_rejected}
+        counters = {**self.spool.counters(), "handoff_rejected": self.spool_rejected}
+        counters["handoff_state"] = self._evaluate_handoff(counters)
+        return counters
+
+    def _evaluate_handoff(self, counters: dict) -> str:
+        """Recomputes the internal handoff state, logging each transition once."""
+        if self.handoff_status is None:
+            return "ok"
+        state, changed = self.handoff_status.evaluate(counters)
+        if changed:
+            logger.warning("handoff state changed: source_id=%s %s oldest_age_ms=%s occupancy=%s",
+                           SOURCE_ID, self.handoff_status.as_log_field(),
+                           counters.get("oldest_age_ms"), counters.get("occupancy"))
+        return state
 
     # ----------------------------------------------------------- the adapter path
     def _start_adapters(self) -> None:

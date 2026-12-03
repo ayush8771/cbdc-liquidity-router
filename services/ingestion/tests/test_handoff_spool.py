@@ -349,3 +349,109 @@ def test_the_spool_survives_a_service_restart_over_the_same_directory(tmp_path):
         assert [e.event_id for e in second.spool.page(limit=500)] == spooled
     finally:
         second.stop()
+
+
+# --------------------------------------- S-3: the internal degraded handoff state
+
+def test_s3_a_stalled_consumer_puts_the_handoff_in_the_internal_degraded_state(tmp_path):
+    clock = ManualClock(START_MS)
+    service = IngestionService(20261203, clock=clock, spool_dir=str(tmp_path / "s")).start(run_loop=False)
+    try:
+        service.spool.stale_after_ms = 60_000
+        service.handoff_status.stale_after_ms = 60_000
+        clock.advance_ms(2000)
+        service.tick()
+        assert service.spool_counters()["handoff_state"] == "ok"
+        assert service.handoff_status.state == "ok"
+
+        # Nobody acknowledges, and the backlog ages past the window.
+        clock.advance_ms(90_000)
+        counters = service.spool_counters()
+        assert counters["handoff_state"] == "degraded"
+        assert counters["stale_unacknowledged"] == 1
+        snapshot = service.handoff_status.snapshot()
+        assert snapshot["reasons"] == ["unacknowledged_backlog"]
+        assert snapshot["degraded_transitions"] == 1
+
+        # Acknowledging clears it, and the transition count does not grow again.
+        service.spool.acknowledge(service.spool.next_position - 1)
+        assert service.spool_counters()["handoff_state"] == "ok"
+        assert service.handoff_status.snapshot()["degraded_transitions"] == 1
+    finally:
+        service.stop()
+
+
+def test_s3_a_full_spool_is_degraded_too(tmp_path):
+    clock = ManualClock(START_MS)
+    service = IngestionService(20261203, clock=clock, spool_dir=str(tmp_path / "s")).start(run_loop=False)
+    try:
+        service.spool.max_entries = 2
+        clock.advance_ms(2000)
+        service.tick()  # four events per tick: two stored, two refused
+        counters = service.spool_counters()
+        assert counters["rejected_full"] > 0
+        assert counters["handoff_state"] == "degraded"
+        assert "spool_full" in service.handoff_status.snapshot()["reasons"]
+    finally:
+        service.stop()
+
+
+def test_s3_degraded_is_never_a_published_or_source_state(tmp_path):
+    """It is an internal axis: no wire body and no source status can carry it."""
+    from cbdc_ingestion.status import (
+        HANDOFF_STATES, INTERNAL_STATES, PUBLISHED_STATUSES, HandoffStatus)
+
+    assert set(HANDOFF_STATES) == {"ok", "degraded"}
+    assert "degraded" not in PUBLISHED_STATUSES
+    assert "degraded" not in INTERNAL_STATES, "a consumer backlog must not mark the source down"
+
+    clock = ManualClock(START_MS)
+    service = IngestionService(20261203, clock=clock, spool_dir=str(tmp_path / "s")).start(run_loop=False)
+    try:
+        service.spool.stale_after_ms = 1
+        service.handoff_status.stale_after_ms = 1
+        clock.advance_ms(2000)
+        service.tick()
+        clock.advance_ms(10)
+        assert service.spool_counters()["handoff_state"] == "degraded"
+        # Neither response body gains a field, and /v1/latest keeps its closed shape.
+        assert set(service.latest_response()) == {
+            "protocol_version", "instance_id", "source_id", "generated_at", "events"}
+        assert "degraded" not in json.dumps(service.latest_response())
+        status = HandoffStatus("synthetic.fx", stale_after_ms=1)
+        assert set(status.as_metric_labels()) == {"source_id", "handoff_state"}
+    finally:
+        service.stop()
+
+
+# ------------------------------------------------- S-6: the machine contract
+
+def test_s6_the_real_v2_body_conforms_to_the_shared_schema(running, tmp_path):
+    """The live endpoint's body, judged by contracts/events/handoff-page.v1.schema.json
+    and the same semantic rules the shared checker applies (AD-1 §3.7 P-8)."""
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[3]
+    sys.path.insert(0, str(repo / "infra" / "scripts"))
+    try:
+        from check_event_contracts import Checker, handoff_page_problems
+    except ImportError:  # pragma: no cover - jsonschema/rfc8785 are optional here
+        pytest.skip("the shared checker's dependencies are not installed")
+
+    checker = Checker(repo)
+    validators = checker.load_schemas()
+    assert validators is not None and not checker.problems, checker.problems
+
+    endpoint = running(str(tmp_path / "s"))
+    _status, body = endpoint.get(EVENTS_PATH + "?limit=50")
+    errors = sorted(validators["handoff-page"].iter_errors(body), key=lambda e: list(e.absolute_path))
+    assert not errors, [e.message for e in errors]
+    assert handoff_page_problems(body) == []
+    assert body["positions"] == list(range(1, len(body["events"]) + 1))
+
+    # The error body conforms too.
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        endpoint.get(EVENTS_PATH + "?after=-1")
+    error_body = json.loads(refused.value.read())
+    assert not list(validators["handoff-page"].iter_errors(error_body))

@@ -36,6 +36,8 @@ export const SUPPORTED_PROTOCOL_MAJOR = 2;
 export const DEFAULT_PAGE_LIMIT = 100;
 /** A page larger than this is refused unread: ingestion's own cap is 500. */
 export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+/** The closed set of top-level fields the 200 body may carry. */
+export const PAGE_KEYS = ["protocol_version", "instance_id", "source_id", "position", "events", "positions"];
 
 export interface HandoffPosition {
   after: number;
@@ -209,6 +211,13 @@ export function createHandoffClient(options: HandoffClientOptions): HandoffClien
       }
 
       if (!isObject(body) || !Array.isArray(body.events) || !isObject(body.position)) {
+        return refuse("body_shape");
+      }
+      // The contract is CLOSED at every level, like AD-4's envelope
+      // (contracts/events/handoff-page.v1.schema.json): an unknown field means
+      // a producer this client does not understand, not a field to ignore.
+      if (Object.keys(body).some((key) => !PAGE_KEYS.includes(key))
+          || Object.keys(body.position).some((key) => !["after", "next"].includes(key))) {
         return refuse("body_shape");
       }
       if (typeof body.protocol_version !== "string") return refuse("body_shape");

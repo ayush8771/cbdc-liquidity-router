@@ -87,6 +87,9 @@ describe("AD-6 B-3 import boundary (T-4)", () => {
       // Phase 3.4-S3: the AD-3 H-1 handoff client. Takes its acceptor and fetch
       // by injection, so the AD-6 B-3 boundary holds for it too.
       "observations/handoffClient.ts",
+      // Phase 3.4-S (S-4): the runner takes its client by injection; only
+      // server.ts, a composer, builds one.
+      "observations/handoffRunner.ts",
       "observations/latestResponse.ts",
       "observations/normalize.ts",
       "observations/poller.ts",
@@ -186,7 +189,12 @@ describe("feature off (no OBSERVATIONS_URL): backward compatible", () => {
       assert.equal(loadConfig({ ...env, OBSERVATIONS_URL: "  " }).observations, undefined);
       // The single approved origin (owner decision, D-24), stored normalized.
       for (const ok of ["http://ingestion:8300", "http://ingestion:8300/", "HTTP://Ingestion:8300", " http://ingestion:8300 "]) {
-        assert.deepEqual(loadConfig({ ...env, OBSERVATIONS_URL: ok }).observations, { url: "http://ingestion:8300" }, ok);
+        // Phase 3.4-S adds `handoff`, which is false unless OBSERVATIONS_HANDOFF=on.
+        assert.deepEqual(
+          loadConfig({ ...env, OBSERVATIONS_URL: ok }).observations,
+          { url: "http://ingestion:8300", handoff: false },
+          ok,
+        );
       }
     } finally {
       tmp.cleanup();

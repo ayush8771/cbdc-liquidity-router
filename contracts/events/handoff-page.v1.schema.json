@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cbdc-liquidity-router:handoff-page:v1",
+  "$comment": "The ingestion component's GET /v2/events 200 body and its error body: the durable handoff of AD-3 H-1, decided by the owner on 3 December 2026 (docs/PHASE3_34S3_AUTHORIZATION.md §1). DRAFT, like the schemas it refers to. Private and synthetic-only: the path exists only when CBDC_INGESTION_SPOOL_DIR is set, and /v1/latest is unchanged. Rules a schema cannot express are in the semantic checks: `positions` has one entry per event, the entries are contiguous, each sits above `position.after`, and `position.next` is the last of them (or `after` for an empty page).",
+  "title": "Ingestion GET /v2/events (durable handoff page)",
+  "oneOf": [{"$ref": "#/$defs/success"}, {"$ref": "#/$defs/error"}],
+  "$defs": {
+    "success": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol_version", "instance_id", "source_id", "position", "events", "positions"],
+      "properties": {
+        "protocol_version": {"enum": ["2.0"], "description": "The handoff is its own version: /v1/latest stays 1.0 and is untouched."},
+        "instance_id": {"$ref": "#/$defs/uuid", "description": "New at each ingestion start. Diagnostic, and the value stored beside the consumer's cursor."},
+        "source_id": {"const": "synthetic.fx"},
+        "position": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["after", "next"],
+          "description": "`after` is what the consumer sent, which ACKNOWLEDGES every entry at or below it (AD-3 H-5). `next` is what it sends once the page is committed.",
+          "properties": {
+            "after": {"$ref": "#/$defs/position"},
+            "next": {"$ref": "#/$defs/position"}
+          }
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 500,
+          "description": "Validated AD-4 envelopes in spool order. A quarantined event is never spooled and never served.",
+          "items": {"$ref": "urn:cbdc-liquidity-router:event-envelope:v1"}
+        },
+        "positions": {
+          "type": "array",
+          "maxItems": 500,
+          "description": "The spool position of each event, in the same order, so a consumer can detect a missing offset instead of assuming the sequence is whole.",
+          "items": {"$ref": "#/$defs/position"}
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "description": "The same closed error body as /v1/latest: no path, no traceback, no request echo (AD-1 §3.1).",
+      "properties": {
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": {"enum": ["INVALID_REQUEST", "NOT_FOUND", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR", "NOT_READY"]},
+            "message": {"type": "string", "minLength": 1, "maxLength": 200}
+          }
+        }
+      }
+    },
+    "position": {"type": "integer", "minimum": 0, "maximum": 9007199254740991, "description": "An opaque, strictly increasing spool offset. 0 means 'from the beginning'."},
+    "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+  }
+}

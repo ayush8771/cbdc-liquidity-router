@@ -78,7 +78,7 @@ export interface Config {
   // Phase 3 D-24 synthetic observation feed (AD-1 v0.5 §3.1, §3.6). Off unless
   // OBSERVATIONS_URL is set: without it nothing polls and the stream route is
   // not registered.
-  observations: { url: string } | undefined;
+  observations: { url: string; handoff: boolean } | undefined;
 }
 
 export const DEFAULTS = {
@@ -206,6 +206,21 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     if (observationsUrlProblem) problems.push(observationsUrlProblem);
   }
 
+  // Phase 3.4-S (S-4): the durable handoff, OFF unless this is exactly "on".
+  // It needs the ingestion origin and a database, because a page is
+  // acknowledged only once its events are committed (AD-3 H-5).
+  const handoffRaw = read("OBSERVATIONS_HANDOFF");
+  if (handoffRaw !== undefined && !["on", "off"].includes(handoffRaw)) {
+    problems.push('OBSERVATIONS_HANDOFF must be "on" or "off"');
+  }
+  const handoff = handoffRaw === "on";
+  if (handoff && observationsUrl === undefined) {
+    problems.push("OBSERVATIONS_HANDOFF=on requires OBSERVATIONS_URL");
+  }
+  if (handoff && read("DATABASE_URL") === undefined) {
+    problems.push("OBSERVATIONS_HANDOFF=on requires DATABASE_URL: a page is acknowledged only once it is committed");
+  }
+
   // Exactly one mode's settings are read and validated: `dev` never needs an
   // issuer, and `oidc` never reads the token file (contract v0.5 §1).
   let auth: DevAuthConfig | OidcAuthConfig;
@@ -278,7 +293,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     },
     auth,
     appOrigin,
-    observations: observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin },
+    observations: observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin, handoff },
   });
 }
 
