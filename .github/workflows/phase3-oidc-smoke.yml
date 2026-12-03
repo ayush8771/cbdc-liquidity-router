@@ -194,8 +194,8 @@ jobs:
           set -euo pipefail
           python3 infra/testing/oidc_smoke/run_rate_checks.py \
             --origin "http://localhost:$WEB_HOST_PORT" \
-            --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password" \
             --user-id u-analyst-1 \
+            --skip-user-setup \
             --settle-seconds 75
 
       - name: Service logs on failure

@@ -54,7 +54,15 @@ def main() -> int:
     parser.add_argument("--origin", required=True)
     parser.add_argument("--realm", default="cbdc")
     parser.add_argument("--admin-user", default="admin")
-    parser.add_argument("--admin-password-file", required=True)
+    # Not needed with --skip-user-setup, which is how CI runs this: run_smoke.py has already created
+    # the realm users, and every admin call goes through /idp/ and so spends the same edge budget
+    # this script is trying to measure.
+    parser.add_argument("--admin-password-file")
+    parser.add_argument(
+        "--skip-user-setup",
+        action="store_true",
+        help="the realm users already exist; make no admin API call",
+    )
     parser.add_argument("--user-id", default="u-analyst-1")
     parser.add_argument("--second-user-id", default="u-viewer-1")
     parser.add_argument("--password", default="SmokeOnly-Pw-123")
@@ -70,39 +78,52 @@ def main() -> int:
     args = parser.parse_args()
 
     origin = args.origin.rstrip("/")
-    with open(args.admin_password_file, encoding="utf-8") as handle:
-        admin_password = handle.read().strip()
+    if not args.skip_user_setup and not args.admin_password_file:
+        parser.error("--admin-password-file is required unless --skip-user-setup is given")
 
     if not wait_for(f"{origin}/healthz", 180):
         print(f"FAIL the stack did not answer at {origin}/healthz", file=sys.stderr)
         return 2
 
+    # Create the users BEFORE settling, so the admin traffic is part of what the settle waits out
+    # rather than something spent out of the budget being measured.
+    if not args.skip_user_setup:
+        with open(args.admin_password_file, encoding="utf-8") as handle:
+            admin_password = handle.read().strip()
+        token = admin_token(origin, args.admin_user, admin_password)
+        ensure_realm_user(origin, args.realm, token, args.user_id, args.password)
+        ensure_realm_user(origin, args.realm, token, args.second_user_id, args.password)
+
     if args.settle_seconds > 0:
         print(f"letting the shared edge bucket refill for {args.settle_seconds:.0f}s before measuring")
         time.sleep(args.settle_seconds)
 
-    token = admin_token(origin, args.admin_user, admin_password)
-    ensure_realm_user(origin, args.realm, token, args.user_id, args.password)
-    ensure_realm_user(origin, args.realm, token, args.second_user_id, args.password)
-
     # ---- ordinary use is not throttled ---------------------------------------------
-    # Five logins back to back. Each spends two requests in the strict edge zone plus the
-    # provider's authenticate POST, so at the old 10r/m this alone returned 429.
+    # Three logins back to back. Each spends about four requests in the strict edge zone (the login
+    # redirect, the provider's auth page, its authenticate POST and the callback), so three is about
+    # twelve and sits inside the approved burst of 20 (AD-10 §5.3.1). At the old 10 r/m the SECOND
+    # login was already refused, which is the defect this asserts is gone.
+    #
+    # It is deliberately not a larger number. Five back-to-back logins is roughly the whole burst,
+    # and because the per-IP bucket is shared behind NAT the approved configuration does not promise
+    # to serve them from one address; asserting that it does would be asserting something the design
+    # does not claim.
+    attempted_logins = 3
     logins = 0
     client = None
-    for _ in range(5):
+    for _ in range(attempted_logins):
         try:
             client = full_login(origin, args.user_id, args.password)
         except SystemExit as error:  # submit_credentials raises on a non-302
-            record("five consecutive logins are not throttled", False, str(error))
+            record(f"{attempted_logins} consecutive logins are not throttled", False, str(error))
             break
         status, _headers, _payload = client.request("GET", f"{origin}/api/v1/auth/me")
         if status != 200:
-            record("five consecutive logins are not throttled", False, f"/auth/me HTTP {status}")
+            record(f"{attempted_logins} consecutive logins are not throttled", False, f"/auth/me HTTP {status}")
             break
         logins += 1
     else:
-        record("five consecutive logins are not throttled", True, f"{logins}/5 logged in")
+        record(f"{attempted_logins} consecutive logins are not throttled", True, f"{logins}/{attempted_logins} logged in")
     if client is None or logins == 0:
         print("no session could be established; the remaining checks need one")
         return report()
