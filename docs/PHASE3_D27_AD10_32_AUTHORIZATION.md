@@ -253,6 +253,51 @@ covers `GET /api/v1/auth/me` or `/idp/resources/`, neither of which carries a cr
   concurrency. AD-8 still owns the final numbers; this sets 3.2's.
 
 
+### 7.6 CI status on this branch, 3 December 2026
+
+**`phase3-oidc-smoke` passes.** Run **47053481221** on commit `5ad49f5`, every step green:
+
+| Step | Result |
+|---|---|
+| The base stack is unchanged by the overlay | renders |
+| Start the stack under `AUTH_MODE=oidc` | up and healthy |
+| Only the web port is published, on loopback | no other service publishes a port |
+| No secret reaches `docker inspect` (X-1) | `no secret value appears in docker inspect` |
+| Seed the two `User` rows | `Seeded 2 development users` |
+| The backend connects as `cbdc_app`, not the owner | `connected roles: cbdc cbdc_app` |
+| Privilege split against the live database | **25/25 privilege checks as specified, RESULT: OK** |
+| Real OIDC login and logout | **35/35 OIDC smoke checks passed, RESULT: OK** |
+| Ordinary use is not rate limited, and a flood still is | **8/8 rate-limit checks passed, RESULT: OK** |
+
+Four earlier runs failed, every one of them in the test harness rather than the product, and each is
+worth recording because the same traps will catch the next person:
+
+| Run | Failure | Cause |
+|---|---|---|
+| 47045117774 | `cat: /run/secrets/keycloak_admin_password: Permission denied`, keycloak exited 2 | A Compose secret backed by a host file is a bind mount keeping the host's owner and mode. The files were 600, owned by the runner; the containers read them as uid 1000. Windows bind mounts ignore Unix modes, so it passed locally. Now 644, as `phase2-stack.yml` already does for its token file. |
+| 47047159593 | `could not obtain a Keycloak admin token: HTTP 429` | The smoke step immediately before spends the edge budget, and that bucket is **shared** behind NAT (§7.5 E-2). Waited out with `--settle-seconds`, not worked around. |
+| 47048558975, 47049457812 | `Invalid username or password` | **`u-viewer-1` was never created in Keycloak.** `run_smoke.py` created only its `--user-id` and `--unmapped-user-id`. The failure was fatal, so it discarded seven passing results and looked like the *first* login failing. The user is now created, and that check records a failure instead of aborting. |
+| 47051994191 | 3 of 8 rate checks failed | **Host speed.** The runner offered 226 req/s on loopback where the development host manages about 11, so unpaced loops emptied the ordinary `/api/` burst of 40 and NGINX refused the rest — the checks were measuring the edge zone, and the engine-limit check never reached the backend (an NGINX 429 carries no `Retry-After`). The ordinary-use loops now run at 10 req/s, half the zone's rate. |
+
+**The other six workflows have never run on this branch, and still have not.** `tests`,
+`phase2-docker`, `phase2-integration`, `phase2-stack`, `phase3-observations` and
+`phase3-acceptance-gate` all restrict their `push` trigger to `main`,
+`feature/phase2-platform` and `feature/phase3-platform`; `phase3-acceptance-gate` is scoped to
+`feature/phase3-platform` alone. Their other trigger is `pull_request`, and **no pull request exists
+for this branch** and none is to be opened. So:
+
+- the contract-checker repair recorded in §7.4 was verified **locally** (`check_contracts.py` →
+  89 fixtures OK; `infra/scripts/tests` → 612 passed). `phase2-integration` was never literally red
+  on a runner, because it never ran here. The earlier wording "so `phase2-integration` was red at
+  `2ffc2c0`" overstated that: the **checker** failed, the **workflow** did not run.
+- the backend and web suites (2119/2119 and 1785/1785) are likewise local runs of the exact
+  `--target test` images CI builds, not runner results.
+
+Adding this branch to those six allowlists would give real CI evidence, but it changes the trigger
+surface of six workflows including a **gate** workflow, so it is **left to the owner** and is not
+done here.
+
+
 ## 8. Sign-off
 
 - [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.
