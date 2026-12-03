@@ -14,6 +14,8 @@ after(() => tmp.cleanup());
 function validEnv(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   return {
     AUTH_MODE: "dev",
+    // D-28: dev auth needs this explicit opt-in.
+    ALLOW_DEV_AUTH: "true",
     DATABASE_URL: `postgresql://cbdc:${DB_PASSWORD}@localhost:5432/cbdc`,
     DEV_TOKENS_FILE: tokenPath,
     ...overrides,
@@ -99,6 +101,28 @@ describe("loadConfig: development-only auth restrictions", () => {
       ]);
     });
   }
+
+  // D-28: the Phase 3 pilot is oidc-only, so dev auth needs an explicit opt-in.
+  for (const allow of [undefined, "", "   ", "false", "1", "yes"]) {
+    it(`refuses AUTH_MODE=dev with ALLOW_DEV_AUTH=${JSON.stringify(allow)}`, () => {
+      const expected =
+        "AUTH_MODE=dev needs ALLOW_DEV_AUTH=true: development authentication is refused unless the " +
+        "operator opts in, and the Phase 3 pilot is oidc-only (D-28)";
+      assert.deepEqual(problemsFor(validEnv({ ALLOW_DEV_AUTH: allow })), [expected]);
+    });
+  }
+
+  for (const allow of ["true", "TRUE", " true "]) {
+    it(`accepts AUTH_MODE=dev with ALLOW_DEV_AUTH=${JSON.stringify(allow)}`, () => {
+      assert.equal(loadConfig(validEnv({ ALLOW_DEV_AUTH: allow })).auth.mode, "dev");
+    });
+  }
+
+  it("ignores ALLOW_DEV_AUTH under AUTH_MODE=oidc", () => {
+    // oidc is refused for its own missing settings, never for this opt-in.
+    const problems = problemsFor(validEnv({ AUTH_MODE: "oidc", ALLOW_DEV_AUTH: undefined }));
+    assert.ok(!problems.some((p) => p.includes("ALLOW_DEV_AUTH")), problems.join("; "));
+  });
 
   for (const authMode of [undefined, "", "   "]) {
     it(`rejects a missing AUTH_MODE (${JSON.stringify(authMode)})`, () => {

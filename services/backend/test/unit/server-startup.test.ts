@@ -10,7 +10,7 @@ import { makeTempDir, validTokenFile } from "../helpers/devTokens.js";
 
 const backendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DB_PASSWORD = "s3cret-db-password";
-const CONFIG_VARS = ["NODE_ENV", "AUTH_MODE", "DATABASE_URL", "INFERENCE_URL", "INFERENCE_MODE", "INFERENCE_TIMEOUT_MS", "DEV_TOKENS_FILE"];
+const CONFIG_VARS = ["NODE_ENV", "AUTH_MODE", "ALLOW_DEV_AUTH", "DATABASE_URL", "INFERENCE_URL", "INFERENCE_MODE", "INFERENCE_TIMEOUT_MS", "DEV_TOKENS_FILE"];
 
 const tmp = makeTempDir();
 const tokenFile = validTokenFile();
@@ -22,6 +22,7 @@ function startServer(overrides: Record<string, string | undefined>): { status: n
   for (const name of CONFIG_VARS) delete env[name];
   Object.assign(env, {
     AUTH_MODE: "dev",
+    ALLOW_DEV_AUTH: "true",
     DATABASE_URL: `postgresql://cbdc:${DB_PASSWORD}@localhost:5432/cbdc`,
     DEV_TOKENS_FILE: tokenPath,
   });

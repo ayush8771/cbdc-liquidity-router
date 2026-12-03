@@ -162,6 +162,16 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
       "NODE_ENV=production is not allowed with AUTH_MODE=dev: development authentication is not secure (arch §8.1)",
     );
   }
+  // D-28: the Phase 3 pilot is OIDC-only. `dev` is no longer a mode a process
+  // may fall into; it runs only where the operator has opted in explicitly,
+  // for the isolated Phase 2 and D-24 regression stacks. Anything else fails
+  // closed at startup.
+  if (authMode === "dev" && read("ALLOW_DEV_AUTH")?.toLowerCase() !== "true") {
+    problems.push(
+      "AUTH_MODE=dev needs ALLOW_DEV_AUTH=true: development authentication is refused unless the " +
+        "operator opts in, and the Phase 3 pilot is oidc-only (D-28)",
+    );
+  }
 
   const bindHost = read("BIND_HOST") ?? DEFAULTS.bindHost;
   if (bindHost !== "localhost" && isIP(bindHost) === 0) {

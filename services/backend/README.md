@@ -333,7 +333,7 @@ From `src/db/dashboard.ts`, contract §3.8:
 
 | Variable | Default | Rule |
 |---|---|---|
-| `AUTH_MODE` | none (required) | Must be exactly `dev` |
+| `AUTH_MODE` | none (required) | Exactly `dev` or `oidc` (contract v0.5 §1). `dev` also needs `ALLOW_DEV_AUTH=true`: the Phase 3 pilot is oidc-only (D-28) |
 | `NODE_ENV` | unset | `production` is refused: the auth is development-only (arch §8.1) |
 | `DEV_TOKENS_FILE` | `./dev-tokens.json` | Must exist and be valid (§6.3). A relative path is resolved from the working directory |
 | `DATABASE_URL` | none (optional) | A `postgresql://` or `postgres://` URL with a host. Without it the server starts, health reports `database: "unavailable"` (HTTP 503), and every database route returns 500. Contains credentials: never committed or logged |

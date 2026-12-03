@@ -170,7 +170,7 @@ describe("feature off (no OBSERVATIONS_URL): backward compatible", () => {
     const tmp = makeTempDir();
     try {
       const file = tmp.write("dev-tokens.json", validTokenFile());
-      const env = { AUTH_MODE: "dev", DEV_TOKENS_FILE: file };
+      const env = { AUTH_MODE: "dev", ALLOW_DEV_AUTH: "true", DEV_TOKENS_FILE: file };
       assert.equal(loadConfig(env).observations, undefined);
       assert.equal(loadConfig({ ...env, OBSERVATIONS_URL: "  " }).observations, undefined);
       // The single approved origin (owner decision, D-24), stored normalized.
@@ -259,7 +259,7 @@ describe("feature off (no OBSERVATIONS_URL): backward compatible", () => {
         "http://ingestion:8300#",
       ]) {
         try {
-          loadConfig({ AUTH_MODE: "dev", DEV_TOKENS_FILE: file, OBSERVATIONS_URL: bad });
+          loadConfig({ AUTH_MODE: "dev", ALLOW_DEV_AUTH: "true", DEV_TOKENS_FILE: file, OBSERVATIONS_URL: bad });
           assert.fail(`accepted ${JSON.stringify(bad)}`);
         } catch (error) {
           assert.ok(error instanceof ConfigError, String(error));
@@ -284,7 +284,7 @@ describe("feature off (no OBSERVATIONS_URL): backward compatible", () => {
         { OBSERVATIONS_ALLOWED_HOSTS: "127.0.0.1,localhost" },
       ] as Array<Record<string, string>>) {
         assert.throws(
-          () => loadConfig({ AUTH_MODE: "dev", DEV_TOKENS_FILE: file, OBSERVATIONS_URL: "http://127.0.0.1:8300", ...extra }),
+          () => loadConfig({ AUTH_MODE: "dev", ALLOW_DEV_AUTH: "true", DEV_TOKENS_FILE: file, OBSERVATIONS_URL: "http://127.0.0.1:8300", ...extra }),
           ConfigError,
           JSON.stringify(extra),
         );

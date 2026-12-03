@@ -292,7 +292,7 @@ not substituted by solo approval** (D-26 §1.1).
 
 | Item | Classification | Why |
 |---|---|---|
-| Dev-mode removal / a pilot build that refuses `AUTH_MODE=dev` | **Deferred by decision** | D-27 §3 preserved it. Needs a successor authorization; it is the last 3.2 content item |
+| Dev-mode removal / a pilot build that refuses `AUTH_MODE=dev` | **Partly done, 3 December 2026 (D-28); the §7.1 item is NOT met** | `docs/PHASE3_D28_OIDC_ONLY_AUTHORIZATION.md` is the successor authorization. The pilot is oidc-only and dev auth fails closed without an explicit `ALLOW_DEV_AUTH=true` opt-in, but the dev path still exists for the preserved Phase 2 / D-24 regression stack, so "dev mode removed" as worded is **not** satisfied (D-28 §4) |
 | TLS on the published port | **Deferred (AD10-D8 unapproved)** | Now known to be a **precondition** for any non-loopback use, not hardening: Keycloak marks its auth cookies `Secure`, and only loopback is a trustworthy origin over plain http (D-27 §7.4) |
 | Load and soak test of the limits | **Blocked on AD-8** | Criterion 9 needs an approved budget to measure against. Functional checks exist; load does not |
 | External security review | **Genuinely blocked** | A Gate 4 precondition that solo approval cannot satisfy (D-26 §1.1). Needs a person who is not the owner |
@@ -307,8 +307,9 @@ provider and Gate 3 is CLOSED, and 3.7 depends on 3.2 being complete.
 
 The next actionable work is therefore, in order:
 
-1. **Finish milestone 3.2** — the dev-mode item. Needs a successor to D-27 authorizing it, because
-   D-27 §3 preserved dev mode. Smallest honest unit of remaining 3.2 work.
+1. **Finish milestone 3.2** — the dev-mode item. The successor authorization now exists (**D-28**,
+   3 December 2026) and the fail-closed pilot-oidc-only change is implemented; what remains is the
+   owner decision in D-28 §6 item 1 on whether that satisfies the §7.1 item.
 2. **Milestone 3.1 deliverables** (documents, no gate required, always actionable under F-1):
    **AD-8 and AD-11** are the two that §7.3 names as feeding 3.7 (**AD-13** supplies the per-gate
    evidence templates, which Gate 4 needs rather than 3.7 itself), **AD-2 and AD-3** unblock 3.4, and approving **AD-10** and
@@ -829,7 +830,7 @@ Full text and bounds: **§2.2.4**. **No gate passes, all four capability gates r
 5. **Approve AD-8 as a whole**, or defer it: only the synthetic rows are approved, so **F-5's targets stay provisional and official exit criterion 9 is unmet**. **AD8-Q4 and Q8 must be settled before milestone 3.4.** **Still open.**
 6. Approve the remaining AD-1 to AD-13 as they are delivered — **AD-2, AD-3, AD-6 Part 2, AD-7, AD-9, AD-10, AD-11 and AD-13 are still unapproved or unwritten**. These include the streaming mechanism (AD-3), the WebSocket or SSE choice (AD-7), and the final budgets and measurement points (AD-8). **The final AD-1 is a wave-4 deliverable and is not written** (AD-1 Part 2 §13).
 7. Confirm or reject the items still [PROPOSED] (§2.4).
-8. **Decide the last milestone 3.2 content item: dev-mode removal**, or a pilot build that refuses `AUTH_MODE=dev`. D-27 §3 deliberately preserved dev mode, so **3.2 cannot be called complete** until this is decided and done, and **3.7 depends on 3.2** (§2.2.6). This is the next actionable Target B item.
+8. **Decide the last milestone 3.2 content item: dev-mode removal.** **Partly addressed**, 3 December 2026: **D-28** (`docs/PHASE3_D28_OIDC_ONLY_AUTHORIZATION.md`) makes the pilot oidc-only and makes dev auth fail closed behind an explicit opt-in, while preserving the Phase 2 / D-24 regression path. **Still open:** whether that narrower outcome **is** the §7.1 item, or whether it requires deleting the dev path outright (D-28 §4, §6 item 1). **3.2 cannot be called complete** until that is decided, and **3.7 depends on 3.2** (§2.2.6). This remains the next actionable Target B item.
 9. **Approve AD-8 as a whole and AD-11**, or defer them: per §7.3's Feeds column these are the 3.1 deliverables that **milestone 3.7** needs, and 3.7 is the only milestone whose other dependency (3.2) is close to met. **AD-13** is separate: it supplies the per-gate evidence templates required by exit criterion 10 (§5), not a 3.7 dependency.
 
 **Later, at each gate** (the project owner approves; none has passed):
