@@ -78,12 +78,17 @@ describe("AD-6 B-3 import boundary (T-4)", () => {
   it("the scan covers every observation module and resolves every relative import to a real file", () => {
     const files = sourceFiles().filter((f) => f.startsWith("observations/")).sort();
     assert.deepEqual(files, [
+      // Phase 3.4-S2: normalization, acceptance and in-process publication.
+      "observations/acceptance.ts",
       "observations/canonical.ts",
       "observations/constants.ts",
       "observations/envelope.ts",
       "observations/freshness.ts",
       "observations/latestResponse.ts",
+      "observations/normalize.ts",
       "observations/poller.ts",
+      // Phase 3.4-S2: in-process publication and the reference consumer.
+      "observations/publisher.ts",
       // Phase 3.4-S1: takes its database handle by injection and imports
       // nothing, so the AD-6 B-3 boundary holds for it too.
       "observations/replayStore.ts",
