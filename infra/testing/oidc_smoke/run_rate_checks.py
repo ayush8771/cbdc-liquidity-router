@@ -42,6 +42,25 @@ def record(name: str, ok: bool, detail: str = "") -> None:
     RESULTS.append((name, ok, detail))
 
 
+# The ordinary `/api/` edge zone is 20 req/s with burst 40, per IP and shared behind NAT. An
+# unpaced Python loop is slow on a Windows host (about 11 req/s) but fast on a CI runner (over 200
+# req/s), where it empties that burst in a fraction of a second and every later request is refused
+# by NGINX. The checks below would then be measuring the edge zone rather than the property they
+# claim, and that is exactly how this first passed locally and failed in CI. 10 req/s is half the
+# zone's rate, so it never accumulates, and it is still far brisker than a person clicking.
+PACE_SECONDS = 0.1
+
+
+def paced(count: int, call) -> list:  # noqa: ANN001
+    """Runs `call` `count` times at PACE_SECONDS intervals, returning each result."""
+    results = []
+    for index in range(count):
+        if index:
+            time.sleep(PACE_SECONDS)
+        results.append(call())
+    return results
+
+
 def full_login(origin: str, username: str, password: str) -> Client:
     client = Client()
     callback = submit_credentials(client, start_login(client, origin), username, password)
@@ -139,7 +158,7 @@ def main() -> int:
         return report()
 
     # A page load asks /auth/me once; a session's worth of navigation asks it many times.
-    codes = [client.request("GET", f"{origin}/api/v1/auth/me")[0] for _ in range(40)]
+    codes = paced(40, lambda: client.request("GET", f"{origin}/api/v1/auth/me")[0])
     record(
         "40 /auth/me requests are not throttled",
         all(code == 200 for code in codes),
@@ -147,7 +166,7 @@ def main() -> int:
     )
 
     # Reading the application's own API at a page's rate.
-    codes = [client.request("GET", f"{origin}/api/v1/transactions")[0] for _ in range(30)]
+    codes = paced(30, lambda: client.request("GET", f"{origin}/api/v1/transactions")[0])
     record(
         "30 GET /transactions are not throttled",
         all(code == 200 for code in codes),
@@ -162,12 +181,16 @@ def main() -> int:
         "X-Requested-With": "XMLHttpRequest",
         "Content-Type": "application/json",
     }
-    attempts = []
-    for _ in range(args.engine_limit + 3):
+    def one_post():
         status, response_headers, _payload = client.request(
             "POST", f"{origin}/api/v1/transactions", data=b"{}", headers=headers
         )
-        attempts.append((status, response_headers.get("Retry-After")))
+        return status, response_headers.get("Retry-After")
+
+    # Paced for the same reason: these must reach the BACKEND's per-user limiter. Unpaced on a fast
+    # host the edge zone refuses them first, and a NGINX 429 carries no Retry-After, which makes the
+    # per-user limit look broken when it was never consulted.
+    attempts = paced(args.engine_limit + 3, one_post)
     statuses = [status for status, _retry in attempts]
     limited = [(status, retry) for status, retry in attempts if status == 429]
     record(
