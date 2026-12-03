@@ -195,3 +195,23 @@ def test_compose_file_embeds_no_credentials_or_tokens():
     assert not re.search(r"\b[a-z][a-z0-9+.-]*://[^\s/@:]+:[^\s/@]+@", text), "a URL with credentials"
     assert not re.search(r"(?i)\bbearer\s+\S+", text)
     assert "CHANGE_ME" not in text
+
+# ---------------------------------------------------------------- D-28: the pilot overlay
+
+OIDC_OVERLAY = COMPOSE.parent / "compose.oidc.yaml"
+
+
+def test_pilot_overlay_is_oidc_only_and_fails_closed_against_dev_auth():
+    """D-28: the pilot sets AUTH_MODE=oidc and blanks the ALLOW_DEV_AUTH opt-in that
+    backend.env carries for the preserved Phase 2 / D-24 regression stack. A blank value
+    counts as unset, so this stack refuses to start if AUTH_MODE is ever changed to `dev`."""
+    overlay = yaml.safe_load(OIDC_OVERLAY.read_text(encoding="utf-8"))
+    env = services(overlay)["backend"]["environment"]
+    assert env["AUTH_MODE"] == "oidc"
+    assert env["ALLOW_DEV_AUTH"] == ""
+
+
+def test_base_stack_keeps_the_explicit_dev_opt_in(compose):
+    """D28-3: the base stack is the preserved regression stack. It must not set the opt-in
+    itself; it comes from backend.env, so the operator can see and remove it."""
+    assert "ALLOW_DEV_AUTH" not in (services(compose)["backend"].get("environment") or {})

@@ -618,7 +618,8 @@ components:
           description: '"mock" means INFERENCE_MODE=mock; inference is not called.'
           type: string
           enum: [ok, degraded, unavailable, mock]
-        authMode: {type: string, const: dev}
+        # v0.5 §9 (D-28): the ACTIVE mode. "dev" under every Phase 2 and D-24 stack, unchanged.
+        authMode: {type: string, enum: [dev, oidc]}
         time: {$ref: '#/components/schemas/Timestamp'}
 
     Me:
@@ -629,7 +630,8 @@ components:
         userId: {type: string}
         email: {type: string, pattern: '@example\.test$'}
         role: {$ref: '#/components/schemas/Role'}
-        authMode: {type: string, const: dev}
+        # v0.5 §3 and §9: the ACTIVE mode. "dev" under every Phase 2 and D-24 stack, unchanged.
+        authMode: {type: string, enum: [dev, oidc]}
         permissions:
           type: object
           additionalProperties: false

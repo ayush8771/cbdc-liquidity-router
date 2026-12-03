@@ -17,7 +17,7 @@ bearer tokens or cookies, never both.
 
 | `AUTH_MODE` | Credential | Status |
 |---|---|---|
-| `dev` | `Authorization: Bearer <64 hex>` | **Unchanged from v0.4.** Still the default. The backend still refuses to start with `NODE_ENV=production` in this mode. |
+| `dev` | `Authorization: Bearer <64 hex>` | **Unchanged from v0.4** in behaviour. **No longer the default (D-28):** `AUTH_MODE` is required, and `dev` additionally needs `ALLOW_DEV_AUTH=true` or the process refuses to start. The backend still refuses to start with `NODE_ENV=production` in this mode. |
 | `oidc` | `cbdc_session` cookie | New. The `NODE_ENV=production` refusal does **not** apply (v0.5 R9). |
 
 Everything in v0.4 §3.0 continues to hold verbatim for `AUTH_MODE=dev`. The rules below apply only to
@@ -126,3 +126,41 @@ The `/api/rt/v1` mutation limit of AD-10 §5.3 is **not** part of this amendment
 
 - [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.
 - [ ] Dev B drafting, Dev C review per D-23 — not obtainable under D-26, not claimed.
+
+---
+
+## 9. Scoped amendment, 3 December 2026 — `authMode` in `GET /api/v1/health`
+
+**Status: APPROVED by the project owner, 3 December 2026**, under
+`docs/PHASE3_D28_OIDC_ONLY_AUTHORIZATION.md`, in the same AD-10 §4.5 step (a) form as this document, and
+in the order AD10-D16 requires: **contract revision first, then implementation**.
+**Approved under D-26: no independent human review.**
+
+**The defect.** v0.4 §3.1 fixes `GET /api/v1/health`'s `authMode` at the literal `"dev"`, and
+`contracts/openapi/app.v1.yaml` encodes it as `const: dev`. §3 above changed `GET /api/v1/auth/me` to
+report the active mode but did not change health, so under `AUTH_MODE=oidc` the readiness endpoint
+**misreports the mode it is running in**. The OpenAPI `Me` schema was left at `const: dev` for the same
+reason and is also wrong.
+
+**The amendment, which is the whole of it.**
+
+| Field | Was | Is |
+|---|---|---|
+| `GET /api/v1/health` → `authMode` | the literal `"dev"` (v0.4 §3.1) | the **active** mode: `"dev"` or `"oidc"` |
+| `GET /api/v1/auth/me` → `authMode` | `const: dev` in the OpenAPI file | the **active** mode, which §3 above already required of the endpoint |
+
+**Phase 2 is not broken, by construction.** Under `AUTH_MODE=dev` — every Phase 2 and D-24 stack, every
+recorded fixture, the `api-smoke` check and the preserved regression suite — both endpoints return
+`"dev"`, byte for byte as before. The amendment is observable **only** under `AUTH_MODE=oidc`, a mode
+v0.4 does not describe. No status code, header, field name, field order, other field, error code or
+endpoint changes, and no fixture changes.
+
+**Not in this amendment:** nothing else in v0.4 or in §1 to §7 above. In particular it grants no new
+error code (the `IDP_UNAVAILABLE` imprecision of D-27 §7.5 item 3 stays open) and does not make
+`contracts/openapi/app.v1.yaml` normative: it stays **DRAFT**, and v0.4 plus this document remain the
+normative pair.
+
+### 9.1 Sign-off
+
+- [x] Project owner (Ayush), 3 December 2026, under D-26: no independent human review.
+- [ ] Independent review — not obtainable under D-26, not claimed.

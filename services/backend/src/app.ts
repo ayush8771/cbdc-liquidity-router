@@ -177,7 +177,7 @@ export function createApp(options: AppOptions = {}): Express {
   }
 
   // Public (API contract §3.0, §3.9): readiness, 503 when the database is down.
-  app.get("/api/v1/health", healthCheck(database, inference));
+  app.get("/api/v1/health", healthCheck(database, inference, authMode));
   // Public (§3.9): liveness, 200 {"status": "ok"}; checks no dependency.
   app.get("/api/v1/health/live", livenessCheck);
 

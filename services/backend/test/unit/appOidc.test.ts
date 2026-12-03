@@ -74,6 +74,19 @@ describe("the oidc app authenticates by cookie", () => {
     }
   });
 
+  // Contract v0.5 §9 (D-28): health reported the literal "dev" in every mode.
+  it("reports the active mode on the public health endpoint", async () => {
+    const h = await harness();
+    try {
+      const response = await fetch(`${h.baseUrl}/api/v1/health`);
+      const body = (await response.json()) as { authMode: string };
+      assert.deepEqual(Object.keys(body), ["status", "database", "inference", "authMode", "time"]);
+      assert.equal(body.authMode, "oidc");
+    } finally {
+      await h.close();
+    }
+  });
+
   it("refuses a bearer token: one mode per process, no dual accept", async () => {
     const h = await harness();
     try {

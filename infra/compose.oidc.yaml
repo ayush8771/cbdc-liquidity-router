@@ -73,6 +73,12 @@ services:
   backend:
     environment:
       AUTH_MODE: oidc
+      # D-28: the pilot is oidc-only and fails closed against dev auth. backend.env carries
+      # ALLOW_DEV_AUTH=true for the preserved Phase 2 / D-24 regression stack, and env_file would
+      # put it in this container too. Blanked here, so even if AUTH_MODE were changed to `dev` on
+      # this stack the backend would refuse to start instead of accepting bearer tokens. A blank
+      # value counts as unset (config.ts `read`).
+      ALLOW_DEV_AUTH: ""
       # backend.env's own DATABASE_URL is superseded by _FILE (readSecret), but env_file still puts
       # it in the container's environment, where `docker inspect` reads it. Blanked here so the
       # AD10-D9 property holds whatever the operator left in backend.env.
