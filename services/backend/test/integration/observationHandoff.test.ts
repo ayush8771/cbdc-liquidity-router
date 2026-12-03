@@ -67,9 +67,17 @@ async function startIngestion(port: number, spoolDir: string): Promise<Ingestion
     for (;;) {
       try {
         const health = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(500) });
-        if (health.ok) return;
-      } catch {
-        // not up yet
+        // The handoff path proves this is OUR process: a stray component on the
+        // same port would have no spool, so /v2/events would be absent. Without
+        // this check a leftover listener makes the suite fail for the wrong
+        // reason, and in CI that must not happen.
+        const handoff = await fetch(`${url}/v2/events?limit=1`, { signal: AbortSignal.timeout(500) });
+        if (health.ok && handoff.ok) return;
+        if (health.ok && handoff.status === 404) {
+          throw new Error(`another listener owns ${url}: it serves /healthz but has no spool`);
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("another listener")) throw error;
       }
       if (Date.now() > deadline) throw new Error("ingestion did not become healthy");
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -130,8 +138,9 @@ describe("Phase 3.4-S3 end-to-end durable handoff", { skip }, () => {
     await prisma.$executeRawUnsafe(`DELETE FROM "ObservationConsumerPosition"`);
     await prisma.$executeRawUnsafe(`DELETE FROM "ObservationHandoffCursor"`);
     spoolDir = mkdtempSync(path.join(tmpdir(), "cbdc-spool-"));
-    // A port in the ephemeral range, fixed per run so a restart rebinds it.
-    ingestion = await startIngestion(18300 + (process.pid % 300), spoolDir);
+    // A random high port, so two runs on one machine cannot collide; the
+    // restart case rebinds the same one deliberately.
+    ingestion = await startIngestion(20000 + Math.floor(Math.random() * 20000), spoolDir);
   });
 
   after(async () => {
