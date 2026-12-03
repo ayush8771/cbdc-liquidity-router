@@ -84,6 +84,9 @@ describe("AD-6 B-3 import boundary (T-4)", () => {
       "observations/freshness.ts",
       "observations/latestResponse.ts",
       "observations/poller.ts",
+      // Phase 3.4-S1: takes its database handle by injection and imports
+      // nothing, so the AD-6 B-3 boundary holds for it too.
+      "observations/replayStore.ts",
       "observations/route.ts",
       "observations/service.ts",
       "observations/store.ts",
