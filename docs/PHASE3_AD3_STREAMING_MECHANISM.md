@@ -32,6 +32,23 @@ Ayush (project owner and Dev A) approved the directions below on 26 November 202
 
 Every `[DEP: AD-n]` below depends on the row above. Citations of PR #30 documents are to unmerged text and may change.
 
+## 1.2 H-1 decided: durable spool (owner, 3 December 2026)
+
+**H-1's `[OPEN: spool or accepted loss window]` is closed in favour of the durable option.** The
+owner decided on **3 December 2026**: a **bounded, persistent spool inside ingestion**; a **new,
+versioned private handoff endpoint** carrying an opaque position, with `GET /v1/latest` untouched
+and still the default; **acknowledgement only after the events up to that position are committed**
+in P-2 (H-5); and **idempotent retry** after a crash on either side, absorbed by `event_id`
+identity (H-2(a)). AD-2 §7 **L-3**'s unquantifiable in-memory loss window therefore does not apply
+to this path.
+
+The decision requires the **narrow AD-1 §3.6 [P-6] amendment** recorded there: exactly one named
+volume at the spool path, with every other isolation clause unchanged and no credential or
+database route. H-3 to H-6 are unchanged. **This decides the ingestion-to-backend handoff only:
+the browser-side streaming mechanism stays open, browsers still never replay (AD-2 R-10), and no
+exactly-once claim is made.** Scope, acceptance criteria and evidence:
+`docs/PHASE3_34S3_AUTHORIZATION.md`.
+
 ## 2. Provisional position
 
 | Question | Position | Status |
