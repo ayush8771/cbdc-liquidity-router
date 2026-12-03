@@ -248,11 +248,15 @@ def test_the_shared_fixtures_cover_the_ad1_cases(kind, names):
 
 def test_the_fixture_total_and_the_empty_states():
     total = sum(len(fixture_names(k)) for k in cec.KINDS)
-    assert total == 73
+    # 73 for the three D-24 kinds, plus 19 for the Phase 3.4-S handoff page.
+    assert total == 92
     empty_latest = json.loads((REPO_FIXTURES / "ingestion-latest" / "valid_empty.json").read_text(encoding="utf-8"))["instance"]
     assert empty_latest["events"] == []
     empty_stream = json.loads((REPO_FIXTURES / "stream-message" / "valid_snapshot_all_unavailable.json").read_text(encoding="utf-8"))["instance"]
     assert [v["freshness"] for v in empty_stream["values"]] == ["unavailable"] * 4 and empty_stream["source"]["status"] == "starting"
+    empty_page = json.loads((REPO_FIXTURES / "handoff-page" / "valid_empty_page.json").read_text(encoding="utf-8"))["instance"]
+    assert empty_page["events"] == [] and empty_page["positions"] == []
+    assert empty_page["position"]["next"] == empty_page["position"]["after"], "a drained spool does not move the position"
 
 
 # --- --frames: the frames a real producer wrote (P-8; infra/testing/observations/dump_frames.ts) ---

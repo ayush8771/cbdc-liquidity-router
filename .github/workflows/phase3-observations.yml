@@ -324,14 +324,19 @@ jobs:
           cache: npm
           cache-dependency-path: services/backend/package-lock.json
 
-      # The ingestion component is standard library only: nothing to install.
+      # The ingestion component is standard library only; pytest and the shared
+      # checker's dependencies are needed for the volume-recovery step.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10.11"
+          cache: pip
+          cache-dependency-path: infra/scripts/requirements.txt
 
-      - name: Install (lockfile only)
-        working-directory: services/backend
-        run: npm ci
+      - name: Install (lockfiles only)
+        run: |
+          (cd services/backend && npm ci)
+          python -m pip install -r infra/scripts/requirements.txt
+          python -m pip check
 
       - name: The ingestion component must be importable (no skip)
         working-directory: services/ingestion

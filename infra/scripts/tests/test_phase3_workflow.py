@@ -47,7 +47,9 @@ def test_triggers_are_path_filtered_and_safe(wf):
         for needed in ("services/ingestion/**", "services/backend/**", "services/web/**", "infra/compose.observations.yaml",
                        "infra/testing/**", "contracts/events/**", "contracts/test-vectors/**"):
             assert needed in paths, (event, needed)
-    assert on["push"]["branches"] == ["main", "feature/phase3-platform"]
+    # feature/phase3-target-b carries the Phase 3.4 work, so the mandatory
+    # phase34-handoff-e2e job runs there too; no pull request is opened.
+    assert on["push"]["branches"] == ["main", "feature/phase3-platform", "feature/phase3-target-b"]
     assert wf["permissions"] == {"contents": "read"}
 
 
