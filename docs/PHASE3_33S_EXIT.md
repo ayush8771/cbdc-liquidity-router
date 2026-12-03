@@ -1,6 +1,9 @@
 # Phase 3.3-S — exit record
 
-**Status:** PROPOSED for owner sign-off. **Not an approval, and not a gate.**
+**Status:** **APPROVED — the Phase 3.3-S synthetic exit is reached**, granted by the project
+owner on **3 December 2026**, subject to two conditions, both of which were checked and hold
+(§5.1). **This is a milestone exit, NOT a gate:** it passes no gate, activates no capability,
+authorizes no code and starts no milestone.
 **Branch:** `feature/phase3-target-b`.
 **Scope of the claim:** milestone 3.3's **synthetic** exit only, as `docs/PHASE3_SCOPE.md`
 §7.1 states it: *"**S:** synthetic adapter feeding the envelope, faults handled"*, with the
@@ -117,25 +120,111 @@ local fake**, not a real socket. Carried forward verbatim from
 | Egress allowlist enforcement, **A-9 T-5 per adapter from inside the container** | **AD-10**; A-9 |
 | Anything against a real provider | **Gate 3**, which does not exist |
 
-Also outstanding: **criterion 10a / A-11(b)**; **criterion 5's nine direct-classifier-only
-cases**; **AD-8 as a whole**, so **official exit criterion 9 is unmet** — the budget is
-recorded but **no load test exists and T6 is not instrumented**; and the **unapproved**
-documents AD-2, AD-3, AD-4 Part 2's remaining questions (Q1, Q3–Q7), AD-6 Part 2, AD-7,
-AD-9, AD-10, AD-11, AD-13, which keep **F-5 provisional**. **Manual observations remain
-DISABLED under D-26**; a waiver is never independent confirmation.
+Also outstanding: **criterion 10a / A-11(b)** and **criterion 5's nine
+direct-classifier-only cases**.
+
+**Corrected, 3 December 2026 — the document statuses below supersede this record's first
+draft.** That draft carried `docs/PHASE3_A4_INTERFACE.md` §1's list of unapproved documents
+forward verbatim. It was accurate when that document was written and is **outdated now**:
+the owner approved the **consolidated milestone 3.1 architecture package** on **3 December
+2026** (`docs/PHASE3_3_1_APPROVAL_PACKAGE.md` §11, scope §2.2.7, under **D-26**). The
+correct statuses are:
+
+| Was claimed in the first draft | Correct status |
+|---|---|
+| AD-2, AD-3, AD-6 Part 2, AD-7, AD-9, AD-10, AD-11, AD-13 **unapproved** | **Approved documents** as of 3 December 2026, with the policy decisions **P-1 to P-11** |
+| **AD-4 Part 2** unapproved, **Q1 and Q3–Q7 undecided** | **Approved as a document** (v0.3). The **C-1 derivation is unchanged** and its **residual risk stays open** |
+| **AD-8 as a whole** unapproved, **F-5 provisional** | **AD-8 is approved as a whole**, **AD8-Q1 to Q10 decided**, and **AD8-Q4 and Q8 — both required before 3.4 — are settled** and moot under **AD2-D3**'s lower §6.2 capacity envelope. F-5's targets are **no longer provisional for want of AD-8's approval** |
+| **Official exit criterion 9 unmet** | **Unchanged and still unmet** — AD-8 records the budget, but **no load test exists and T6 is not instrumented** (**E-3**) |
+
+**What that approval did not do, and this record does not either:** they are **architecture
+decision records only**. **No code, migration, privilege change, role, schema, trigger,
+network change or deployment is authorized, no milestone is started, and no gate passes.**
+**AD-6 is approved as a design decision and is NOT enforced on either half**; **AD-11 Part
+A** is preserved unchanged and its role subset is the **only database enforcement in
+effect**. **Still open and preserved:** the **gap-safe replay mechanism** (**AD2-D8** =
+**AD11-D14**, deferred under **D-2** to AD-3 implementation, with AD-2 §5.3's
+concurrent-writer test as acceptance), **B-4**, **AD10-D8** (TLS), **AD-12 §3.3's load
+modes**, **AD5-Q6**, the unmet evidence **E-1 to E-14**, and the **unresolved independent
+reviews of five approved documents**. **Manual observations remain DISABLED under D-26**,
+**`confirmed: false` is not implemented**, and a waiver is never independent confirmation.
 
 **Stress and faults are synthetic.** The timing profile is labelled `SIMULATION_ONLY` and
 is **not AD-8**. The data, the rates and the failures are generated.
 
-## 5. The sign-off asked for
+## 5. The exit decision
 
-| # | Asked of the owner | Status |
+**Granted by the project owner on 3 December 2026.** Approved under **D-26**: no independent
+human review.
+
+| # | What the owner accepted | Status |
 |---|---|---|
-| 1 | Accept §2 as the comparison of 3.3-S's approved exit criteria against the evidence | **OPEN** |
-| 2 | Accept that **A-4 is exercised**, in the **in-process, simulated** sense of §4 and no further | **OPEN** |
-| 3 | Accept **§4 as the outstanding set**, carried into 3.3-L and the AD-10 work rather than closed | **OPEN** |
-| 4 | **Declare the 3.3-S exit reached**, which `docs/PHASE3_SCOPE.md` §2.2.4 lists as unauthorized until declared | **OPEN** |
-| 5 | Note that item 4 **unblocks nothing on its own**: 3.4 depends on 3.3-S *and* on AD-2 and AD-3, which are **approved as documents but start no code**, and **no code milestone may begin before its own required deliverables are approved**. 3.4 stays **not started and not authorized** | **OPEN** |
+| 1 | §2 as the comparison of 3.3-S's approved exit criteria against the evidence | **ACCEPTED** |
+| 2 | That **A-4 is exercised**, in the **in-process, simulated** sense of §4 and **no further** | **ACCEPTED** |
+| 3 | **§4 as the outstanding set**, carried into 3.3-L and the AD-10 work rather than closed | **ACCEPTED** |
+| 4 | **The 3.3-S exit is reached** | **GRANTED** |
+| 5 | That item 4 **unblocks nothing on its own** (§6) | **ACCEPTED** |
 
-**Until item 4 is granted, 3.3-S's exit is not reached**, and no document in this
-repository may be read as claiming otherwise.
+### 5.1 The two conditions, and the check of each
+
+The grant was made subject to two conditions. Both were checked before this record was
+changed, and both hold.
+
+**Condition 1 — correct the outdated AD approval statuses.** **HOLDS, and is corrected.**
+The first draft's §4 closing paragraph listed AD-2, AD-3, AD-4 Part 2, AD-6 Part 2, AD-7,
+AD-8, AD-9, AD-10, AD-11 and AD-13 as unapproved, carried verbatim from
+`docs/PHASE3_A4_INTERFACE.md` §1, which predates the **3 December 2026** consolidated 3.1
+approval. §4's correction table now states each document's real status, and separates what
+that approval did change (document status) from what it did not (**no code, no milestone,
+no gate**). The one status that did **not** change is the one that matters most here:
+**official exit criterion 9 is still unmet.**
+
+**Condition 2 — identify the existing test proving the synthetic adapter feeds the
+envelope.** **HOLDS.** The test is:
+
+> `services/ingestion/tests/test_adapter_integration.py::test_the_adapter_path_conforms_to_the_UNCHANGED_approved_contracts`
+
+It is pre-existing — part of the bounded 3.3-A work, not added for this exit — and it is
+the direct evidence for the exit's words *"synthetic adapter feeding the envelope"*. It:
+
+- starts `IngestionService` with the **registry-selected** source (`sources=(synthetic.fx,)`)
+  on a `ManualClock`, advances it and calls `tick()`, so the envelopes come through the
+  **real service path**, not a hand-built fixture;
+- validates the whole `/v1/latest` body against the **unchanged**
+  `contracts/events/ingestion-latest.v1.schema.json`, resolved against the **unchanged**
+  `contracts/events/event-envelope.v1.schema.json`, with `jsonschema`;
+- asserts the wrapper's `source_id` is `{"const": "synthetic.fx"}` — the constraint that
+  made the adapter path fit the approved contracts without moving one;
+- passes every event through `cbdc_ingestion.validation.validate_fx_envelope`, the
+  component's own **unchanged strict** validator;
+- **cannot pass vacuously:** `assert body["events"]` requires the adapter to have actually
+  produced envelopes.
+
+Supporting it, also pre-existing: `test_the_adapter_path_publishes_under_the_shared_source_id`,
+`test_the_adapter_reproduces_the_generator_s_values_for_the_same_seed`,
+`test_the_adapter_preserves_decimal_strings_with_their_trailing_zeros`,
+`test_the_adapter_emits_no_bridge_state_value` and `test_schema_conformance.py`.
+
+**No test was re-run for this revision**, as the owner directed. §3 records the results
+measured at `f721ffe`, which this docs-only change does not affect.
+
+## 6. What this exit does not unblock
+
+**Milestone 3.4 is NOT started and NOT authorized**, and this exit does not start it. 3.4
+depends on 3.3-S **and** on 3.1's AD-2 and AD-3 **and**, under **D-22**, on the approved
+AD-1 component view. AD-2 and AD-3 are **approved documents that authorize no code**, and
+**no code milestone (3.2–3.7) may begin before the AD-1 component view and that milestone's
+own required deliverables are approved.** Its own prerequisites, still open:
+
+| Prerequisite for 3.4 | Status |
+|---|---|
+| **3.3-S exit** | **Met by this record** |
+| **AD8-Q4 and AD8-Q8**, both "required before 3.4" | **Settled** 3 December 2026, and moot under AD2-D3's lower envelope |
+| **Gap-safe replay mechanism** (**AD2-D8** = **AD11-D14**) | **OPEN.** The *requirement* is approved; the **mechanism is deferred under D-2** to AD-3 implementation, with **AD-2 §5.3's concurrent-writer test** as acceptance. 3.4 is the milestone that implements replay, so this is its first blocker |
+| **An owner authorization for 3.4 itself**, naming its scope, exclusions and acceptance criteria | **Does not exist.** Every bounded slice so far (D-24, 3.3-A, 3.3-S Target A, 3.2-S1) needed one |
+| **E-3 — T6 render instrumentation** | **Does not exist**, so §3.1's end-to-end p95, §3.2's T5→T6 segment and §3.4's reconnect-to-render p95 are unmeasured, **N-1 and N-4 are blocked**, and **official exit criterion 9 stays unmet** |
+| **AD5-Q11(b)** (narrow the general `event_id`-inequality rule or widen the slice's) | **Due** under **P-4**, because the package opened AD-7 |
+| **B-4**, **AD10-D8** (TLS), **AD-12 §3.3 load modes**, **AD5-Q6**, **E-1 to E-14**, the **unresolved independent reviews** of five approved documents | **OPEN** |
+
+**All four capability gates remain CLOSED** (D-18). **3.3-L stays blocked on Gate 3**, which
+does not exist. **No real network fault has been exercised, and none is claimed.**
