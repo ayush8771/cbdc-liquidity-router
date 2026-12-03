@@ -184,16 +184,19 @@ jobs:
             --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password" \
             --user-id u-analyst-1
 
-      # The limits must not throttle ordinary use. The smoke test above already performs four full
-      # logins back to back; this proves the edge zone tolerates a normal page's worth of requests.
-      - name: Ordinary use is not rate limited
-        timeout-minutes: 10
+      # The limits must not throttle ordinary use, and must still cap a flood (AD-10 §5.3.1).
+      # --settle-seconds: the smoke step above performs four logins and several admin calls, and the
+      # edge bucket is SHARED behind Docker NAT, so starting straight away would measure a depleted
+      # budget and fail on the first request. The depletion is waited out, not worked around.
+      - name: Ordinary use is not rate limited, and a flood still is
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           python3 infra/testing/oidc_smoke/run_rate_checks.py \
             --origin "http://localhost:$WEB_HOST_PORT" \
             --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password" \
-            --user-id u-analyst-1
+            --user-id u-analyst-1 \
+            --settle-seconds 75
 
       - name: Service logs on failure
         if: failure()

@@ -60,6 +60,13 @@ def main() -> int:
     parser.add_argument("--password", default="SmokeOnly-Pw-123")
     # The per-user engine limit is 10 per 60 s (src/app.ts engineLimit).
     parser.add_argument("--engine-limit", type=int, default=10)
+    # Anything that ran before this script shares the edge bucket with it, because the per-IP zone
+    # collapses to one bucket behind Docker NAT (AD-10 §5.3.1). run_smoke.py performs four logins and
+    # several admin calls, which is most of the burst, so running this straight afterwards measures a
+    # DEPLETED budget and the first admin token request comes back 429. The property under test here
+    # is whether ORDINARY use fits a fresh budget, so the depletion is waited out rather than worked
+    # around. 0 when nothing ran first.
+    parser.add_argument("--settle-seconds", type=float, default=0)
     args = parser.parse_args()
 
     origin = args.origin.rstrip("/")
@@ -69,6 +76,10 @@ def main() -> int:
     if not wait_for(f"{origin}/healthz", 180):
         print(f"FAIL the stack did not answer at {origin}/healthz", file=sys.stderr)
         return 2
+
+    if args.settle_seconds > 0:
+        print(f"letting the shared edge bucket refill for {args.settle_seconds:.0f}s before measuring")
+        time.sleep(args.settle_seconds)
 
     token = admin_token(origin, args.admin_user, admin_password)
     ensure_realm_user(origin, args.realm, token, args.user_id, args.password)
