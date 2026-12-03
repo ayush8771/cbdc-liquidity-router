@@ -227,9 +227,15 @@ export function createHandoffClient(options: HandoffClientOptions): HandoffClien
           || !positions.every(isWholeNumber)) {
         return refuse("body_shape");
       }
-      for (let i = 0; i < positions.length; i += 1) {
-        const expected = (i === 0 ? after : (positions[i - 1] as number)) + 1;
-        if (positions[i] !== expected) {
+      // Contiguity is checked BETWEEN the page's own entries. The first entry
+      // may legitimately sit above `after` + 1: the producer discards what an
+      // earlier consumer acknowledged, so a consumer starting below that
+      // frontier is served from the oldest entry that still exists. A hole
+      // inside the producer's kept window is what this catches, and the
+      // producer counts the same thing as `position_gaps` on its side.
+      if (positions.length > 0 && (positions[0] as number) <= after) return refuse("position");
+      for (let i = 1; i < positions.length; i += 1) {
+        if (positions[i] !== (positions[i - 1] as number) + 1) {
           counters.positionGaps += 1;
           return refuse("position_gap");
         }

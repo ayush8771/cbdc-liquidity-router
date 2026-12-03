@@ -247,8 +247,11 @@ describe("Phase 3.4-S3 end-to-end durable handoff", { skip }, () => {
     };
     const failing = createHandoffClient({ url: ingestion.url, acceptor: broken, limit: 10 });
     let outcome = await failing.runOnce();
-    while (outcome.kind !== "delivered") outcome = await failing.runOnce();
-    assert.equal(outcome.kind, "delivered");
+    await waitFor(async () => {
+      if (outcome.kind === "delivered") return true;
+      outcome = await failing.runOnce();
+      return outcome.kind === "delivered";
+    });
     if (outcome.kind === "delivered") assert.equal(outcome.acknowledged, false);
     assert.equal(failing.position(), 0, "the position did not move");
     assert.equal(failing.counters().acceptFailures, 1);
@@ -257,7 +260,11 @@ describe("Phase 3.4-S3 end-to-end durable handoff", { skip }, () => {
     // The entries are still in the spool, and a healthy client gets them.
     const healthy = createHandoffClient({ url: ingestion.url, acceptor: createAcceptor(db), limit: 10 });
     let recovered = await healthy.runOnce();
-    while (recovered.kind !== "delivered") recovered = await healthy.runOnce();
+    await waitFor(async () => {
+      if (recovered.kind === "delivered") return true;
+      recovered = await healthy.runOnce();
+      return recovered.kind === "delivered";
+    });
     if (recovered.kind === "delivered") {
       assert.ok(recovered.received > 0, "redelivered after the failure");
       assert.equal(recovered.acknowledged, true);
@@ -339,7 +346,11 @@ describe("Phase 3.4-S3 end-to-end durable handoff", { skip }, () => {
 
     // And the backend resumes: the same client continues from its position.
     let resumed = await client.runOnce();
-    while (resumed.kind !== "delivered") resumed = await client.runOnce();
+    await waitFor(async () => {
+      if (resumed.kind === "delivered") return true;
+      resumed = await client.runOnce();
+      return resumed.kind === "delivered";
+    });
     assert.ok(client.position() >= position);
     assert.equal(client.counters().acceptFailures, 0);
   });

@@ -196,6 +196,35 @@ describe("Phase 3.4-S4 durable cursor and SQL provenance isolation", {
     assert.equal(whole.counters().positionGaps, 0);
   });
 
+  it("a page starting above `after` + 1 is accepted: the gap is an acknowledged prefix", async () => {
+    // What a consumer sees when an earlier one acknowledged positions 1 to 9 and
+    // the producer discarded them: the oldest surviving entry is 10, and that is
+    // not a hole. Only a hole INSIDE the page is a gap.
+    const client = createHandoffClient({
+      url: "http://p.invalid",
+      acceptor: createAcceptor(db),
+      cursor: createHandoffCursor(db, "synthetic.fx"),
+      fetchImpl: producer((position) =>
+        position === 0
+          ? page([makeEvent({ sourceTimestamp: iso(T0) }), makeEvent({ sourceTimestamp: iso(T0 + 1000) })], 0, [10, 11])
+          : page([], position)),
+    });
+    await client.start();
+    const outcome = await client.runOnce();
+    assert.equal(outcome.kind, "delivered");
+    assert.equal(client.counters().positionGaps, 0);
+    assert.equal(client.position(), 11);
+  });
+
+  it("a page whose first position is not above `after` is refused", async () => {
+    const client = createHandoffClient({
+      url: "http://p.invalid",
+      acceptor: createAcceptor(db),
+      fetchImpl: producer((position) => page([makeEvent()], position, [position])),
+    });
+    assert.deepEqual(await client.runOnce(), { kind: "refused", reason: "position" });
+  });
+
   it("a positions array that does not match the events is refused", async () => {
     const client = createHandoffClient({
       url: "http://p.invalid",
