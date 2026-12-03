@@ -83,8 +83,13 @@ export function createSecurityLog(prisma: PrismaClient | undefined, logger: Logg
     }
     // Deliberately not awaited: logging must never add latency to, or fail,
     // the request it describes.
+    //
+    // createMany, not create: Prisma compiles `create` to INSERT … RETURNING every column, which
+    // needs SELECT. SecurityEvent is INSERT-only for cbdc_app (AD-11 Part A), so `create` fails
+    // with "permission denied for table SecurityEvent" and every event silently falls back to the
+    // log. createMany emits a plain INSERT and nothing is read back, which is what the role allows.
     void prisma.securityEvent
-      .create({
+      .createMany({
         data: {
           action: event.action,
           outcome: event.outcome,

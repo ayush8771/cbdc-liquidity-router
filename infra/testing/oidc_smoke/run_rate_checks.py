@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Focused rate-limit checks against a live, disposable, loopback-only stack.
+
+Phase 3.2, D-27 §6 test G-4 and the §7.1 gap "a load test of the limits". Two opposite properties
+are checked, because either one alone is misleading:
+
+  * ordinary use is NOT throttled — repeated logins and the per-page-load `/auth/me` must pass;
+  * the limits still EXIST — a flood on the auth zone must still be refused, and the backend's
+    per-user engine limit must still answer 429 with `Retry-After` while a second user succeeds.
+
+This is a focused functional check at a few requests per second, NOT a load or soak test. It says
+nothing about behaviour at concurrency, about ENGINE_BUSY under real inference load, or about
+latency. Those remain unmeasured; see the limitations recorded in D-27 §7.1.
+
+    python infra/testing/oidc_smoke/run_rate_checks.py \
+        --origin http://localhost:8080 \
+        --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password"
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+# Reuse the smoke test's client and login helpers rather than restating the flow.
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+from run_smoke import (  # noqa: E402
+    Client,
+    admin_token,
+    ensure_realm_user,
+    start_login,
+    submit_credentials,
+    wait_for,
+)
+
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def record(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((name, ok, detail))
+
+
+def full_login(origin: str, username: str, password: str) -> Client:
+    client = Client()
+    callback = submit_credentials(client, start_login(client, origin), username, password)
+    client.request("GET", callback)
+    return client
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--origin", required=True)
+    parser.add_argument("--realm", default="cbdc")
+    parser.add_argument("--admin-user", default="admin")
+    parser.add_argument("--admin-password-file", required=True)
+    parser.add_argument("--user-id", default="u-analyst-1")
+    parser.add_argument("--second-user-id", default="u-viewer-1")
+    parser.add_argument("--password", default="SmokeOnly-Pw-123")
+    # The per-user engine limit is 10 per 60 s (src/app.ts engineLimit).
+    parser.add_argument("--engine-limit", type=int, default=10)
+    args = parser.parse_args()
+
+    origin = args.origin.rstrip("/")
+    with open(args.admin_password_file, encoding="utf-8") as handle:
+        admin_password = handle.read().strip()
+
+    if not wait_for(f"{origin}/healthz", 180):
+        print(f"FAIL the stack did not answer at {origin}/healthz", file=sys.stderr)
+        return 2
+
+    token = admin_token(origin, args.admin_user, admin_password)
+    ensure_realm_user(origin, args.realm, token, args.user_id, args.password)
+    ensure_realm_user(origin, args.realm, token, args.second_user_id, args.password)
+
+    # ---- ordinary use is not throttled ---------------------------------------------
+    # Five logins back to back. Each spends two requests in the strict edge zone plus the
+    # provider's authenticate POST, so at the old 10r/m this alone returned 429.
+    logins = 0
+    client = None
+    for _ in range(5):
+        try:
+            client = full_login(origin, args.user_id, args.password)
+        except SystemExit as error:  # submit_credentials raises on a non-302
+            record("five consecutive logins are not throttled", False, str(error))
+            break
+        status, _headers, _payload = client.request("GET", f"{origin}/api/v1/auth/me")
+        if status != 200:
+            record("five consecutive logins are not throttled", False, f"/auth/me HTTP {status}")
+            break
+        logins += 1
+    else:
+        record("five consecutive logins are not throttled", True, f"{logins}/5 logged in")
+    if client is None or logins == 0:
+        print("no session could be established; the remaining checks need one")
+        return report()
+
+    # A page load asks /auth/me once; a session's worth of navigation asks it many times.
+    codes = [client.request("GET", f"{origin}/api/v1/auth/me")[0] for _ in range(40)]
+    record(
+        "40 /auth/me requests are not throttled",
+        all(code == 200 for code in codes),
+        f"{codes.count(200)}/40 were 200, {codes.count(429)} were 429",
+    )
+
+    # Reading the application's own API at a page's rate.
+    codes = [client.request("GET", f"{origin}/api/v1/transactions")[0] for _ in range(30)]
+    record(
+        "30 GET /transactions are not throttled",
+        all(code == 200 for code in codes),
+        f"{codes.count(200)}/30 were 200, {codes.count(429)} were 429",
+    )
+
+    # ---- the limits still exist -----------------------------------------------------
+    # G-4: the per-user engine limit. The body is deliberately invalid, so nothing is routed and no
+    # row is written; the limiter runs before the body is parsed, so every attempt still counts.
+    headers = {
+        "Origin": origin,
+        "X-Requested-With": "XMLHttpRequest",
+        "Content-Type": "application/json",
+    }
+    attempts = []
+    for _ in range(args.engine_limit + 3):
+        status, response_headers, _payload = client.request(
+            "POST", f"{origin}/api/v1/transactions", data=b"{}", headers=headers
+        )
+        attempts.append((status, response_headers.get("Retry-After")))
+    statuses = [status for status, _retry in attempts]
+    limited = [(status, retry) for status, retry in attempts if status == 429]
+    record(
+        "G-4 the per-user engine limit still refuses",
+        len(limited) > 0,
+        f"{statuses.count(429)} of {len(statuses)} refused; first {args.engine_limit} were {sorted(set(statuses[: args.engine_limit]))}",
+    )
+    record(
+        "G-4 the refusal carries Retry-After",
+        bool(limited) and all(retry for _status, retry in limited),
+        f"Retry-After: {limited[0][1] if limited else 'none'}",
+    )
+    record(
+        "G-4 the limit allows the quota first",
+        statuses[0] != 429,
+        f"first response {statuses[0]}",
+    )
+
+    # C1: the limit is keyed on the user, so a second user is unaffected by the first's 429.
+    second = full_login(origin, args.second_user_id, args.password)
+    status, _headers, _payload = second.request(
+        "POST", f"{origin}/api/v1/transactions", data=b"{}", headers=headers
+    )
+    record(
+        "G-4 a second user still gets through",
+        status != 429,
+        f"HTTP {status} while the first user is refused",
+    )
+
+    # The edge zone must still cap a flood. It has to be CONCURRENT: the zone is a rate per second,
+    # so 120 sequential requests at roughly one per second stay inside it and prove nothing. 240
+    # requests over 24 connections arrive far faster than the configured rate.
+    def one_login_request() -> int:
+        return Client().request("GET", f"{origin}/api/v1/auth/login", use_cookies=False)[0]
+
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=24) as pool:
+        flood = list(pool.map(lambda _: one_login_request(), range(240)))
+    elapsed = time.monotonic() - started
+    record(
+        "the edge auth zone still caps a concurrent flood",
+        429 in flood,
+        f"{flood.count(429)} of 240 refused in {elapsed:.1f}s "
+        f"({240 / elapsed:.0f} req/s offered)",
+    )
+    return report()
+
+
+def report() -> int:
+    failed = 0
+    for name, ok, detail in RESULTS:
+        if not ok:
+            failed += 1
+        print(f"{'ok  ' if ok else 'FAIL'} {name}{f' ({detail})' if detail else ''}")
+    print(f"\n{len(RESULTS) - failed}/{len(RESULTS)} rate-limit checks passed")
+    print("RESULT: OK" if failed == 0 else f"RESULT: {failed} FAILING")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

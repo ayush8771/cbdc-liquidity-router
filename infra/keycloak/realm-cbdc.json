@@ -32,10 +32,10 @@
       "serviceAccountsEnabled": false,
       "frontchannelLogout": false,
       "redirectUris": [
-        "http://localhost:8080/api/v1/auth/callback"
+        "${CBDC_PUBLIC_ORIGIN}/api/v1/auth/callback"
       ],
       "webOrigins": [
-        "http://localhost:8080"
+        "${CBDC_PUBLIC_ORIGIN}"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",

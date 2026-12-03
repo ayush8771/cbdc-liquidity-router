@@ -61,7 +61,12 @@ services:
     environment:
       # Superseded by the export above; blanked so no credential sits in `docker inspect`.
       DATABASE_URL: ""
-    secrets: [database_url]
+    # database_url_app is mounted but NOT used for seeding: it is here so the AD-11 Part A
+    # privilege split can be checked from this image, the only one that carries scripts/. Run it
+    # with the entrypoint overridden, because this service's entrypoint is the seeding shell:
+    #   docker compose ... run --rm --entrypoint sh seed -c \
+    #     'export CBDC_APP_DATABASE_URL="$(cat /run/secrets/database_url_app)"; npm run db:roles:verify'
+    secrets: [database_url, database_url_app]
 
   # The backend under AUTH_MODE=oidc. Every secret is a file the process reads itself
   # (config.ts readSecret), so none is in the environment.
@@ -72,7 +77,11 @@ services:
       # it in the container's environment, where `docker inspect` reads it. Blanked here so the
       # AD10-D9 property holds whatever the operator left in backend.env.
       DATABASE_URL: ""
-      DATABASE_URL_FILE: /run/secrets/database_url
+      # AD-11 Part A: the application connects as cbdc_app, NOT as the owner. cbdc_app can read and
+      # append, may mutate Session, may only INSERT SecurityEvent, and holds UPDATE on exactly one
+      # column of three tables (see infra/scripts/db-roles.sql). It cannot run DDL and cannot read
+      # _prisma_migrations, so `migrate` below still connects as the owner.
+      DATABASE_URL_FILE: /run/secrets/database_url_app
       OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
       # The issuer the BROWSER sees, which is also the `iss` claim Keycloak mints.
       OIDC_ISSUER_URL: http://localhost:${WEB_HOST_PORT:-8080}/idp/realms/${CBDC_OIDC_REALM:-cbdc}
@@ -85,7 +94,7 @@ services:
       # The provider is plain HTTP on the private network: there is no TLS on the loopback pilot
       # (AD10-D8 unapproved), so this must be stated explicitly or the backend refuses to start.
       OIDC_ALLOW_INSECURE_ISSUER: "true"
-    secrets: [database_url, oidc_client_secret]
+    secrets: [database_url_app, oidc_client_secret]
     depends_on:
       keycloak:
         condition: service_healthy
@@ -124,6 +133,9 @@ services:
         # Exported here for the same reason as the client secret, so the value stays out of the
         # container's configuration and out of `docker inspect`.
         export KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/keycloak_admin_password)"
+        # The realm import substitutes this into the client's one exact redirect URI and web
+        # origin, so they follow WEB_HOST_PORT instead of being pinned to 8080. Still no wildcard.
+        export CBDC_PUBLIC_ORIGIN="http://localhost:${WEB_HOST_PORT:-8080}"
         exec /opt/keycloak/bin/kc.sh start-dev --import-realm
     secrets: [keycloak_admin_password, oidc_client_secret]
     volumes:
@@ -169,6 +181,8 @@ secrets:
     file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/database_url
   oidc_client_secret:
     file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/oidc_client_secret
+  database_url_app:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/database_url_app
   keycloak_admin_password:
     file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/keycloak_admin_password
   db_app_password:

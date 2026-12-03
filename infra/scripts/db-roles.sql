@@ -64,8 +64,23 @@ TO cbdc_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON "Session" TO cbdc_app;
 
 -- SecurityEvent (P-7) is INSERT-only: the application writes events and can
--- never read, alter or remove them.
+-- never read, alter or remove them. src/db/sessions.ts must therefore use
+-- createMany, not create: Prisma compiles `create` to INSERT … RETURNING,
+-- which needs SELECT and would fail here.
 GRANT INSERT ON "SecurityEvent" TO cbdc_app;
+
+-- The ONE column the application rewrites after inserting it, and the only
+-- UPDATE cbdc_app holds on a business record. src/db/exactEngineResponse.ts
+-- writes `engineResponse` again from text, inside the same transaction as the
+-- insert, because Prisma rounds every double in a Json field to 16 significant
+-- digits (contract §3.4, §6.1). The grant is COLUMN-scoped, so every other
+-- column of these three tables stays immutable to the application: amounts,
+-- corridors, policies, timestamps and foreign keys cannot be altered, and
+-- nothing can be deleted. Without it `POST /transactions` fails with
+-- "permission denied for table RoutingDecision".
+GRANT UPDATE ("engineResponse") ON "RoutingDecision" TO cbdc_app;
+GRANT UPDATE ("engineResponse") ON "Comparison" TO cbdc_app;
+GRANT UPDATE ("engineResponse") ON "Explanation" TO cbdc_app;
 
 -- cbdc_retention: the 3.7 retention job. Created now, used by nothing yet.
 -- Never a Phase 2 business record.

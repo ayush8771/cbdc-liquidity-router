@@ -85,6 +85,29 @@ try {
     `INSERT INTO "Session"("idSha256", "userId", "createdAt", "expiresAt", "idpIssuer", "idpSubject") VALUES (${q("e".repeat(64))}, ${q(userId)}, now(), now() - interval ${q("1 hour")}, ${q("v")}, ${q("v")})`,
   );
   await attempt("DELETE Session", "allowed", `DELETE FROM "Session" WHERE "idSha256" = ${q(SESSION_ID)}`);
+  // The one column the application may rewrite after inserting it
+  // (src/db/exactEngineResponse.ts), granted COLUMN-scoped so that every other
+  // column of these three tables stays immutable. WHERE false touches no row:
+  // what is under test is the privilege, not the data.
+  for (const table of ["RoutingDecision", "Comparison", "Explanation"]) {
+    await attempt(
+      `UPDATE ${table}.engineResponse`,
+      "allowed",
+      `UPDATE "${table}" SET "engineResponse" = "engineResponse" WHERE false`,
+    );
+    await attempt(`DELETE ${table}`, "denied", `DELETE FROM "${table}" WHERE false`);
+  }
+  // The column grant must not have widened into a whole-table UPDATE.
+  await attempt(
+    "UPDATE RoutingDecision.policy",
+    "denied",
+    'UPDATE "RoutingDecision" SET "policy" = "policy" WHERE false',
+  );
+  await attempt(
+    "UPDATE Explanation.id",
+    "denied",
+    'UPDATE "Explanation" SET "id" = "id" WHERE false',
+  );
   // No schema changes, and no access to Prisma's migration bookkeeping.
   await attempt("CREATE TABLE", "denied", "CREATE TABLE cbdc_verify_should_fail (x int)");
   await attempt("SELECT _prisma_migrations", "denied", 'SELECT 1 FROM "_prisma_migrations" LIMIT 1');

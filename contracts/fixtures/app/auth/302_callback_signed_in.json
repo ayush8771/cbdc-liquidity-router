@@ -1,0 +1,19 @@
+{
+  "description": "A successful callback: the flow cookie is cleared, the session cookie is set and the browser is sent back to the app. Recorded from a live Keycloak 26.4.7 run (D-27 §7.1 end-to-end login); the opaque session id is replaced with a fixed placeholder.",
+  "source": "illustrative",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/auth/callback",
+    "headers": {
+      "X-Request-Id": "fixture-302_callback_signed_in"
+    }
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "X-Request-Id": "fixture-302_callback_signed_in",
+      "Location": "http://localhost:8080/",
+      "Set-Cookie": "cbdc_session=fixture-session-id-000000000000000000000; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800"
+    }
+  }
+}

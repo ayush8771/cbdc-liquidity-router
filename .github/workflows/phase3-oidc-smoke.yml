@@ -1,0 +1,204 @@
+name: phase3-oidc-smoke
+
+# Phase 3.2: the real OIDC login/logout flow against a live Keycloak, plus the AD-11 Part A
+# privilege split against a live database. D-27 §7.3 item 1 recorded that CI covered no
+# AUTH_MODE=oidc stack at all, so none of the defects in §7.2 — a dev-mode bundle, an unimportable
+# realm, an unreachable token endpoint — could have been caught here. This job closes that.
+#
+# Disposable and loopback only, exactly like the local procedure:
+#   * every secret is generated here, lives in RUNNER_TEMP outside the checkout, and is masked;
+#   * the identity provider has no published port and is reached only through the web service;
+#   * only the web port is published, on 127.0.0.1;
+#   * nothing is pushed, deployed or cached, and no gate is touched.
+#
+# It does NOT replace the external security review that Gate 4 needs.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "infra/compose.oidc.yaml"
+      - "infra/compose.yaml"
+      - "infra/keycloak/**"
+      - "infra/scripts/db-roles.sql"
+      - "infra/testing/oidc_smoke/**"
+      - "services/backend/**"
+      - "services/web/**"
+      - ".github/workflows/phase3-oidc-smoke.yml"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase3-oidc-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  oidc-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WEB_HOST_PORT: "18080"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tool versions
+        run: |
+          docker version --format 'docker engine {{.Server.Version}}'
+          docker compose version
+          python3 --version
+
+      - name: Prepare disposable secrets and configuration
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/cbdc-oidc"
+          mkdir -p "$w/env" "$w/secrets"
+          gen() { openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n'; }
+          pg="$(gen)"; oidc="$(gen)"; kcadm="$(gen)"; app="$(gen)"; ret="$(gen)"; sd="$(gen)"
+          for v in "$pg" "$oidc" "$kcadm" "$app" "$ret" "$sd"; do echo "::add-mask::$v"; done
+          # Secret FILES, outside the checkout: no value reaches an image, a build argument, a
+          # VITE_* variable or `docker inspect` (AD10-D9, verified by X-1 below).
+          printf '%s' "postgresql://cbdc:$pg@postgres:5432/cbdc"     > "$w/secrets/database_url"
+          printf '%s' "postgresql://cbdc_app:$app@postgres:5432/cbdc" > "$w/secrets/database_url_app"
+          printf '%s' "$oidc"  > "$w/secrets/oidc_client_secret"
+          printf '%s' "$kcadm" > "$w/secrets/keycloak_admin_password"
+          printf '%s' "$app"   > "$w/secrets/db_app_password"
+          printf '%s' "$ret"   > "$w/secrets/db_retention_password"
+          printf '%s' "$sd"    > "$w/secrets/db_seed_password"
+          chmod 600 "$w"/secrets/*
+          for n in postgres backend inference web; do
+            sed "s/CHANGE_ME_LOCAL_ONLY/$pg/g" "infra/env/$n.env.example" > "$w/env/$n.env"
+            chmod 600 "$w/env/$n.env"
+          done
+          # The seed job needs the token-hash file. These tokens are never used: AUTH_MODE=oidc
+          # ignores bearer tokens entirely. Seeding is only how the two User rows are created, and
+          # a login is refused unless one already exists (D-27 R8).
+          ta="$(gen)"; tv="$(gen)"
+          echo "::add-mask::$ta"; echo "::add-mask::$tv"
+          ha="$(printf '%s' "$ta" | sha256sum | cut -d' ' -f1)"
+          hv="$(printf '%s' "$tv" | sha256sum | cut -d' ' -f1)"
+          printf '{"users":[{"userId":"u-analyst-1","email":"analyst@example.test","role":"analyst","tokenSha256":"%s"},{"userId":"u-viewer-1","email":"viewer@example.test","role":"viewer","tokenSha256":"%s"}]}\n' "$ha" "$hv" > "$w/dev-tokens.json"
+          chmod 644 "$w/dev-tokens.json"
+          {
+            echo "COMPOSE_PROJECT_NAME=cbdc-oidc-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            echo "CBDC_OIDC_DIR=$w"
+            echo "CBDC_ENV_DIR=$w/env"
+            echo "CBDC_SECRETS_DIR=$w/secrets"
+            echo "CBDC_DEV_TOKENS_FILE=$w/dev-tokens.json"
+            echo "CBDC_GIT_COMMIT=$GITHUB_SHA"
+          } >> "$GITHUB_ENV"
+
+      # The Phase 2 stack must still render byte-identically without the overlay: the overlay adds,
+      # it never edits (D-27 §7 note 3).
+      - name: The base stack is unchanged by the overlay
+        run: |
+          set -euo pipefail
+          docker compose -f infra/compose.yaml --profile full config > "$CBDC_OIDC_DIR/base.yaml"
+          echo "base render sha256: $(sha256sum "$CBDC_OIDC_DIR/base.yaml" | cut -d' ' -f1)"
+          docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full config > /dev/null
+          echo "the overlay renders"
+
+      - name: Start the stack under AUTH_MODE=oidc
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full up -d --build --wait
+
+      - name: Only the web port is published, on loopback
+        run: |
+          set -euo pipefail
+          docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full ps --format '{{.Service}} {{.Ports}}'
+          # The identity provider must not be reachable from the host at all.
+          if docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full ps --format '{{.Service}} {{.Ports}}' | grep -E '^keycloak .*0\.0\.0\.0|^keycloak .*:::' ; then
+            echo "::error::keycloak published a port"; exit 1
+          fi
+          for s in keycloak postgres backend inference; do
+            if docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full ps --format '{{.Service}} {{.Ports}}' | grep -E "^$s .*->" ; then
+              echo "::error::$s published a port"; exit 1
+            fi
+          done
+          echo "only web is published"
+
+      # X-1: no secret value in the containers' configuration.
+      - name: No secret reaches docker inspect (X-1)
+        run: |
+          set -euo pipefail
+          fail=0
+          for f in "$CBDC_SECRETS_DIR"/*; do
+            v="$(cat "$f")"
+            for c in $(docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full ps -q); do
+              if docker inspect "$c" | grep -qF "$v"; then
+                echo "::error::$(basename "$f") is visible in docker inspect for $(docker inspect -f '{{.Name}}' "$c")"
+                fail=1
+              fi
+            done
+          done
+          [ "$fail" = "0" ] && echo "no secret value appears in docker inspect"
+          exit "$fail"
+
+      - name: Seed the two User rows
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full --profile seed run --rm -T seed \
+            | grep -E "Seeded [0-9]+ development users"
+
+      # AD-11 Part A: the application connects as cbdc_app and holds exactly the privileges the
+      # split specifies — append-only business records, INSERT-only SecurityEvent, and UPDATE on
+      # the single engineResponse column.
+      - name: The backend connects as cbdc_app, not the owner
+        run: |
+          set -euo pipefail
+          roles="$(docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full exec -T postgres \
+            sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "select distinct usename from pg_stat_activity where datname='"'"'cbdc'"'"' and usename is not null order by 1"')"
+          echo "connected roles: $(echo "$roles" | tr '\n' ' ')"
+          echo "$roles" | grep -qx cbdc_app || { echo "::error::no cbdc_app connection: the backend is not using the privilege split"; exit 1; }
+
+      - name: Privilege split against the live database (AD-11 Part A)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # The entrypoint is overridden: this service's own entrypoint is the seeding shell.
+          docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full --profile seed \
+            run --rm -T --entrypoint sh seed \
+            -c 'export CBDC_APP_DATABASE_URL="$(cat /run/secrets/database_url_app)"; npm run db:roles:verify'
+
+      - name: Real OIDC login and logout (O-1, O-2, O-5, O-6, G-2)
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          python3 infra/testing/oidc_smoke/run_smoke.py \
+            --origin "http://localhost:$WEB_HOST_PORT" \
+            --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password" \
+            --user-id u-analyst-1
+
+      # The limits must not throttle ordinary use. The smoke test above already performs four full
+      # logins back to back; this proves the edge zone tolerates a normal page's worth of requests.
+      - name: Ordinary use is not rate limited
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 infra/testing/oidc_smoke/run_rate_checks.py \
+            --origin "http://localhost:$WEB_HOST_PORT" \
+            --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password" \
+            --user-id u-analyst-1
+
+      - name: Service logs on failure
+        if: failure()
+        run: |
+          docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full ps || true
+          for s in web backend keycloak postgres migrate; do
+            echo "::group::$s"
+            docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full logs --tail 200 "$s" || true
+            echo "::endgroup::"
+          done
+
+      - name: Tear down
+        if: always()
+        run: |
+          docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full --profile seed down -v --remove-orphans || true
+          rm -rf "$RUNNER_TEMP/cbdc-oidc" || true

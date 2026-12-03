@@ -74,7 +74,7 @@ to P-6, P-9 and P-10. AD-11 as a whole remains an unapproved draft.
 | Role | Privileges |
 |---|---|
 | `cbdc_owner` | DDL; owns the schema. `migrate` only. |
-| `cbdc_app` | SELECT, INSERT on the Phase 2 business and audit tables (**no UPDATE, no DELETE**); SELECT, INSERT, UPDATE, DELETE on `Session`; **INSERT only** on `SecurityEvent`. |
+| `cbdc_app` | SELECT, INSERT on the Phase 2 business and audit tables (**no DELETE**, and no UPDATE except the one column named below); SELECT, INSERT, UPDATE, DELETE on `Session`; **INSERT only** on `SecurityEvent`. |
 | `cbdc_retention` | DELETE on `Session` and `SecurityEvent` past retention. Never on a Phase 2 business record. A scheduled job in 3.7; the role is created now, used by nothing. |
 | `cbdc_seed` | INSERT, UPDATE on `User`. Development seeding only. |
 | Inference | **None** (AD-6 B-5 holds). |
@@ -83,6 +83,34 @@ A separate `cbdc_security_log` role is **not** created: with INSERT-only `Securi
 `cbdc_app` and no privileged mutation in 3.2 to make atomic, it would add a second connection pool for
 no property this milestone needs. AD-10 §5.6's `cbdc_security_log` row therefore stays **unimplemented**,
 and reopening it is part of AD10-D14 / AD11-D10, which stay out of scope.
+
+### 4.1 The one column grant, and why `create` is forbidden (3 December 2026)
+
+Running the backend as `cbdc_app` for the first time showed the split as written could not carry the
+application. Two things were wrong, and both are now fixed with the **narrowest** change that works;
+no privilege was widened beyond this.
+
+1. **`GRANT UPDATE ("engineResponse")` on `RoutingDecision`, `Comparison` and `Explanation`.**
+   `src/db/exactEngineResponse.ts` rewrites that one `jsonb` column from text immediately after
+   inserting the row, inside the same transaction, because Prisma rounds every double in a `Json`
+   field to 16 significant digits and the contract requires the engine's response **verbatim**
+   (§3.4, §6.1). Without the grant `POST /transactions` fails with
+   `permission denied for table RoutingDecision` and returns 500.
+   The grant is **column-scoped**, so this is not a whole-table UPDATE: amounts, corridors,
+   policies, statuses, timestamps and foreign keys stay immutable to the application, nothing can be
+   deleted, and the verifier asserts both halves — `UPDATE … SET "engineResponse"` is allowed while
+   `UPDATE … SET "policy"` and `UPDATE … SET "id"` are refused. The row is still append-only as a
+   record: the rewrite happens before any reader can see the row, and it writes the same number more
+   precisely rather than changing a fact.
+
+2. **`SecurityEvent` must be written with `createMany`, never `create`.** Prisma compiles `create`
+   to `INSERT … RETURNING` every column, which needs SELECT — which INSERT-only deliberately denies.
+   The effect was silent: PostgreSQL logged `permission denied for table SecurityEvent`, the
+   fail-open path in `src/db/sessions.ts` swallowed it exactly as C4 requires, and every event
+   degraded to `durable: false`. A login still succeeded, so nothing looked broken while R8's
+   durable evidence was being lost. `createMany` emits a plain INSERT and reads nothing back, so
+   INSERT-only stands as approved. This is a constraint on the code, not a relaxation of the role,
+   and it is recorded in both `db-roles.sql` and the call site.
 
 The **test** database takes the same split. The backend integration suite cleans up on a separate
 privileged fixture connection; the code under test stays on `cbdc_app`.
@@ -97,6 +125,31 @@ Additionally:
 - UPDATE and DELETE as `cbdc_app` on `Session` **succeed**.
 - A `Session` row whose `expiresAt` has passed, or whose `lastSeenAt` is older than the idle window,
   does not authenticate even though the row is still present.
+
+### 5.1 Evidence, 3 December 2026
+
+Measured against a live PostgreSQL 18.6 with the migrations and `db-roles.sql` applied, with the
+backend connecting as `cbdc_app` (`DATABASE_URL_FILE=/run/secrets/database_url_app`):
+
+- `npm run db:roles:verify` — **25/25 privilege checks as specified, RESULT: OK.** It now also
+  covers the column grant and proves it did not widen (§4.1).
+- `pg_stat_activity` shows a `cbdc_app` connection for the backend. Before this change it showed
+  only the owner `cbdc`, so none of these guarantees constrained the application.
+- A real end-to-end login wrote `security event … durable: true`, and the row is present in
+  `SecurityEvent`. No `permission denied` appears in the PostgreSQL log.
+- `POST /api/v1/transactions` returns **201** and writes `TransactionRequest`, `RoutingDecision`,
+  `Allocation` and `AuditLog`.
+- The verbatim-response property still holds under the column grant: the 201 body and a later
+  `GET /api/v1/transactions/{id}` are **identical in every value**, including floats carried to 16
+  and 17 significant digits (`0.9999999996669278`, `0.0000999216572381556`), and the stored `jsonb`
+  matches them exactly. The two JSON documents differ only in key order, which the contract never
+  constrained.
+- CI enforces all of this per run: `.github/workflows/phase3-oidc-smoke.yml` asserts a `cbdc_app`
+  connection exists and runs `db:roles:verify` against the live database.
+
+Not covered: `cbdc_retention` is still used by nothing (3.7), and the test database's split is
+asserted by the verifier rather than by the backend integration suite, which still runs on the
+owner connection.
 
 ## 6. Sign-off
 

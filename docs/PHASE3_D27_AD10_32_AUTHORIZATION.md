@@ -166,15 +166,29 @@ Every one of these was invisible to the unit tests and blocked the stack or brok
 
 The base Phase 2 stack is still provably unchanged: `docker compose -f infra/compose.yaml --profile full config` renders byte-identically with and without these edits (sha256 `87ceb11e…`, compared under an identical environment).
 
-### 7.3 Open findings, not fixed here
+### 7.3 Open findings from 3 December, and what was done about them
 
-| # | Finding |
+| # | Finding | State |
+|---|---|---|
+| 1 | CI covered no `AUTH_MODE=oidc` stack | **Closed.** `.github/workflows/phase3-oidc-smoke.yml` starts the overlay on a disposable loopback-only stack and runs the real login. |
+| 2 | The privilege split was applied but not in effect | **Closed.** The backend now connects as `cbdc_app`; see AD-11 Part A §4.1 and §5.1. |
+| 3 | Switching to `cbdc_app` broke writes and silenced security events | **Closed, with the narrowest grant that works.** A column-scoped `UPDATE ("engineResponse")` on three tables, and `createMany` instead of `create` for `SecurityEvent`. Recorded in AD-11 Part A §4.1. |
+| 4 | `start-dev` loses hand-created realm users on recreate | **Documented**, `infra/keycloak/README.md` and `infra/README.md`. The CI job creates its users through the admin API each run, so it does not depend on them surviving. |
+| 5 | `VERIFY_PROFILE` refuses a user with no first or last name | **Documented** in the same two places, and the smoke test sets both. |
+
+### 7.4 Verification obtained on 3 December 2026 (second pass)
+
+| Test | State |
 |---|---|
-| 1 | **CI does not cover `AUTH_MODE=oidc`.** No workflow references `AUTH_MODE` or `compose.oidc.yaml`. CI builds both `--target test` images, so the oidc *unit* tests run, and `phase2-stack.yml` exercises a running stack only in `dev` mode. Nothing in CI would have caught defects 1 to 7 above; every one of them needed a live stack. Adding such a job is a new CI surface and is left to the owner. |
-| 2 | **The privilege split is applied but not in effect.** `migrate` applies all 14 role statements and `db:roles:verify` reports 17/17 as specified, but the running backend connects as the owner `cbdc` — `pg_stat_activity` shows only `cbdc`. `secrets.README.example` states "the backend connects as this role" of `db_app_password`; as shipped it does not, so none of AD-11 Part A's append-only guarantees constrain the application. |
-| 3 | **Switching the backend to `cbdc_app` is not a drop-in**, measured by trying it. Login, `/auth/me`, the dashboard, the transaction list and logout all worked, but PostgreSQL then logged `permission denied for table SecurityEvent` and `permission denied for table RoutingDecision`, `POST /transactions` returned 500 (Prisma P2010), and **security events silently became non-durable** ("security event not durable"). The likely cause of the first is that the INSERT-only grant cannot serve Prisma's `INSERT … RETURNING`, which also needs SELECT. Fail-open behaved as C4 requires — the login still succeeded — but R8's durable evidence was lost, which is the worse failure. Resolving this is an AD-11 decision, not a configuration tweak. |
-| 4 | `start-dev` keeps the realm in an in-memory H2 database with no volume, so hand-created users vanish whenever the container is recreated. The realm imports no users by design, so each recreate needs them re-created. |
-| 5 | Keycloak's `VERIFY_PROFILE` required action refuses a hand-created user that has no first or last name, which the "owner creates users by hand" procedure does not mention. |
+| The login rate limit throttling ordinary use | **Fixed and measured.** The `cbdc_auth` zone was 10 r/m while one browser login spends two requests in it plus the provider's authenticate POST, and the shared NAT bucket made that the budget for every client together; a second login in a minute was refused. The zone is now 60 r/m with burst 20, and it no longer covers the two paths that never carry a credential: `GET /api/v1/auth/me` (asked on every page load) and `/idp/resources/` (the login page's CSS, JS and fonts, a dozen requests per login) are on the ordinary zone. **The intended control is unchanged**: per-account brute force is Keycloak's (`bruteForceProtected`, `failureFactor` 10, `maxFailureWaitSeconds` 900), and the per-user engine limit is the real per-client control. Measured: **five consecutive logins, 40 `/auth/me` and 30 `GET /transactions` all pass with zero 429s**, where the first alone used to fail. |
+| The limits still exist | **Measured.** A *concurrent* flood of 240 `/auth/login` requests over 24 connections, offered at 11 req/s, was **refused 200 of 240 times**. A sequential flood is useless as a check: at roughly one request per second it stays inside a 60 r/m zone, which is why `run_rate_checks.py` uses threads. |
+| G-4, the per-user engine limit | **Measured again after the change.** Ten requests pass, then 429 with `Retry-After`, while a second user's request in the same window still reaches the handler. |
+| O-1, O-2, O-5, O-6, G-2, end-to-end login and logout | **Automated.** `infra/testing/oidc_smoke/run_smoke.py` drives the real flow through the published port and asserts 35 checks; **35/35 pass**. It runs in CI on every push that touches the stack. |
+| X-1, and only-web-is-published | **Automated in CI.** The job fails if any secret value appears in `docker inspect`, or if any service other than `web` publishes a port. |
+| The contract checker was failing on this branch | **Fixed.** `check_contracts.py` reported `no success fixture for GET /api/v1/auth/login`, `GET /api/v1/auth/callback` and `POST /api/v1/auth/logout`, so `phase2-integration` was red at `2ffc2c0`. Two of those could never have been satisfied: the checker counted only a 2xx as success, and those endpoints declare **302** as their only non-error response. The rule now accepts a documented 3xx, bodyless responses are handled (a 204 and a 302 carry no body), a session cookie satisfies a secured operation where a bearer token would, and three fixtures were added from the live run. `python infra/scripts/check_contracts.py` → **89 fixtures, 2 OpenAPI documents: OK**; `python -m pytest infra/scripts/tests` → **612 passed** (it was 6 failed, 606 passed). |
+| A load or soak test | **Still not run.** What exists is a focused functional check at about 11 req/s from one host. Behaviour under real concurrency, the ENGINE_BUSY claim in AD-10 §5.3, and latency under load are all **unmeasured**. |
+| The per-IP edge limit behind Docker NAT | **Still the weak control AD10-D7 accepts**, now with the measurement in §7.1. Raising the zone to 60 r/m does not change that every host-originated client shares one bucket; it only moves the threshold above ordinary use. |
+| Plain http off loopback | **A newly recorded limit.** Keycloak marks `AUTH_SESSION_ID`, `KC_AUTH_SESSION_HASH` and `KC_RESTART` `Secure` whatever the realm's `sslRequired`, because it pairs them with `SameSite=None`. Browsers accept those over `http://localhost` because loopback is a trustworthy origin, which is why the pilot works; on **any non-loopback host over plain http a browser would reject them and login would not work at all**. TLS (AD10-D8) is therefore a prerequisite for any non-loopback use, not a hardening step. |
 
 These remain the reason this milestone is **not** a gate pass. Gate 4 still needs an external
 security review, which no part of this work substitutes for.
@@ -184,5 +198,6 @@ security review, which no part of this work substitutes for.
 - [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.
 - [ ] External security review — **required for Gate 4, not obtained, not substituted.**
 - [x] Live Keycloak login and the web suite — obtained 3 December 2026; see §7.1.
-- [ ] A load test of the limits — see §7.1.
-- [ ] CI coverage of `AUTH_MODE=oidc`, and the `cbdc_app` connection question — see §7.3.
+- [x] CI coverage of `AUTH_MODE=oidc`, and the `cbdc_app` connection — obtained 3 December 2026; see §7.3 and §7.4.
+- [ ] A load or soak test of the limits — see §7.4. A focused functional check exists; load does not.
+- [ ] TLS before any non-loopback use (AD10-D8) — see §7.4, last row. Not a hardening step.

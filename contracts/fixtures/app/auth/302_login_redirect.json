@@ -1,0 +1,19 @@
+{
+  "description": "Starting a login under AUTH_MODE=oidc: a redirect to the provider's authorization endpoint carrying PKCE S256, state and nonce, plus the short-lived flow cookie holding only an opaque flow id. Recorded from a live Keycloak 26.4.7 run (D-27 test O-1); the random values are replaced with fixed placeholders.",
+  "source": "illustrative",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/auth/login",
+    "headers": {
+      "X-Request-Id": "fixture-302_login_redirect"
+    }
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "X-Request-Id": "fixture-302_login_redirect",
+      "Location": "http://localhost:8080/idp/realms/cbdc/protocol/openid-connect/auth?redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fv1%2Fauth%2Fcallback&scope=openid+profile+email&code_challenge=fixture-code-challenge-s256-value-0000000000&code_challenge_method=S256&state=fixture-state-value-00000000000000000000000&nonce=fixture-nonce-value-00000000000000000000000&client_id=cbdc-backend&response_type=code",
+      "Set-Cookie": "cbdc_login=fixture-flow-id-0000000000000000000000000; Path=/api/v1/auth; HttpOnly; SameSite=Lax; Max-Age=600"
+    }
+  }
+}
