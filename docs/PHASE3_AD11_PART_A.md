@@ -84,7 +84,39 @@ A separate `cbdc_security_log` role is **not** created: with INSERT-only `Securi
 no property this milestone needs. AD-10 §5.6's `cbdc_security_log` row therefore stays **unimplemented**,
 and reopening it is part of AD10-D14 / AD11-D10, which stay out of scope.
 
-### 4.1 The one column grant, and why `create` is forbidden (3 December 2026)
+### 4.1 The one column grant, and why `create` is forbidden — APPROVED, 3 December 2026
+
+**Owner approval, bounded.** Column-scoped `UPDATE` of `engineResponse` on exactly the three tables
+named below is approved **only** for the existing verbatim-preservation transaction in
+`src/db/exactEngineResponse.ts`. It authorizes no other write, no other column, no other table, and
+no new use of the grant. Any further UPDATE on a business record remains unapproved.
+
+#### What this grant does NOT guarantee
+
+**Database privileges alone do not make a record write-once.** This must not be read as an
+immutability mechanism:
+
+- The grant is enforced per **column**, not per **row** and not per **transaction**. PostgreSQL will
+  allow `cbdc_app` to update `engineResponse` on **any** row, at **any** later time, as many times as
+  it likes. Nothing in the database restricts it to the insert's own transaction, to a row the caller
+  just created, or to a single write.
+- What actually keeps the record write-once is the **application code**: the one statement in
+  `exactEngineResponse.ts`, issued inside the same `$transaction` as the insert, before any reader can
+  observe the row. That is a code property, reviewable only by reading the code, and a future caller
+  could rewrite a long-committed `engineResponse` without the database objecting.
+- The owner role can alter anything regardless, and `migrate` runs as the owner.
+- So append-only for `engineResponse` is a **convention enforced by code and review**, while
+  append-only for every other column of these tables, and for the other business tables, is enforced
+  by privilege. The two are not the same strength and the distinction is deliberate.
+- Genuine write-once enforcement would need something the database checks itself — a trigger refusing
+  `UPDATE` once the transaction that inserted the row has committed, a rule keyed on `xmin`, or moving
+  the exact-number write into the insert so no `UPDATE` privilege is needed at all. None is in 3.2
+  scope; the last is the cleanest and is the one to prefer if this is ever revisited.
+
+The audit trail is unaffected: `AuditLog` keeps **no** UPDATE privilege, so the record of what
+happened stays privilege-enforced append-only even though one column of the decision does not.
+
+#### The two findings behind the decision
 
 Running the backend as `cbdc_app` for the first time showed the split as written could not carry the
 application. Two things were wrong, and both are now fixed with the **narrowest** change that works;
@@ -154,4 +186,7 @@ owner connection.
 ## 6. Sign-off
 
 - [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.
+- [x] Project owner (Ayush), **3 December 2026**: the bounded column-scoped `UPDATE ("engineResponse")`
+      exception in §4.1, for the existing verbatim-preservation transaction only, with the limits of
+      privilege-based immutability recorded in §4.1. Under D-26: no independent human review.
 - [ ] Dev A, Dev D review — not obtainable under D-26, not claimed.

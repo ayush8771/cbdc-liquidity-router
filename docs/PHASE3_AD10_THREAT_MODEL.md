@@ -324,7 +324,7 @@ Also `Referrer-Policy: no-referrer`, a restrictive `Permissions-Policy`, and HST
 
 | Layer | Limit `[#?]` | Reason |
 |---|---|---|
-| Nginx, per IP | `/api/` 20 req/s, burst 40; login and callback 10/min | Edge flood protection |
+| Nginx, per IP | `/api/` 20 req/s, burst 40; the credential-bearing auth paths **60/min, burst 20** (revised, approved 3 December 2026 — see §5.3.1) | Edge flood protection |
 | Express, per user | Routing and comparison POSTs: 10/min and **2 in flight** | The engine pool has 2 workers and a queue of 32 with a 12 s deadline (`infra/env/inference.env.example`); one user must not fill the queue |
 | Express, per user | **`/api/rt/v1` state-changing requests** (AD-7's context-claims `POST`): 30/min `[#?]` | v0.1 did not cover `/api/rt/v1` (Nisarga 2; Varshini's AD-7 review B2). The per-request rules of AD-7 §8 (one claim per request id, 5 min window) bound it further |
 | Streams | 3/user, 20 total (unchanged until AD-8) | AD-1 §3.5 |
@@ -334,6 +334,63 @@ Responses: `429` with `Retry-After`, in the contract v0.4 error envelope. A new 
 **Per-IP limits behind Docker NAT (Varshini, non-blocking 4) — assumption to test.** Nginx sees the address of whatever delivers the connection to the container. With Docker's published ports, especially Docker Desktop on Windows and macOS and the Linux userland proxy, that can be the **Docker gateway for every client**, which would turn a per-IP limit into one global limit and let one client exhaust it for all. Dev D verifies what address Nginx sees on each supported engine; if it is the gateway, the per-IP row is **ineffective** until a front proxy supplies a trusted client address, and only the per-user limits apply. In the single-host pilot with named users this is a weaker control, not a gap in the per-user one.
 
 **Evidence:** one user receives 429 while a second user still succeeds; ENGINE_BUSY rates fall under load; the context-claims endpoint returns 429 past its limit.
+
+### 5.3.1 Revised authentication throttle — APPROVED, 3 December 2026
+
+**Owner approval, bounded to Phase 3.2.** The authentication throttle is **60 r/m with burst 20**,
+replacing v0.1's 10/min. Keycloak's brute-force protection is retained and is the control this
+decision relies on.
+
+**Why the original number was wrong.** 10 r/m was set against an imagined "login attempt". One real
+browser login spends **two** requests in that zone (`/auth/login` and `/auth/callback`) plus the
+provider's `login-actions` POST, and the login page pulls roughly a dozen theme files through the
+same prefix. Because the bucket is shared behind NAT (below), that was the budget for **every client
+on the host together**: a second login inside a minute was refused. Measured before the change: a
+run of ordinary logins returned `429` with nginx logging
+`limiting requests, excess: 11.117 by zone "cbdc_auth"`.
+
+**What the zone now covers.** Only the credential-bearing steps: `/api/v1/auth/` (less `/auth/me`)
+and `/idp/` (less `/idp/resources/`). Two paths were moved to the ordinary `/api/` zone because they
+carry no credential and grant nothing:
+
+- `GET /api/v1/auth/me` — asked on **every page load** under a cookie session;
+- `/idp/resources/` — the login page's CSS, JavaScript, fonts and images.
+
+**The controls this does NOT weaken.**
+
+| Control | Where | Unchanged |
+|---|---|---|
+| Per-account brute force | Keycloak realm: `bruteForceProtected: true`, `failureFactor: 10`, `maxFailureWaitSeconds: 900`, `permanentLockout: false` | **Yes — retained, and this decision depends on it** |
+| Per-user engine limit | Express, 10/min and 2 in flight | Yes |
+| Server-side flow cost per attempt | `src/auth/oidc.ts`: `FLOW_TTL_MS` and a flow cap | Yes |
+| Authorization-code lifespan | Realm `accessCodeLifespan: 60` | Yes |
+
+The edge zone is **flood protection, not the brute-force control**, and never was. An attacker
+guessing passwords is stopped by per-account lockout after 10 failures, which 60 r/m does not relax.
+
+**Evidence (3 December 2026), `infra/testing/oidc_smoke/run_rate_checks.py`, 8/8:**
+
+- five consecutive logins, 40 `GET /auth/me` and 30 `GET /transactions` — **zero 429s**;
+- a **concurrent** flood of 240 `/auth/login` over 24 connections, offered at ~11 req/s — **199–200
+  of 240 refused**, so the cap still bites;
+- G-4 unchanged: the eleventh POST is `429` with `Retry-After`, while a second user still gets
+  through.
+
+A *sequential* flood is not a valid check of a per-second zone: at roughly one request per second it
+stays inside a 60 r/m budget and passes while proving nothing. The check uses threads for that
+reason.
+
+**NAT limitation — no longer an assumption, now measured.** The §5.3 note above predicted nginx would
+see the Docker gateway. On Docker Engine 29.9.3 it does: every host-originated request was logged as
+`client: 172.19.0.1`, which is the Compose network's gateway address. So the per-IP row **is**
+ineffective as a per-client control — all clients arriving through the published port share one
+bucket, and one client can exhaust it for everyone. Raising the rate to 60 r/m moves the threshold
+above ordinary use; it does **not** fix this. The per-IP limit remains the weak control AD10-D7
+accepts, and the **per-user** limits remain the real per-client control. Making it per-client needs a
+front proxy supplying a trusted client address, which is out of 3.2 scope.
+
+**Still unmeasured:** a load or soak test, the ENGINE_BUSY claim in §5.3, and latency under
+concurrency. `[OPEN]` for AD-8's final numbers; this decision sets 3.2's, not AD-8's.
 
 ### 5.4 TLS
 
@@ -350,7 +407,7 @@ Verified: runtime code never updates or deletes Phase 2 records; only the seeder
 | Role | Privileges | Used by |
 |---|---|---|
 | `cbdc_owner` | DDL; owns the schema | `migrate` only |
-| `cbdc_app` | **SELECT, INSERT** on business and audit tables (`TransactionRequest`, `RoutingDecision`, `Allocation`, `Comparison`, `Explanation`, `AuditLog`); **no UPDATE or DELETE**, which enforces contract §6.1's append-only rule; SELECT, INSERT, UPDATE and DELETE **only** on the session table | `backend` |
+| `cbdc_app` | **SELECT, INSERT** on business and audit tables (`TransactionRequest`, `RoutingDecision`, `Allocation`, `Comparison`, `Explanation`, `AuditLog`); **no DELETE, and no UPDATE except the column-scoped `engineResponse` grant approved 3 December 2026** (AD-11 §4.1), which keeps contract §6.1's append-only rule for every other column; SELECT, INSERT, UPDATE and DELETE **only** on the session table | `backend` |
 | `cbdc_security_log` | INSERT on the security-event table only | `backend`, for **ordinary** security events written outside any other transaction (§6 default). **Corrected (Nisarga 1):** v0.1 said "separate connection or `SET ROLE`"; a separate connection **cannot** share a transaction, so it cannot serve §6 case (a). How a privileged mutation and its security event commit together is **§6.1** |
 | `cbdc_retention` | DELETE on rows past retention in the session and security-event tables, and in the Phase 3 families proposed in AD-11 v0.2 §9 (draft, PR #35); never on Phase 2 business records | A scheduled job (milestone 3.7) |
 | `cbdc_seed` | INSERT, UPDATE on `User` | Development seeding only |
@@ -358,7 +415,17 @@ Verified: runtime code never updates or deletes Phase 2 records; only the seeder
 
 Business append-only (no UPDATE or DELETE) is kept apart from the **mutable** session privileges and the **retention** privilege. Observation-store roles are proposed in AD-11 v0.2 (§9, §9.1, draft). The test database needs the same split (backend integration tests run against it).
 
-**INSERT-only `cbdc_app` with Prisma and the Phase 2 tests (Varshini, non-blocking 6) — partly verified, partly an assumption.** Verified at `4424b45`: runtime code issues no update or delete on Phase 2 records; the only `upsert` is the seeder's (`seedDevUsers.ts:34`), which is `cbdc_seed`'s. **Found incompatible:** the backend integration suite resets its tables with `TRUNCATE … CASCADE` through the same Prisma client (`services/backend/test/integration/transactions.test.ts:157-158`), which an INSERT-only role cannot do. Running "the Phase 2 suites as `cbdc_app`" therefore needs the test harness to clean up through a **separate, privileged fixture connection**, while the code under test keeps `cbdc_app`. That is a test-harness change for the implementing milestone, **not authorized here**. Prisma migrations already run as the schema owner (`migrate`), and Prisma Client's `create` needs only INSERT and, for returned rows, SELECT — an **assumption to test**, not verified.
+**INSERT-only `cbdc_app` with Prisma and the Phase 2 tests (Varshini, non-blocking 6) — partly verified, partly an assumption.** Verified at `4424b45`: runtime code issues no update or delete on Phase 2 records; the only `upsert` is the seeder's (`seedDevUsers.ts:34`), which is `cbdc_seed`'s. **Found incompatible:** the backend integration suite resets its tables with `TRUNCATE … CASCADE` through the same Prisma client (`services/backend/test/integration/transactions.test.ts:157-158`), which an INSERT-only role cannot do. Running "the Phase 2 suites as `cbdc_app`" therefore needs the test harness to clean up through a **separate, privileged fixture connection**, while the code under test keeps `cbdc_app`. That is a test-harness change for the implementing milestone, **not authorized here**. Prisma migrations already run as the schema owner (`migrate`).
+
+**That assumption was tested on 3 December 2026, and it fails.** Prisma Client's `create` compiles to
+`INSERT … RETURNING` **every column**, so it needs SELECT unconditionally — not only "for returned
+rows". On the INSERT-only security-event table it therefore fails with
+`permission denied for table SecurityEvent`. The failure is **silent**: the fail-open path swallows
+it exactly as C4 requires, the request succeeds, and the event degrades to `durable: false`, so R8's
+durable evidence is lost while nothing looks broken. The fix is in the **code, not the role**:
+`createMany` emits a plain `INSERT` with no `RETURNING` and reads nothing back, so INSERT-only stands
+as designed. Recorded with the measurement in AD-11 Part A §4.1 item 2. Any future INSERT-only table
+carries the same constraint on its call site.
 
 **Evidence:** UPDATE or DELETE as `cbdc_app` on a business table fails; the Phase 2 suites pass with the code under test connected as `cbdc_app` and cleanup on a separate fixture connection.
 
@@ -442,10 +509,10 @@ AD-12's separate `[OPEN]` item — who may release a quarantined **FX** observat
 |---|---|---|---|---|---|
 | 1 | **B-4 closed** and D-25 retired | §3 | §3.6 probes 1–8, §3.4 invariants, T-1, T-2, T-6, T-7 in CI on the merged commit | Owner records closure (§3.6 stage 4) | G4-3 |
 | 2 | Milestone 3.2: OIDC sessions, dev mode impossible in the pilot build, CSP enforced, CSRF and origin | §4, §4.5, §5.1, §5.2 | §4.3 item 7; §5.1 evidence; zero CSP reports then enforced | Pilot build refuses dev mode; contract revision approved (§4.5) | G4-4 |
-| 3 | Rate limits | §5.3 | §5.3 load test | Per-IP behaviour verified on the pilot host | — |
+| 3 | Rate limits | §5.3, **§5.3.1 (revised, approved 3 Dec 2026)** | Functional checks done (`run_rate_checks.py`, 8/8); **a load test is still outstanding** | Per-IP behaviour **measured**: nginx sees the Docker gateway, so the per-IP row is a weak control (§5.3.1) | — |
 | 4 | TLS on the published port | §5.4 | — | TLS scan of the published port | — |
 | 5 | Secrets in Compose secrets | §5.5 | `e2e/stack-security.py` extended | No secret in `docker inspect` or image history on the pilot host | — |
-| 6 | Database roles split, append-only enforced | §5.6, §6.1; AD-11 §9 (draft) | UPDATE/DELETE refused per role | Roles present on the pilot database | **G4-2** |
+| 6 | Database roles split, append-only enforced | §5.6, §6.1; AD-11 §4.1 and §5.1 | `db:roles:verify` 25/25 on a live database, in CI; UPDATE/DELETE refused per role except the approved `engineResponse` column (AD-11 §4.1) | Roles present on the pilot database, and the backend **connects as `cbdc_app`** | **G4-2** |
 | 7 | Audit trail and security-event log | §6; AD-11 (draft) | 401 → one security event, no `AuditLog` row | Durable table present; degraded-mode alert wired | **G4-1** |
 | 8 | Hardening and isolation probes, inference and ingestion | §3.2, §3.6 | Probes pass with positive controls | — | G4-3 |
 | 9 | Monitoring, alerting, backup and a restore drill | §6 degraded mode (proposed metric) | Restore drill | Milestone 3.7 | — |

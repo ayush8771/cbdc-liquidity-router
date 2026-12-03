@@ -69,7 +69,15 @@ jobs:
           printf '%s' "$app"   > "$w/secrets/db_app_password"
           printf '%s' "$ret"   > "$w/secrets/db_retention_password"
           printf '%s' "$sd"    > "$w/secrets/db_seed_password"
-          chmod 600 "$w"/secrets/*
+          # 644, not 600, for the same reason phase2-stack.yml uses it for the token file: a
+          # Compose secret backed by a host file is a bind mount that keeps the host's owner and
+          # mode, and these are read INSIDE containers that run as uid 1000 (keycloak, and `node`
+          # in the backend), while the runner user that created them is a different uid. At 600 the
+          # container gets "cat: /run/secrets/keycloak_admin_password: Permission denied" and
+          # Keycloak exits. A narrower mode needs sudo chown and the container uids, which are not
+          # verified here. These values are generated per run, masked in the log, live only in
+          # RUNNER_TEMP and are deleted at teardown.
+          chmod 644 "$w"/secrets/*
           for n in postgres backend inference web; do
             sed "s/CHANGE_ME_LOCAL_ONLY/$pg/g" "infra/env/$n.env.example" > "$w/env/$n.env"
             chmod 600 "$w/env/$n.env"

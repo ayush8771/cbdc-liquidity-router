@@ -193,9 +193,72 @@ The base Phase 2 stack is still provably unchanged: `docker compose -f infra/com
 These remain the reason this milestone is **not** a gate pass. Gate 4 still needs an external
 security review, which no part of this work substitutes for.
 
+### 7.5 Bounded exceptions approved by the owner, 3 December 2026
+
+Two exceptions were granted after the verification in §7.4 showed the milestone as designed could not
+run. Both are **bounded to Phase 3.2** and neither opens a gate. The architecture records carry the
+detail; this section is the authorization.
+
+### E-1 — AD-11: column-scoped `UPDATE` of `engineResponse`
+
+**Approved.** `cbdc_app` may `UPDATE` the `engineResponse` column — and only that column — of
+`RoutingDecision`, `Comparison` and `Explanation`, **only** for the existing verbatim-preservation
+transaction in `src/db/exactEngineResponse.ts`.
+
+- **Why:** Prisma rounds every double in a `Json` field to 16 significant digits, so the engine's
+  response is rewritten from text inside the same transaction as the insert to keep it verbatim
+  (contract §3.4, §6.1). Without it `POST /transactions` returns 500 with
+  `permission denied for table RoutingDecision`.
+- **Bound:** no other column, table, statement or caller. Any further UPDATE on a business record is
+  unapproved.
+- **Recorded, as the approval requires:** **database privileges alone do not guarantee write-once
+  immutability.** The grant is per column, not per row or per transaction, so PostgreSQL would allow
+  this column to be rewritten on any row at any later time. What makes the record write-once is the
+  application code — one statement, in the insert's own transaction, before any reader sees the row —
+  which is a code-and-review property, not an enforced one. `AuditLog` keeps no UPDATE privilege, so
+  the audit trail stays privilege-enforced append-only. Full statement, including what real
+  enforcement would need, in **AD-11 Part A §4.1**.
+- **Evidence:** `db:roles:verify` **25/25**, asserting both that `SET "engineResponse"` is allowed and
+  that `SET "policy"` and `SET "id"` are refused (42501), so the grant did not widen into a table
+  UPDATE. AD-11 Part A §5.1.
+
+A second, related finding needed **no** privilege change and is recorded in AD-11 Part A §4.1 item 2
+and AD-10 §5.6: Prisma's `create` compiles to `INSERT … RETURNING` every column and so needs SELECT,
+which INSERT-only denies. The fix is `createMany` in the code; the INSERT-only role stands exactly as
+approved.
+
+### E-2 — AD-10: revised authentication throttle, 60 r/m burst 20
+
+**Approved.** The `cbdc_auth` edge zone is **60 r/m, burst 20**, replacing 10 r/m, and no longer
+covers `GET /api/v1/auth/me` or `/idp/resources/`, neither of which carries a credential.
+
+- **Why:** 10 r/m throttled *ordinary* logins. One browser login spends two requests in the zone plus
+  the provider's `login-actions` POST, the login page pulls about a dozen theme files through the same
+  prefix, and the bucket is shared behind NAT — so a second login within a minute was refused.
+- **Retained, and relied upon:** Keycloak's brute-force protection (`bruteForceProtected: true`,
+  `failureFactor: 10`, `maxFailureWaitSeconds: 900`). The edge zone is flood protection and never was
+  the brute-force control; per-account lockout after 10 failures is unchanged, as are the per-user
+  engine limit, the server-side flow cost per attempt and the 60 s code lifespan.
+- **NAT limitation documented, as the approval requires:** measured, not assumed. On Docker Engine
+  29.9.3 nginx logged `client: 172.19.0.1` — the Compose gateway — for every host-originated request.
+  Every client arriving through the published port therefore shares **one** bucket and one client can
+  exhaust it for all. Raising the rate moves the threshold above ordinary use; it does not make the
+  limit per-client. The per-IP row stays the weak control AD10-D7 accepts, and the **per-user** limits
+  remain the real per-client control. A front proxy supplying a trusted client address is out of 3.2
+  scope. Full statement in **AD-10 §5.3.1**.
+- **Evidence:** `run_rate_checks.py` **8/8** — five consecutive logins, 40 `/auth/me` and 30
+  `GET /transactions` with zero 429s; a concurrent flood of 240 `/auth/login` at ~11 req/s refused
+  199–200 times; G-4 still 429 with `Retry-After` while a second user succeeds.
+- **Not covered:** a load or soak test, the ENGINE_BUSY claim in AD-10 §5.3, and latency under
+  concurrency. AD-8 still owns the final numbers; this sets 3.2's.
+
+
 ## 8. Sign-off
 
 - [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.
+- [x] Project owner (Ayush), **3 December 2026**: the two bounded exceptions **E-1** (AD-11 column-scoped
+      `engineResponse` UPDATE) and **E-2** (AD-10 60 r/m burst 20 authentication throttle), under D-26:
+      no independent human review. See §7.5. **All four capability gates stay CLOSED.**
 - [ ] External security review — **required for Gate 4, not obtained, not substituted.**
 - [x] Live Keycloak login and the web suite — obtained 3 December 2026; see §7.1.
 - [x] CI coverage of `AUTH_MODE=oidc`, and the `cbdc_app` connection — obtained 3 December 2026; see §7.3 and §7.4.
