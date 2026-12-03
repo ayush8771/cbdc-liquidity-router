@@ -127,20 +127,62 @@ changes no decision.
 | 6 | **Fail-open is enforced in code, not only documented.** `neverThrows()` wraps the security log inside `createSessionAuth`, `createOidcAuth`, `originGuard` and `rateLimit`. A test found that a throwing log had turned a 403 into a 500, which is exactly the failure C4 forbids. |
 | 7 | **`npm run db:roles:verify` was added**, so the privilege split in §2 AD10-D10 is a re-runnable check against a live database rather than a one-off observation. |
 
-### 7.1 Required verification NOT obtained
+### 7.1 Verification obtained on 3 December 2026
+
+The four gaps recorded on 2 December were closed by running them. Everything below is a measured
+result on commit `be19ee1` plus the fixes in §7.2; nothing here is a prediction.
 
 | Test | State |
 |---|---|
-| O-1 to O-6 **against a live Keycloak** | **Not run.** The flow is covered at the unit level, with `openid-client`'s own grant replaced by an injectable double, so what is proven is that PKCE, `state` and `nonce` are all generated, held server-side, required at the callback, and handed to the library, and that each refusal is classified and recorded. The library's cryptographic verification — signature, issuer, audience, expiry — is **not** exercised here, and no end-to-end login has been performed. |
-| The web suite, including the 18 new cookie-session tests | **Not run to a result.** Node on the development machine is 24.11.1 while `.nvmrc` pins 20.20.2, and vitest aborts whole runs with "failed to find the current suite". The committed baseline fails the same way, so this is the environment, not the change. `tsc --noEmit` and `eslint` are clean. |
-| G-4 under real load | **Not run.** The limiter is covered by unit tests over its window, its per-user keying and its in-flight cap; no load test was performed, and the ENGINE_BUSY claim in AD-10 §5.3 is unmeasured. |
-| The per-IP edge limit behind Docker NAT | **Not verified.** AD-10 §5.3 predicts Nginx sees the gateway for every client; nothing here measured it. The limits are shipped as the weak control AD10-D7 accepts. |
+| The web suite | **Passes. 54 files, 1785 tests, 0 failures**, in the exact target CI uses: `docker build --target test --build-context contracts=contracts --build-context docs=docs services/web` (Node 20.20.2, `--maxWorkers=2`). The 2 December abort was the host's Node 24.11.1, not the change. The new cookie-session tests are the **10** in `test/authOidc.test.tsx`, plus 1 in `test/nginxSecurityHeaders.test.ts`; the commit message for `3820af8` says 18, which is wrong — the file has 10 `it(` blocks. |
+| The backend suite | **Passes. 2119 tests, 0 failures**, `docker build --target test --build-context contracts=contracts services/backend`. |
+| O-1 | **Verified live.** `GET /auth/login` issued `code_challenge_method=S256`, `state` and `nonce`, and set `cbdc_login` HttpOnly, SameSite=Lax, `Path=/api/v1/auth`, `Max-Age=600`. |
+| O-2 | **Verified live.** A tampered `state` on an otherwise valid callback ⇒ 403, `login_refused_state` recorded. |
+| O-5 | **Verified live.** Replaying the same valid callback URL ⇒ 403. The first callback clears the flow cookie, so the replay is classified `login_refused_state` ("no login flow cookie") rather than `login_refused_replay`; the refusal itself is what O-5 requires. |
+| O-6 | **Verified live.** An IdP user with no `User` row (`u-unmapped-1`) ⇒ 403, no session, and a durable `login_refused_unmapped_subject` row with detail "no seeded user for the preferred_username claim". R8 holds. |
+| O-3, O-4 | **Still unit-level only.** The nonce and the PKCE verifier are held server-side and are never in a request, so neither can be withheld or altered by a client; they cannot be driven from outside the process. What changed is that `openid-client` now performs the real verification in the exercised path, rather than an injected double. |
+| A **real end-to-end login** | **Performed.** `u-analyst-1` signed in through Keycloak 26.4.7 and received `cbdc_session` (HttpOnly, SameSite=Lax, `Path=/`, `Max-Age=28800`); `GET /auth/me` returned the mapped user and role. Logout required `X-Requested-With` (403 without it, 204 with it) and ended the session (401 after). This had never been done before. |
+| S-1, S-2 | **Verified live.** With two sessions of the **same** user streaming, revoking X closed X's stream within 8 s while Y stayed open and authenticated; Y ended only at the client's own 45 s cap. |
+| S-3 | **Verified live.** Deleting the `Session` row out of band closed the stream 8 s later, inside one 15 s `HEARTBEAT_INTERVAL_MS`; the last frame received was a heartbeat. |
+| G-1, G-2, G-3 | **Verified live.** Cross-origin POST, missing `X-Requested-With`, `Origin: null`, and absent `Origin` with `Sec-Fetch-Site: cross-site` all ⇒ 403, each with its own `SecurityEvent`. A foreign `Origin` on a **safe** GET is also refused, which is stricter than G-1's wording and is what `requestGuards.ts` intends. |
+| G-4 | **Verified live.** Thirteen POSTs to `/api/v1/transactions` as one user gave ten 422s then **429 with `Retry-After: 60`**, while a second user's POST in the same window still reached the handler (422). This is the functional limit, exercised request by request; it is **not** a load test, and the ENGINE_BUSY claim in AD-10 §5.3 remains unmeasured. |
+| X-1 | **Verified live, after a fix.** None of the six secret values appears in `docker inspect` for `backend`, `keycloak`, `web` or `migrate`. Before the fix in §7.2 item 6, `database_url` **did** appear, via `backend.env`'s own `DATABASE_URL`. |
+| The per-IP edge limit behind Docker NAT | **Measured, and the prediction holds.** Nginx logged `client: 172.19.0.1` — the Docker gateway — for every host-originated request, which is the network's gateway address. Clients arriving through the published port therefore share one bucket and cannot be told apart. AD-10 §5.3 was right and AD10-D7's weak control is confirmed weak, now with evidence. The `cbdc_auth` zone (10 r/m, burst 10) was tripped by ordinary repeated logins from one host, since a single login spends about four requests in that zone. |
+| A load test of the limits | **Still not run.** Unchanged from 2 December. |
 
-These four gaps are **the** reason this milestone is not a gate pass. Gate 4 still needs an external
+### 7.2 Defects found by running it, and fixed
+
+Every one of these was invisible to the unit tests and blocked the stack or broke a stated property.
+
+| # | Defect | Fix |
+|---|---|---|
+| 1 | `VITE_AUTH_MODE` is read by the web app but was passed by nothing, so the oidc overlay served a bundle still in `dev` mode: it would send a bearer token and no login could ever succeed. | `ARG VITE_AUTH_MODE=dev` in `services/web/Dockerfile`, set to `oidc` by the overlay, under its own image tag `cbdc-web:oidc`. |
+| 2 | Keycloak 26.4 has no `KC_BOOTSTRAP_ADMIN_PASSWORD_FILE`. The container exited with "bootstrap-admin-username available only when bootstrap admin password is set", so **the stack could not start at all**. | The entrypoint exports `KC_BOOTSTRAP_ADMIN_PASSWORD` from the secret file, as it already did for the client secret, keeping the value out of `docker inspect`. |
+| 3 | The backend's `build` stage never copied `scripts/` — only `test` did — so the overlay's role applier failed with `Cannot find module '/app/scripts/apply-db-roles.mjs'` and `migrate` exited 1. | `COPY scripts ./scripts` moved from the `test` stage into `build`. Net zero lines. |
+| 4 | `realm-cbdc.json` carried a top-level `_comment`, which the importer rejects: "Unrecognized field \"_comment\"". **The realm had never been imported.** | The text moved to `infra/keycloak/README.md`; JSON has no comment syntax. |
+| 5 | The healthcheck probed `/health/ready`, but `KC_HTTP_RELATIVE_PATH` applies to the management interface too, so the real path is `/idp/health/ready`. Keycloak stayed `unhealthy` and every dependent service was skipped. | Path corrected in the healthcheck. |
+| 6 | **The code exchange could never work.** Metadata was fetched internally but Keycloak served *browser-facing* URLs for every endpoint, so `token_endpoint` and `jwks_uri` pointed at `http://localhost:8080/...`, which inside the backend container is the backend itself. The callback failed with a `TypeError` ("fetch failed") and was misclassified as `login_refused_pkce`. | `KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"`. Front-channel URLs and the `iss` claim stay at `KC_HOSTNAME`; back-channel URLs are served per request host, so the backend gets `http://keycloak:8080/...` while `iss` stays the address the browser used. |
+| 7 | `backend.env`'s `DATABASE_URL` is superseded by `DATABASE_URL_FILE` but `env_file` still placed it in the container environment, where `docker inspect` reads it — defeating AD10-D9 for anyone who followed `backend.env.example`'s instruction to replace the placeholder locally. | The overlay sets `DATABASE_URL: ""` on `backend`, `migrate` and `seed`, so the property holds whatever the operator left in `backend.env`. |
+
+The base Phase 2 stack is still provably unchanged: `docker compose -f infra/compose.yaml --profile full config` renders byte-identically with and without these edits (sha256 `87ceb11e…`, compared under an identical environment).
+
+### 7.3 Open findings, not fixed here
+
+| # | Finding |
+|---|---|
+| 1 | **CI does not cover `AUTH_MODE=oidc`.** No workflow references `AUTH_MODE` or `compose.oidc.yaml`. CI builds both `--target test` images, so the oidc *unit* tests run, and `phase2-stack.yml` exercises a running stack only in `dev` mode. Nothing in CI would have caught defects 1 to 7 above; every one of them needed a live stack. Adding such a job is a new CI surface and is left to the owner. |
+| 2 | **The privilege split is applied but not in effect.** `migrate` applies all 14 role statements and `db:roles:verify` reports 17/17 as specified, but the running backend connects as the owner `cbdc` — `pg_stat_activity` shows only `cbdc`. `secrets.README.example` states "the backend connects as this role" of `db_app_password`; as shipped it does not, so none of AD-11 Part A's append-only guarantees constrain the application. |
+| 3 | **Switching the backend to `cbdc_app` is not a drop-in**, measured by trying it. Login, `/auth/me`, the dashboard, the transaction list and logout all worked, but PostgreSQL then logged `permission denied for table SecurityEvent` and `permission denied for table RoutingDecision`, `POST /transactions` returned 500 (Prisma P2010), and **security events silently became non-durable** ("security event not durable"). The likely cause of the first is that the INSERT-only grant cannot serve Prisma's `INSERT … RETURNING`, which also needs SELECT. Fail-open behaved as C4 requires — the login still succeeded — but R8's durable evidence was lost, which is the worse failure. Resolving this is an AD-11 decision, not a configuration tweak. |
+| 4 | `start-dev` keeps the realm in an in-memory H2 database with no volume, so hand-created users vanish whenever the container is recreated. The realm imports no users by design, so each recreate needs them re-created. |
+| 5 | Keycloak's `VERIFY_PROFILE` required action refuses a hand-created user that has no first or last name, which the "owner creates users by hand" procedure does not mention. |
+
+These remain the reason this milestone is **not** a gate pass. Gate 4 still needs an external
 security review, which no part of this work substitutes for.
 
 ## 8. Sign-off
 
 - [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.
 - [ ] External security review — **required for Gate 4, not obtained, not substituted.**
-- [ ] Live Keycloak login, the web suite, and a load test of the limits — see §7.1.
+- [x] Live Keycloak login and the web suite — obtained 3 December 2026; see §7.1.
+- [ ] A load test of the limits — see §7.1.
+- [ ] CI coverage of `AUTH_MODE=oidc`, and the `cbdc_app` connection question — see §7.3.

@@ -34,6 +34,8 @@ services:
         node_modules/.bin/prisma migrate deploy
         node scripts/apply-db-roles.mjs
     environment:
+      # Superseded by the export above; blanked so no credential sits in `docker inspect`.
+      DATABASE_URL: ""
       DB_APP_PASSWORD_FILE: /run/secrets/db_app_password
       DB_RETENTION_PASSWORD_FILE: /run/secrets/db_retention_password
       DB_SEED_PASSWORD_FILE: /run/secrets/db_seed_password
@@ -56,6 +58,9 @@ services:
         set -e
         export DATABASE_URL="$$(cat /run/secrets/database_url)"
         npm run prisma:seed
+    environment:
+      # Superseded by the export above; blanked so no credential sits in `docker inspect`.
+      DATABASE_URL: ""
     secrets: [database_url]
 
   # The backend under AUTH_MODE=oidc. Every secret is a file the process reads itself
@@ -63,6 +68,10 @@ services:
   backend:
     environment:
       AUTH_MODE: oidc
+      # backend.env's own DATABASE_URL is superseded by _FILE (readSecret), but env_file still puts
+      # it in the container's environment, where `docker inspect` reads it. Blanked here so the
+      # AD10-D9 property holds whatever the operator left in backend.env.
+      DATABASE_URL: ""
       DATABASE_URL_FILE: /run/secrets/database_url
       OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
       # The issuer the BROWSER sees, which is also the `iss` claim Keycloak mints.
@@ -88,13 +97,18 @@ services:
     image: quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${CBDC_KEYCLOAK_ADMIN:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/keycloak_admin_password
       KC_HTTP_ENABLED: "true"
       KC_HTTP_PORT: "8080"
       KC_HOSTNAME_STRICT: "false"
       # Absolute URLs it mints must be ones the BROWSER can use, because it is proxied.
       KC_HOSTNAME: http://localhost:${WEB_HOST_PORT:-8080}/idp
       KC_HTTP_RELATIVE_PATH: /idp
+      # Front-channel URLs (and `iss`) stay at KC_HOSTNAME, which only the browser can reach.
+      # Back-channel URLs — token_endpoint, jwks_uri — are then served per request host, so the
+      # metadata the BACKEND fetches from keycloak:8080 names addresses the backend can reach.
+      # Without this every endpoint in the document is http://localhost:8080/..., which inside the
+      # backend container is the backend itself, and the code exchange fails with "fetch failed".
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
     # The realm import substitutes ${OIDC_CLIENT_SECRET} from the environment, and the value must
     # not BE in the environment. So a shell exports it from the secret file and then becomes
@@ -105,6 +119,11 @@ services:
       - |
         set -eu
         export OIDC_CLIENT_SECRET="$$(cat /run/secrets/oidc_client_secret)"
+        # 26.4 has no KC_BOOTSTRAP_ADMIN_PASSWORD_FILE: it refuses to start with
+        # "bootstrap-admin-username available only when bootstrap admin password is set".
+        # Exported here for the same reason as the client secret, so the value stays out of the
+        # container's configuration and out of `docker inspect`.
+        export KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/keycloak_admin_password)"
         exec /opt/keycloak/bin/kc.sh start-dev --import-realm
     secrets: [keycloak_admin_password, oidc_client_secret]
     volumes:
@@ -117,11 +136,12 @@ services:
     expose: ["8080", "9000"]
     healthcheck:
       # The image carries no curl, so Java's own HTTP client would be needed; /dev/tcp in bash is
-      # simpler and is what the container already has.
+      # simpler and is what the container already has. KC_HTTP_RELATIVE_PATH applies to the
+      # management interface too, so the path is /idp/health/ready, not /health/ready.
       test:
         [
           "CMD-SHELL",
-          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3",
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /idp/health/ready HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3",
         ]
       interval: 10s
       timeout: 5s
@@ -130,6 +150,13 @@ services:
 
   # The browser reaches the provider through this proxy, which is what keeps login same-origin.
   web:
+    # The bundle must be built for cookie sessions, or the app still sends a bearer token and no
+    # login can succeed. VITE_AUTH_MODE is read at build time only (src/auth/authMode.ts).
+    build:
+      args:
+        VITE_AUTH_MODE: oidc
+    # A distinct tag, so the oidc bundle never overwrites the dev-mode cbdc-web:local image.
+    image: cbdc-web:oidc
     environment:
       IDP_HOST: keycloak
       IDP_PORT: "8080"

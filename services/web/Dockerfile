@@ -23,6 +23,9 @@ COPY . .
 # Phase 3 D-24 (AD-1 §3.6): the observation panel is built in only when this is "on". Off by default; public, not a secret.
 # An ARG, not an ENV, so it reaches `npm run build` but not the test stage below.
 ARG VITE_OBSERVATIONS=off
+# Phase 3.2 (contract v0.5 §1): the auth mode is chosen at build time and must match the backend's
+# AUTH_MODE. Off the oidc overlay this stays `dev`, which is v0.4 behaviour. Public, not a secret.
+ARG VITE_AUTH_MODE=dev
 RUN npm run build
 
 # ---- test: `docker build --target test` ----
