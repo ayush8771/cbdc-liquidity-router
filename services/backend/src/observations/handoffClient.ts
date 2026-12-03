@@ -1,0 +1,232 @@
+import type { Acceptor, AcceptResult } from "./acceptance.js";
+
+// Phase 3.4-S3: the backend half of AD-3 H-1's durable handoff, decided by the
+// owner on 3 December 2026. Authorized by docs/PHASE3_34S3_AUTHORIZATION.md §3
+// item 3.
+//
+// It polls ingestion's versioned `GET /v2/events`, hands each envelope to the
+// 3.4-S2 acceptor — which validates, normalizes and COMMITS it in P-2 — and
+// only then acknowledges the position by sending it as `after` on the next
+// request (AD-3 H-5). If any event of a page fails to be accepted, the position
+// is not advanced and the whole page is redelivered: at-least-once with an
+// idempotent effect through `event_id` (H-2(a)), never exactly-once.
+//
+// The page is an external input and is validated as one (AD-4 §6, AD-1 §3.7):
+// the body shape, the protocol major version, the position arithmetic and the
+// page size are all checked before any event is accepted. A refused page
+// advances nothing.
+//
+// AD-6 B-3: this module imports nothing from routing, mappers, the inference
+// client, the database layer or config. The acceptor and `fetch` come in by
+// injection.
+//
+// shortcut: after a backend restart the client resumes from position 0 and lets event_id idempotency absorb the repeats, because a durable cursor needs a column this slice may not add; store the position once the §6 migration is authorized.
+
+export const HANDOFF_PATH = "/v2/events";
+export const SUPPORTED_PROTOCOL_MAJOR = 2;
+export const DEFAULT_PAGE_LIMIT = 100;
+/** A page larger than this is refused unread: ingestion's own cap is 500. */
+export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+export interface HandoffPosition {
+  after: number;
+  next: number;
+}
+
+export type HandoffOutcome =
+  | { kind: "delivered"; received: number; accepted: number; position: HandoffPosition; acknowledged: boolean }
+  | { kind: "empty"; position: HandoffPosition }
+  | { kind: "refused"; reason: HandoffRefusal }
+  | { kind: "unavailable"; status?: number };
+
+export type HandoffRefusal =
+  | "body_shape"
+  | "protocol_version"
+  | "position"
+  | "page_too_large"
+  | "not_json";
+
+export interface HandoffCounters {
+  passes: number;
+  pages: number;
+  received: number;
+  accepted: number;
+  late: number;
+  lateOutsideRetention: number;
+  duplicates: number;
+  conflicts: number;
+  refusedEvents: number;
+  acknowledgements: number;
+  /** Pages whose events were delivered but not acknowledged, so they redeliver. */
+  unacknowledged: number;
+  acceptFailures: number;
+  refusedPages: Record<string, number>;
+  unavailable: number;
+  /** The position acknowledged so far: the consumer's durable frontier. */
+  position: number;
+  /** How far the last page's `next` ran ahead of the acknowledged position. */
+  lag: number;
+}
+
+export interface HandoffClientOptions {
+  /** Ingestion's base URL. A fixed value from configuration, never from a request. */
+  url: string;
+  acceptor: Acceptor;
+  limit?: number;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export interface HandoffClient {
+  /** One page: fetch, accept, then acknowledge if every event was accepted. */
+  runOnce(): Promise<HandoffOutcome>;
+  counters(): HandoffCounters;
+  /** The acknowledged position. Exposed for tests and diagnostics. */
+  position(): number;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isWholeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function createHandoffClient(options: HandoffClientOptions): HandoffClient {
+  const limit = options.limit ?? DEFAULT_PAGE_LIMIT;
+  const timeoutMs = options.timeoutMs ?? 2000;
+  const doFetch = options.fetchImpl ?? fetch;
+  let position = 0;
+  const counters: HandoffCounters = {
+    passes: 0,
+    pages: 0,
+    received: 0,
+    accepted: 0,
+    late: 0,
+    lateOutsideRetention: 0,
+    duplicates: 0,
+    conflicts: 0,
+    refusedEvents: 0,
+    acknowledgements: 0,
+    unacknowledged: 0,
+    acceptFailures: 0,
+    refusedPages: {},
+    unavailable: 0,
+    position: 0,
+    lag: 0,
+  };
+
+  const refuse = (reason: HandoffRefusal): HandoffOutcome => {
+    counters.refusedPages[reason] = (counters.refusedPages[reason] ?? 0) + 1;
+    return { kind: "refused", reason };
+  };
+
+  function tally(result: AcceptResult): void {
+    switch (result.kind) {
+      case "accepted":
+        counters.accepted += 1;
+        break;
+      case "late":
+        counters.late += 1;
+        break;
+      case "late_outside_retention":
+        counters.lateOutsideRetention += 1;
+        break;
+      case "duplicate":
+        counters.duplicates += 1;
+        break;
+      case "conflict":
+      case "tie_conflict":
+        counters.conflicts += 1;
+        break;
+      default:
+        counters.refusedEvents += 1;
+    }
+  }
+
+  return {
+    position: () => position,
+
+    async runOnce(): Promise<HandoffOutcome> {
+      counters.passes += 1;
+      const target = `${options.url}${HANDOFF_PATH}?after=${position}&limit=${limit}`;
+      let response: Response;
+      try {
+        response = await doFetch(target, {
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: { Accept: "application/json" },
+        });
+      } catch {
+        counters.unavailable += 1;
+        return { kind: "unavailable" };
+      }
+      if (!response.ok) {
+        counters.unavailable += 1;
+        return { kind: "unavailable", status: response.status };
+      }
+      const declared = Number(response.headers.get("content-length") ?? "0");
+      if (declared > MAX_RESPONSE_BYTES) return refuse("page_too_large");
+
+      let body: unknown;
+      try {
+        const text = await response.text();
+        if (text.length > MAX_RESPONSE_BYTES) return refuse("page_too_large");
+        body = JSON.parse(text);
+      } catch {
+        return refuse("not_json");
+      }
+
+      if (!isObject(body) || !Array.isArray(body.events) || !isObject(body.position)) {
+        return refuse("body_shape");
+      }
+      if (typeof body.protocol_version !== "string") return refuse("body_shape");
+      if (Number(body.protocol_version.split(".")[0]) !== SUPPORTED_PROTOCOL_MAJOR) {
+        return refuse("protocol_version");
+      }
+      const after = body.position.after;
+      const next = body.position.next;
+      if (!isWholeNumber(after) || !isWholeNumber(next)) return refuse("position");
+      // The server must answer the position asked for, and may never move it
+      // backwards or past a page it did not send.
+      if (after !== position || next < position || body.events.length > limit) return refuse("position");
+
+      counters.pages += 1;
+      counters.lag = next - position;
+      if (body.events.length === 0) {
+        // Nothing to commit, so nothing to acknowledge; `next` equals the
+        // position in this case and re-sending it is harmless.
+        return { kind: "empty", position: { after, next } };
+      }
+
+      counters.received += body.events.length;
+      let failed = false;
+      for (const event of body.events) {
+        try {
+          tally(await options.acceptor.accept(event));
+        } catch {
+          // A storage failure (AD-2 F-2): the page is not acknowledged, so
+          // ingestion keeps every entry and the next pass redelivers them.
+          counters.acceptFailures += 1;
+          failed = true;
+          break;
+        }
+      }
+      if (failed) {
+        counters.unacknowledged += 1;
+        return { kind: "delivered", received: body.events.length, accepted: 0, position: { after, next }, acknowledged: false };
+      }
+      // Durably accepted, so the position may advance: the next request's
+      // `after` is the acknowledgement (AD-3 H-5).
+      position = next;
+      counters.position = next;
+      counters.lag = 0;
+      counters.acknowledgements += 1;
+      return { kind: "delivered", received: body.events.length, accepted: body.events.length, position: { after, next }, acknowledged: true };
+    },
+
+    counters() {
+      return { ...counters, refusedPages: { ...counters.refusedPages } };
+    },
+  };
+}

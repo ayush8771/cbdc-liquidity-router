@@ -84,6 +84,9 @@ describe("AD-6 B-3 import boundary (T-4)", () => {
       "observations/constants.ts",
       "observations/envelope.ts",
       "observations/freshness.ts",
+      // Phase 3.4-S3: the AD-3 H-1 handoff client. Takes its acceptor and fetch
+      // by injection, so the AD-6 B-3 boundary holds for it too.
+      "observations/handoffClient.ts",
       "observations/latestResponse.ts",
       "observations/normalize.ts",
       "observations/poller.ts",
