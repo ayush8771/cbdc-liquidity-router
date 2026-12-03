@@ -275,3 +275,31 @@ model SecurityEvent {
   @@index([at])
   @@index([userId])
 }
+
+// ---- Phase 3.4-S1: durable observation events and consumer replay ----
+// Created by prisma/migrations/20261203120000_phase34s1_observation_replay.
+// Both tables are read and written with raw SQL only: `commitXid` and
+// `positionXid` are `xid8`, which Prisma cannot type, so they are Unsupported
+// and the generated client never reads them. They are declared here so the
+// schema does not drift from the database.
+
+model ObservationEvent {
+  seq             BigInt               @id @default(autoincrement())
+  commitXid       Unsupported("xid8")  @default(dbgenerated("pg_current_xact_id()"))
+  eventId         String               @unique @db.Uuid
+  subject         String
+  sourceId        String
+  payloadHash     String
+  sourceTimestamp DateTime?            @db.Timestamptz(3)
+  insertedAt      DateTime             @default(now()) @db.Timestamptz(3)
+  envelope        Json
+
+  @@index([commitXid, seq], map: "ObservationEvent_replay_idx")
+  @@index([insertedAt])
+}
+
+model ObservationConsumerPosition {
+  consumerId  String              @id
+  positionXid Unsupported("xid8")
+  updatedAt   DateTime            @default(now()) @db.Timestamptz(3)
+}
