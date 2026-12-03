@@ -518,8 +518,19 @@ jobs:
           i '{{json .HostConfig.SecurityOpt}}' | grep -q 'no-new-privileges' || fail "no-new-privileges is required"
           pb="$(i '{{json .HostConfig.PortBindings}}')"
           { [ "$pb" = "{}" ] || [ "$pb" = "null" ]; } || fail "ingestion must publish no port, got: $pb"
-          mounts="$(i '{{json .Mounts}}')"
-          { [ "$mounts" = "[]" ] || [ "$mounts" = "null" ]; } || fail "ingestion must have no volume or bind mount, got: $mounts"
+          # Phase 3.4-S narrows this, it does not drop it: EXACTLY ONE named volume
+          # at the spool path (the AD-1 §3.6 [P-6] amendment), never a bind mount
+          # and never a second destination.
+          types="$(i '{{range .Mounts}}{{.Type}} {{end}}')"
+          names="$(i '{{range .Mounts}}{{.Name}} {{end}}')"
+          dests="$(i '{{range .Mounts}}{{.Destination}} {{end}}')"
+          count="$(i '{{len .Mounts}}')"
+          [ "$count" -le 1 ] || fail "ingestion may have at most one mount, got: $(i '{{json .Mounts}}')"
+          if [ "$count" = "1" ]; then
+            [ "$types" = "volume " ] || fail "the one mount must be a named volume, not a bind mount: $types"
+            [ "$dests" = "/var/lib/cbdc-ingestion/spool " ] || fail "the only writable path is the spool: $dests"
+            case "$names" in *ingestion-spool*) ;; *) fail "the volume must be ingestion-spool, got: $names";; esac
+          fi
           [ "$(i '{{.HostConfig.Privileged}}')" = "false" ] || fail "ingestion must not be privileged"
           nets="$(i '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}')"
           [ "$nets" = "${P3_PROJECT}_observations " ] || fail "ingestion must be on the observations network only, got: $nets"
