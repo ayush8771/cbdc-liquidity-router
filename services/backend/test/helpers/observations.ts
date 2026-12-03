@@ -32,6 +32,14 @@ export interface EventOptions {
   status?: "validated" | "quarantined";
   reasons?: string[];
   sequence?: string | null;
+  /** AD-4 §8.1: the event this one corrects. */
+  supersedes?: string | null;
+  /**
+   * AD-4 §3.2's class. Only "synthetic" passes `validateEnvelope` in this
+   * slice; the other values exist for stored-row fixtures that exercise the
+   * publisher's provenance filter (3.4-S2 B9), never for normalization.
+   */
+  provenanceClass?: "real" | "derived" | "synthetic" | "assumed";
 }
 
 export function iso(ms: number): string {
@@ -51,7 +59,7 @@ export function makeEvent(options: EventOptions = {}): Record<string, unknown> {
     event_type: "fx_rate",
     usage: "display_only",
     source: { source_id: "synthetic.fx", transport: "synthetic", source_url: null, gate3_decision_ref: null },
-    provenance_class: "synthetic",
+    provenance_class: options.provenanceClass ?? "synthetic",
     derived_from: [],
     derivation: null,
     timestamps: {
@@ -67,7 +75,7 @@ export function makeEvent(options: EventOptions = {}): Record<string, unknown> {
     validation: { status, reasons: options.reasons ?? (status === "quarantined" ? ["FUTURE_SOURCE_TIMESTAMP"] : []) },
     extraction: null,
     review: null,
-    supersedes: null,
+    supersedes: options.supersedes ?? null,
     synthetic: { generator_version: "0.0.0-test", seed: 1, case_id: "normal" },
   };
 }
