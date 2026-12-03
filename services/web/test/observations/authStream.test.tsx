@@ -68,7 +68,12 @@ describe("AuthContext.openObservationStream (AD-1 §3.3.4)", () => {
     expect(url).not.toContain("tok-1");
     expect(new URL(url).search).toBe("");
     expect(init.method).toBe("GET");
-    expect(init.headers).toEqual({ Accept: "text/event-stream", Authorization: "Bearer tok-1" });
+    // Phase 3.5-S adds the AD7-D7(a) version-negotiation header; nothing else changes.
+    expect(init.headers).toEqual({
+      Accept: "text/event-stream",
+      "X-Observations-Protocol-Accept": "1.0, 1.1",
+      Authorization: "Bearer tok-1",
+    });
     expect(init).toMatchObject({ credentials: "omit", redirect: "error", cache: "no-store" });
     expect(Object.keys(init.headers as object).map((k) => k.toLowerCase())).not.toContain("last-event-id");
   });

@@ -7,8 +7,10 @@ import { Card, CardHeader } from "../../components/ui/Card";
 import { Notice } from "../../components/ui/Notice";
 import { StatusIndicator, type StatusTone } from "../../components/ui/StatusIndicator";
 import { Table, type TableColumn } from "../../components/ui/Table";
+import { RouteStatusIndicator } from "../routeStatus/RouteStatusIndicator";
 import { useObservationsFlag } from "./flags";
 import { currentAgeMs, msUntilNextChange, valueFreshness } from "./freshness";
+import { recordT6Render } from "./t6Probe";
 import { useObservationStream } from "./useObservationStream";
 import type { ObservationState, ObservationValue, Profile, StopReason } from "./types";
 
@@ -106,6 +108,13 @@ export function ObservationPanel() {
     return () => clearTimeout(id);
   });
 
+  // T6 (AD8-Q9), harness only: the commit that showed what has arrived.
+  // shortcut: a passive effect, not a paint callback, so it is a lower bound on
+  // T6 by one frame; upgrade to requestAnimationFrame if that frame matters.
+  useEffect(() => {
+    recordT6Render(controller.now());
+  });
+
   const status = connectionStatus(state);
   const rows = values && profile ? rowsOf(values, profile, now) : [];
   const sourceOutage = state.source?.status === "outage";
@@ -129,6 +138,8 @@ export function ObservationPanel() {
           </>
         }
       />
+
+      <RouteStatusIndicator />
 
       <div className="mb-4 flex flex-wrap items-center gap-2" role="status">
         <StatusIndicator tone={status.tone} label={status.label} />

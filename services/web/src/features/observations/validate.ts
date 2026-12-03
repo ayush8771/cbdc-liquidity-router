@@ -1,3 +1,4 @@
+import type { RouteStatus } from "../routeStatus/types";
 import { freshnessOf } from "./freshness";
 import { PAIRS, SOURCE_STATUSES, type Freshness, type Profile, type SourceState, type SourceStatus } from "./types";
 
@@ -27,7 +28,15 @@ export type Decoded =
   | { kind: "ignored"; seq: number }
   | { kind: "snapshot"; seq: number; source: SourceState; profile: Profile; values: DecodedValue[] }
   | { kind: "update"; seq: number; source: SourceState; value: DecodedValue }
-  | { kind: "heartbeat"; seq: number; source: SourceState };
+  | { kind: "heartbeat"; seq: number; source: SourceState }
+  /**
+   * A protocol 1.1 `route_status` (AD-7 §5). It carries no observation and no
+   * routing detail: only the kind, the persisted record id, the terminal
+   * status and, on a persisted failure, the v0.4 error code. The controller
+   * hands it straight out to a separate store; it never touches observation
+   * state (AD-6 B-8).
+   */
+  | { kind: "route_status"; seq: number; status: RouteStatus };
 
 export type DecodeContext = {
   /** The last `stream_seq` accepted on this connection; 0 before the first message. */
@@ -184,6 +193,19 @@ export function decodeMessage(eventName: string, data: string, ctx: DecodeContex
       values.push(decoded);
     }
     return { kind: "snapshot", seq, source, profile, values };
+  }
+
+  if (type === "route_status") {
+    const kind = parsed.request_kind;
+    const recordId = parsed.record_id;
+    const status = parsed.status;
+    const at = parsed.at;
+    if (kind !== "transaction" && kind !== "comparison") return fault("route_status request_kind is not a known kind");
+    if (typeof recordId !== "string" || recordId === "" || recordId.length > 64) return fault("route_status record_id is missing or implausible");
+    if (status !== "completed" && status !== "failed") return fault("route_status status is not terminal");
+    if (typeof at !== "string" || !isAd4Timestamp(at)) return fault("route_status at is not a timestamp");
+    const code = typeof parsed.code === "string" && parsed.code.length <= 64 ? parsed.code : null;
+    return { kind: "route_status", seq, status: { requestKind: kind, recordId, status, at, code } };
   }
 
   if (type === "update") {

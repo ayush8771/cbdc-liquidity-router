@@ -18,6 +18,7 @@ import { createAcceptor } from "./observations/acceptance.js";
 import { createHandoffClient } from "./observations/handoffClient.js";
 import { createHandoffRunner } from "./observations/handoffRunner.js";
 import { createHandoffCursor, type RawSql } from "./observations/replayStore.js";
+import { createRouteStatusPort } from "./routeStatus/port.js";
 import { createObservationService } from "./observations/service.js";
 
 const PORT = 4000;
@@ -87,6 +88,16 @@ const handoff =
         }),
       });
 
+// Phase 3.5-S: route statuses (AD-7 §5), OFF unless OBSERVATIONS_ROUTE_STATUS=on.
+// The port is neutral; this module is the only place that joins the producer
+// middleware to the observation stream hub (AD-6 B-3). The hub addresses each
+// status to the submitting user's own 1.1 streams only.
+const routeStatusPort =
+  config.observations?.routeStatus !== true || observations === undefined ? undefined : createRouteStatusPort();
+routeStatusPort?.subscribe((entry) => {
+  observations?.hub.publishRouteStatus(entry);
+});
+
 // Phase 3.2 cookie sessions (contract v0.5). AUTH_MODE selects exactly one
 // mode per process; `dev` keeps the v0.4 bearer path untouched.
 const securityLog = createSecurityLog(prisma, logger);
@@ -133,6 +144,7 @@ const server = createApp({
   dashboard,
   comparisons,
   observationStreams: observations?.hub,
+  routeStatusPort,
 }).listen(PORT, HOST);
 
 server.once("listening", () => {

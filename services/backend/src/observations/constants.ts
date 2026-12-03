@@ -6,6 +6,14 @@
 // app.ts and server.ts compose both. A test enforces this.
 
 export const PROTOCOL_VERSION = "1.0";
+/**
+ * The minor version that carries `route_status` (AD-7 §5, AD7-D3). Sent only
+ * to a stream whose client stated that it accepts it (AD7-D7(a)); every other
+ * stream keeps 1.0 exactly as before.
+ */
+export const PROTOCOL_VERSION_MINOR = "1.1";
+/** AD7-D7(a) explicit negotiation. Provisional name, recorded in the 3.5-S authorization. */
+export const PROTOCOL_ACCEPT_HEADER = "x-observations-protocol-accept";
 export const SOURCE_ID = "synthetic.fx";
 export const INGESTION_PATH = "/v1/latest";
 export const STREAM_PATH = "/api/rt/v1/observations/stream";
@@ -63,6 +71,8 @@ export const MAX_STREAMS_TOTAL = 20;
 export const DRAIN_TIMEOUT_MS = 10000;
 export const SHUTDOWN_DESTROY_AFTER_MS = 1000;
 export const MAX_MESSAGE_BYTES = 64 * 1024;
+/** AD-7 §7: pending `route_status` entries kept per stream while it is blocked. */
+export const MAX_PENDING_ROUTE_STATUS = 20;
 export const STREAM_LIMIT_RETRY_AFTER = "5";
 export const SHUTTING_DOWN_RETRY_AFTER = "1";
 

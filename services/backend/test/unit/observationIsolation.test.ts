@@ -189,10 +189,11 @@ describe("feature off (no OBSERVATIONS_URL): backward compatible", () => {
       assert.equal(loadConfig({ ...env, OBSERVATIONS_URL: "  " }).observations, undefined);
       // The single approved origin (owner decision, D-24), stored normalized.
       for (const ok of ["http://ingestion:8300", "http://ingestion:8300/", "HTTP://Ingestion:8300", " http://ingestion:8300 "]) {
-        // Phase 3.4-S adds `handoff`, which is false unless OBSERVATIONS_HANDOFF=on.
+        // Phase 3.4-S adds `handoff`, which is false unless OBSERVATIONS_HANDOFF=on;
+        // Phase 3.5-S adds `routeStatus`, false unless OBSERVATIONS_ROUTE_STATUS=on.
         assert.deepEqual(
           loadConfig({ ...env, OBSERVATIONS_URL: ok }).observations,
-          { url: "http://ingestion:8300", handoff: false },
+          { url: "http://ingestion:8300", handoff: false, routeStatus: false },
           ok,
         );
       }

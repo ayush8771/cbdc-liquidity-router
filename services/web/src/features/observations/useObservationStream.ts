@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useObservationSession } from "../../auth/observationSession";
+import { routeStatusStore } from "../routeStatus/store";
 import { createObservationController, type ObservationController } from "./observationController";
 import type { ObservationState } from "./types";
 
@@ -13,10 +14,18 @@ export function useObservationStream(): { state: ObservationState; controller: O
   const { openObservationStream } = useObservationSession();
   // shortcut: the controller keeps the `openObservationStream` it was created with. AuthProvider keeps that
   // function stable for the session's store and fetch, so it never goes stale; revisit if either becomes dynamic.
-  const [controller] = useState(() => createObservationController({ open: openObservationStream }));
+  const [controller] = useState(() => createObservationController({
+      open: openObservationStream,
+      // Out of the observation module, into its own store (AD-7 §5.2).
+      onRouteStatus: (status) => routeStatusStore.accept(status),
+    }));
   useEffect(() => {
     controller.start();
-    return () => controller.stop();
+    return () => {
+      controller.stop();
+      // An unmount, a sign-out or either flag turning off clears it too.
+      routeStatusStore.clear();
+    };
   }, [controller]);
 
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);

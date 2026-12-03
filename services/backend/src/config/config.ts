@@ -78,7 +78,7 @@ export interface Config {
   // Phase 3 D-24 synthetic observation feed (AD-1 v0.5 §3.1, §3.6). Off unless
   // OBSERVATIONS_URL is set: without it nothing polls and the stream route is
   // not registered.
-  observations: { url: string; handoff: boolean } | undefined;
+  observations: { url: string; handoff: boolean; routeStatus: boolean } | undefined;
 }
 
 export const DEFAULTS = {
@@ -221,6 +221,17 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push("OBSERVATIONS_HANDOFF=on requires DATABASE_URL: a page is acknowledged only once it is committed");
   }
 
+  // Phase 3.5-S: the route-status producer (AD-7 §5.2 "a separate server-side
+  // switch, off by default"). It needs an open observation stream to deliver on.
+  const routeStatusRaw = read("OBSERVATIONS_ROUTE_STATUS");
+  if (routeStatusRaw !== undefined && !["on", "off"].includes(routeStatusRaw)) {
+    problems.push('OBSERVATIONS_ROUTE_STATUS must be "on" or "off"');
+  }
+  const routeStatus = routeStatusRaw === "on";
+  if (routeStatus && observationsUrl === undefined) {
+    problems.push("OBSERVATIONS_ROUTE_STATUS=on requires OBSERVATIONS_URL: a status is delivered on an open stream");
+  }
+
   // Exactly one mode's settings are read and validated: `dev` never needs an
   // issuer, and `oidc` never reads the token file (contract v0.5 §1).
   let auth: DevAuthConfig | OidcAuthConfig;
@@ -293,7 +304,8 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     },
     auth,
     appOrigin,
-    observations: observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin, handoff },
+    observations:
+      observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin, handoff, routeStatus },
   });
 }
 

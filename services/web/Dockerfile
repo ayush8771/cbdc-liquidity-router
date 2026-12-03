@@ -26,6 +26,9 @@ ARG VITE_OBSERVATIONS=off
 # Phase 3.2 (contract v0.5 §1): the auth mode is chosen at build time and must match the backend's
 # AUTH_MODE. Off the oidc overlay this stays `dev`, which is v0.4 behaviour. Public, not a secret.
 ARG VITE_AUTH_MODE=dev
+# Phase 3.5-S (AD8-Q9): the harness-only T6 render hook. Off by default, so no
+# timing path is in a normal build; only e2e/p3_t6_latency.py turns it on.
+ARG VITE_T6_PROBE=off
 RUN npm run build
 
 # ---- test: `docker build --target test` ----

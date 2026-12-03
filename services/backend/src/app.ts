@@ -30,6 +30,8 @@ import { getState } from "./routes/state.js";
 import { createTransaction, getTransaction, listTransactions } from "./routes/transactions.js";
 import { STREAM_PATH } from "./observations/constants.js";
 import { observationStream } from "./observations/route.js";
+import { routeStatusProducer } from "./routeStatus/producer.js";
+import type { RouteStatusPort } from "./routeStatus/port.js";
 import type { StreamHub } from "./observations/streamHub.js";
 
 export interface AppOptions {
@@ -62,6 +64,12 @@ export interface AppOptions {
    * OBSERVATIONS_URL), the stream route is not registered, so it is 404.
    */
   observationStreams?: StreamHub;
+  /**
+   * Phase 3.5-S: the neutral route-status port (AD-7 §5.2). Without one the
+   * producer is not mounted at all and the D-24 behaviour is unchanged. This
+   * module is the only composer of both halves (AD-6 B-3).
+   */
+  routeStatusPort?: RouteStatusPort;
   /**
    * Phase 3.2 cookie sessions (contract v0.5). Without it the app keeps the
    * v0.4 development bearer check, unchanged, on every protected route.
@@ -203,9 +211,15 @@ export function createApp(options: AppOptions = {}): Express {
   const engineLimit: RequestHandler = oidc
     ? rateLimit({ limit: 10, windowMs: 60_000, inFlight: 2, securityLog: options.securityLog })
     : (_req, _res, next) => next();
+  // The route-status producer sits after authentication and before the
+  // handler (AD-7 §5.3 step 1). It changes no T-7-protected route file and
+  // can never alter, delay or fail the response.
+  const statusProducers = (kind: "transaction" | "comparison"): RequestHandler[] =>
+    options.routeStatusPort === undefined ? [] : [routeStatusProducer(options.routeStatusPort, kind)];
   app.post(
     "/api/v1/transactions",
     authenticated,
+    ...statusProducers("transaction"),
     engineLimit,
     jsonBody(),
     createTransaction(options.transactionPersistence, options.inferenceClient, logger),
@@ -226,6 +240,7 @@ export function createApp(options: AppOptions = {}): Express {
   app.post(
     "/api/v1/comparisons",
     authenticated,
+    ...statusProducers("comparison"),
     engineLimit,
     jsonBody(),
     createComparison(options.comparisons, client, logger),

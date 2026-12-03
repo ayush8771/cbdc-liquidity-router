@@ -193,7 +193,12 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
       else signal.addEventListener("abort", forward, { once: true });
       attempt.signal.addEventListener("abort", () => signal.removeEventListener("abort", forward), { once: true });
 
-      const headers: Record<string, string> = { Accept: "text/event-stream" };
+      // AD7-D7(a) explicit negotiation: this client reads 1.0 and 1.1. A
+      // server that sends 1.1 types without this header would be a fault.
+      const headers: Record<string, string> = {
+        Accept: "text/event-stream",
+        "X-Observations-Protocol-Accept": "1.0, 1.1",
+      };
       if (token && !cookieSession) headers.Authorization = `Bearer ${token}`;
       // No redirects (a credential must not follow one), no cache, and never a Last-Event-ID: no replay.
       // In dev mode no cookie is sent at all; in oidc mode the session cookie is the credential and goes
