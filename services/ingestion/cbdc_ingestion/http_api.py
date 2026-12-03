@@ -29,6 +29,25 @@ The contract this implements, exactly as AD-1 §3.1 fixes it:
   answers 200 even while the service is `starting` or `stopping`, because its
   question is whether the process lives, not whether a value exists.
 
+**`GET /v2/events`** (Phase 3.4-S3, AD-3 H-1) is the **versioned durable
+handoff**, and it exists **only** when `CBDC_INGESTION_SPOOL_DIR` is
+configured; without it the path answers `404` and this component behaves
+exactly as D-24 approved it. `/v1/latest` is untouched either way.
+
+It takes two query parameters, the only input this component accepts anywhere:
+
+- `after` — the last position the caller has **durably accepted** (AD-3 H-5).
+  Sending it **acknowledges** every entry at or below it, after which the spool
+  may discard them. `0`, or absent, acknowledges nothing.
+- `limit` — at most how many entries to return; 1 to 500, default 100.
+
+The 200 body is `protocol_version` `"2.0"`, `instance_id`, `source_id`,
+`position` (`after` and `next`) and `events`. `position.next` is the highest
+position in the page, or `after` when the page is empty, and it is what the
+caller sends back once those events are committed. A bad `after` or `limit` is
+`400 INVALID_REQUEST`. Delivery is **at-least-once with an idempotent effect**:
+a caller that crashes before acknowledging receives the same entries again.
+
 An unknown path answers 404 whatever the method, because the method of a path
 that does not exist is not worth reporting; a known path with the wrong method
 answers 405 with `Allow: GET`.
@@ -41,12 +60,17 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional, Tuple
 
+from . import SOURCE_ID
 from .service import IngestionService
 
 logger = logging.getLogger(__name__)
 
 LATEST_PATH = "/v1/latest"
+EVENTS_PATH = "/v2/events"
 HEALTH_PATH = "/healthz"
+HANDOFF_PROTOCOL_VERSION = "2.0"
+DEFAULT_LIMIT = 100
+MAX_LIMIT = 500
 JSON_CONTENT_TYPE = "application/json"
 
 # The largest refused body this endpoint reads and discards so that the client can
@@ -105,7 +129,7 @@ class IngestionHandler(BaseHTTPRequestHandler):
         if send_body:
             # HEAD carries no body to drain; every other refused method may.
             self._drain_body()
-        if path not in (LATEST_PATH, HEALTH_PATH):
+        if path not in self._known_paths():
             self._error("NOT_FOUND", send_body=send_body)
             return
         self._error("METHOD_NOT_ALLOWED", headers={"Allow": "GET"}, send_body=send_body)
@@ -126,11 +150,27 @@ class IngestionHandler(BaseHTTPRequestHandler):
         path, marker, _query = self.path.partition("?")
         return path, bool(marker)
 
+    def _known_paths(self) -> tuple:
+        """The paths that exist. `/v2/events` exists only with a spool (§3 item 2)."""
+        if getattr(self.server, "service", None) is not None and self.service.spool is not None:
+            return (LATEST_PATH, EVENTS_PATH, HEALTH_PATH)
+        return (LATEST_PATH, HEALTH_PATH)
+
     def _handle(self) -> None:
         try:
             path, has_query = self._split_target()
-            if path not in (LATEST_PATH, HEALTH_PATH):
+            if path not in self._known_paths():
                 self._error("NOT_FOUND")
+                return
+            if path == EVENTS_PATH:
+                if self._has_body():
+                    self._drain_body()
+                    self._error("INVALID_REQUEST")
+                    return
+                if not self.service.ready:
+                    self._error("NOT_READY")
+                    return
+                self._handoff()
                 return
             if has_query or self._has_body():
                 self._drain_body()
@@ -149,6 +189,48 @@ class IngestionHandler(BaseHTTPRequestHandler):
                 self._error("INTERNAL_ERROR")
             except Exception:  # noqa: BLE001 - the connection is already gone
                 pass
+
+    # ------------------------------------------------------------ the handoff
+    def _handoff(self) -> None:
+        """`GET /v2/events`: acknowledge `after`, then serve the next page."""
+        # Parsed by hand rather than with `urllib.parse`, because the boundary
+        # test forbids the whole `urllib` package: the control's point is that
+        # this component holds no HTTP client, and two decimal integers are not
+        # worth weakening it for.
+        _path, _marker, query = self.path.partition("?")
+        params: dict = {}
+        for field in query.split("&") if query else []:
+            name, sep, value = field.partition("=")
+            if not sep or name in params or name not in ("after", "limit"):
+                self._error("INVALID_REQUEST")
+                return
+            params[name] = value
+        after_raw = params.get("after", "0")
+        limit_raw = params.get("limit", str(DEFAULT_LIMIT))
+        # `int()` accepts "+1", " 1 " and "1_0"; the handoff position is a plain
+        # decimal, so anything else is refused rather than interpreted.
+        if not (after_raw.isdigit() and limit_raw.isdigit()):
+            self._error("INVALID_REQUEST")
+            return
+        after = int(after_raw)
+        limit = int(limit_raw)
+        if after < 0 or not 1 <= limit <= MAX_LIMIT:
+            self._error("INVALID_REQUEST")
+            return
+
+        spool = self.service.spool
+        # AD-3 H-5: `after` is the caller's statement that everything up to it
+        # is durably accepted, so this is where the spool may discard.
+        spool.acknowledge(after)
+        entries = spool.page(after=after, limit=limit)
+        self._json(HTTPStatus.OK, {
+            "protocol_version": HANDOFF_PROTOCOL_VERSION,
+            "instance_id": self.service.instance_id,
+            "source_id": SOURCE_ID,
+            "position": {"after": after,
+                         "next": entries[-1].position if entries else after},
+            "events": [entry.envelope for entry in entries],
+        })
 
     def _has_body(self) -> bool:
         length = self.headers.get("Content-Length")

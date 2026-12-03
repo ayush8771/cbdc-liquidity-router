@@ -14,6 +14,7 @@ provider URL setting, because the component contacts nothing (AD-1 §1, D-24).
 | `CBDC_INGESTION_SOURCES` | *(empty)* | Phase 3.3-A: registry `source_id`s to run on the **adapter** path. **Empty by default, which selects nothing** |
 | `CBDC_INGESTION_REGISTRY_PATH` | *(packaged)* | Override for `cbdc_ingestion/registry/sources.json`, for tests |
 | `CBDC_INGESTION_ALLOCATIONS_PATH` | *(packaged)* | Override for `cbdc_ingestion/registry/seed_allocations.json`, for tests |
+| `CBDC_INGESTION_SPOOL_DIR` | *(empty)* | Phase 3.4-S3: the durable handoff spool's directory. **Empty by default, which disables the spool and `GET /v2/events` entirely** (AD-3 H-1). A plain path, never a credential |
 
 The prefix matches the Phase 2 services' `CBDC_` convention. An unparsable value
 is a startup failure, not a silent default: a component that quietly ran on a
@@ -54,6 +55,14 @@ class Settings:
     sources: tuple = ()
     registry_path: str = ""
     allocations_path: str = ""
+    # Phase 3.4-S3. Empty disables the durable spool and /v2/events, which is
+    # the D-24 default (authorization §3 item 2).
+    spool_dir: str = ""
+
+    @property
+    def uses_spool(self) -> bool:
+        """Whether the durable handoff spool is configured. False by default."""
+        return bool(self.spool_dir)
 
     @property
     def uses_adapter_path(self) -> bool:
@@ -96,4 +105,5 @@ def from_environment(env=None) -> Settings:
         sources=sources,
         registry_path=(env.get("CBDC_INGESTION_REGISTRY_PATH") or "").strip(),
         allocations_path=(env.get("CBDC_INGESTION_ALLOCATIONS_PATH") or "").strip(),
+        spool_dir=(env.get("CBDC_INGESTION_SPOOL_DIR") or "").strip(),
     )

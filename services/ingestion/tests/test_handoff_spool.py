@@ -1,0 +1,285 @@
+"""Phase 3.4-S3 acceptance criteria C1 to C6: the durable handoff spool and
+`GET /v2/events` (docs/PHASE3_34S3_AUTHORIZATION.md §4).
+
+Synthetic only, host loopback inside the test, no provider and no credential.
+Every age bound runs on the injected clock; nothing waits.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from cbdc_ingestion.clock import ManualClock
+from cbdc_ingestion.http_api import EVENTS_PATH, HANDOFF_PROTOCOL_VERSION, make_server
+from cbdc_ingestion.service import IngestionService
+from cbdc_ingestion.spool import ACK_FILE, SPOOL_FILE, HandoffSpool
+
+START_MS = 1_764_000_000_000
+
+
+def envelope(event_id: str, rate: str = "1.2345") -> dict:
+    return {"event_id": event_id, "event_type": "fx_rate",
+            "payload": {"base_currency": "USD", "quote_currency": "INR",
+                        "rate": rate, "rate_type": "mid"},
+            "validation": {"status": "validated", "reasons": []}}
+
+
+def spool_at(tmp_path, clock=None, **bounds) -> HandoffSpool:
+    return HandoffSpool(str(tmp_path / "spool"), clock=clock or ManualClock(START_MS), **bounds)
+
+
+# ------------------------------------------------------------------------- C1
+
+def test_c1_entries_survive_a_restart(tmp_path):
+    first = spool_at(tmp_path)
+    positions = [first.append(envelope(f"e{i}")) for i in range(3)]
+    assert positions == [1, 2, 3]
+
+    # A new spool over the same directory: a restart, with nothing in memory.
+    reopened = spool_at(tmp_path)
+    assert [e.position for e in reopened.page()] == [1, 2, 3]
+    assert [e.event_id for e in reopened.page()] == ["e0", "e1", "e2"]
+    assert reopened.next_position == 4, "positions do not restart"
+    assert reopened.append(envelope("e3")) == 4
+
+
+def test_c1_acknowledged_entries_do_not_come_back_after_a_restart(tmp_path):
+    first = spool_at(tmp_path)
+    for i in range(4):
+        first.append(envelope(f"e{i}"))
+    assert first.acknowledge(2) == 2
+
+    reopened = spool_at(tmp_path)
+    assert [e.position for e in reopened.page()] == [3, 4]
+    assert reopened.acknowledged == 2
+
+
+# ------------------------------------------------------------------------- C2
+
+def test_c2_a_torn_trailing_record_is_discarded_and_the_rest_served(tmp_path):
+    spool = spool_at(tmp_path)
+    for i in range(3):
+        spool.append(envelope(f"e{i}"))
+
+    # A crash in the middle of an append: a line with no newline, and only part
+    # of its JSON.
+    path = tmp_path / "spool" / SPOOL_FILE
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write('{"position":4,"at_ms":1,"event_id":"e3","envel')
+
+    reopened = spool_at(tmp_path)
+    served = reopened.page()
+    assert [e.position for e in served] == [1, 2, 3], "every complete record is kept"
+    assert reopened.counters()["torn_records"] == 1
+    # The torn record was never half-served, and the file now holds only whole ones.
+    assert path.read_text(encoding="utf-8").count("\n") == 3
+    assert reopened.append(envelope("e4")) == 4
+
+
+def test_c2_a_corrupt_middle_record_is_counted_not_served(tmp_path):
+    spool = spool_at(tmp_path)
+    spool.append(envelope("e0"))
+    path = tmp_path / "spool" / SPOOL_FILE
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write('{"position":2,"at_ms":1}\n')  # no event_id, no envelope
+        handle.write(json.dumps({"position": 3, "at_ms": 1, "event_id": "e2",
+                                 "envelope": envelope("e2")}) + "\n")
+
+    reopened = spool_at(tmp_path)
+    assert [e.position for e in reopened.page()] == [1, 3]
+    assert reopened.counters()["torn_records"] == 1
+
+
+# ------------------------------------------------------------------------- C3
+
+def test_c3_the_count_bound_discards_the_oldest_and_counts_it(tmp_path):
+    spool = spool_at(tmp_path, max_entries=3)
+    for i in range(5):
+        spool.append(envelope(f"e{i}"))
+    assert [e.event_id for e in spool.page()] == ["e2", "e3", "e4"]
+    assert spool.counters()["discarded_exhausted"] == 2
+    assert spool.counters()["appended"] == 5
+    # And the loss survives a restart as a fact about the file, not a guess.
+    assert [e.event_id for e in spool_at(tmp_path, max_entries=3).page()] == ["e2", "e3", "e4"]
+
+
+def test_c3_the_byte_bound_discards_the_oldest_and_counts_it(tmp_path):
+    spool = spool_at(tmp_path, max_bytes=400)
+    for i in range(8):
+        spool.append(envelope(f"e{i}"))
+    counters = spool.counters()
+    assert counters["discarded_exhausted"] > 0
+    assert counters["occupancy_bytes"] <= 400
+    assert len(spool) == counters["occupancy"]
+
+
+def test_c3_the_age_bound_runs_on_the_injected_clock(tmp_path):
+    clock = ManualClock(START_MS)
+    spool = spool_at(tmp_path, clock=clock, max_age_ms=60_000)
+    spool.append(envelope("old"))
+    clock.advance_ms(30_000)
+    spool.append(envelope("middle"))
+    clock.advance_ms(40_000)  # "old" is now 70 s, "middle" 40 s
+
+    assert spool.sweep() == 1
+    assert [e.event_id for e in spool.page()] == ["middle"]
+    assert spool.counters()["discarded_expired"] == 1
+    # An append applies the bound too, without a separate sweep.
+    clock.advance_ms(60_000)
+    spool.append(envelope("new"))
+    assert [e.event_id for e in spool.page()] == ["new"]
+    assert spool.counters()["discarded_expired"] == 2
+
+
+# ------------------------------------------------------------------------- C4
+
+def test_c4_acknowledgement_discards_only_at_or_below_the_position(tmp_path):
+    spool = spool_at(tmp_path)
+    for i in range(5):
+        spool.append(envelope(f"e{i}"))
+
+    assert spool.acknowledge(3) == 3
+    assert [e.position for e in spool.page()] == [4, 5], "nothing above the position went"
+    assert (tmp_path / "spool" / ACK_FILE).read_text(encoding="utf-8") == "3"
+
+    # An acknowledgement that is not an advance discards nothing.
+    assert spool.acknowledge(2) == 0
+    assert spool.acknowledge(3) == 0
+    assert [e.position for e in spool.page()] == [4, 5]
+    assert spool.counters()["discarded_acknowledged"] == 3
+
+
+def test_c4_an_unacknowledged_entry_is_served_again_after_a_consumer_crash(tmp_path):
+    spool = spool_at(tmp_path)
+    for i in range(3):
+        spool.append(envelope(f"e{i}"))
+    page = spool.page()
+    assert len(page) == 3
+    # The consumer crashed before acknowledging: the same page comes back.
+    assert [e.position for e in spool.page()] == [e.position for e in page]
+
+
+# --------------------------------------------------------------------- C5, C6
+
+class Endpoint:
+    """The real HTTP endpoint on an ephemeral loopback port."""
+
+    def __init__(self, service: IngestionService) -> None:
+        self.service = service
+        self.server = make_server(service, port=0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def get(self, path: str):
+        with urllib.request.urlopen(self.base + path, timeout=5) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.service.stop()
+
+
+@pytest.fixture
+def running(tmp_path):
+    made = []
+
+    def build(spool_dir: str = ""):
+        clock = ManualClock(START_MS)
+        service = IngestionService(20261203, clock=clock, spool_dir=spool_dir).start(run_loop=False)
+        for _ in range(3):
+            clock.advance_ms(2000)
+            service.tick()
+        endpoint = Endpoint(service)
+        made.append(endpoint)
+        return endpoint
+
+    yield build
+    for endpoint in made:
+        endpoint.close()
+
+
+def test_c5_v2_is_absent_without_a_spool_and_v1_is_identical_with_one(running, tmp_path):
+    without = running()
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        without.get(EVENTS_PATH)
+    assert refused.value.code == 404
+    assert json.loads(refused.value.read())["error"]["code"] == "NOT_FOUND"
+
+    with_spool = running(str(tmp_path / "s"))
+    status, page = with_spool.get(EVENTS_PATH)
+    assert (status, page["protocol_version"]) == (200, HANDOFF_PROTOCOL_VERSION)
+
+    # D-24 preserved: the same generator, seed and ticks give the same /v1 body
+    # apart from the two fields that are diagnostic by design.
+    _s1, a = without.get("/v1/latest")
+    _s2, b = with_spool.get("/v1/latest")
+    for body in (a, b):
+        body.pop("instance_id")
+        body.pop("generated_at")
+    assert a == b
+
+
+def test_c6_the_handoff_page_paginates_acknowledges_and_refuses_bad_input(running, tmp_path):
+    endpoint = running(str(tmp_path / "s"))
+    status, first = endpoint.get(EVENTS_PATH + "?limit=2")
+    assert status == 200
+    assert len(first["events"]) == 2
+    assert first["position"] == {"after": 0, "next": 2}
+    assert first["source_id"] == "synthetic.fx"
+    assert all(event["validation"]["status"] == "validated" for event in first["events"])
+
+    # The same request again, having acknowledged nothing: the same two events.
+    _s, repeat = endpoint.get(EVENTS_PATH + "?limit=2")
+    assert [e["event_id"] for e in repeat["events"]] == [e["event_id"] for e in first["events"]]
+
+    # Acknowledging advances and discards exactly those two.
+    _s, second = endpoint.get(EVENTS_PATH + "?after=2&limit=2")
+    assert second["position"]["after"] == 2
+    assert [e["event_id"] for e in second["events"]] != [e["event_id"] for e in first["events"]]
+    assert endpoint.service.spool.counters()["discarded_acknowledged"] == 2
+
+    # Drained: an empty page reports `next` as the position asked for.
+    last = endpoint.service.spool.next_position - 1
+    _s, empty = endpoint.get(EVENTS_PATH + f"?after={last}")
+    assert empty["events"] == []
+    assert empty["position"] == {"after": last, "next": last}
+
+    for bad in ("?after=-1", "?limit=0", "?limit=501", "?after=x", "?after=1&after=2",
+                "?unknown=1", "?after=1&extra=2"):
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            endpoint.get(EVENTS_PATH + bad)
+        assert refused.value.code == 400, bad
+        assert json.loads(refused.value.read())["error"]["code"] == "INVALID_REQUEST"
+
+
+def test_c6_the_handoff_path_refuses_other_methods_and_bodies(running, tmp_path):
+    endpoint = running(str(tmp_path / "s"))
+    request = urllib.request.Request(endpoint.base + EVENTS_PATH, method="POST", data=b"{}")
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(request, timeout=5)
+    assert refused.value.code == 405
+    assert refused.value.headers["Allow"] == "GET"
+
+
+def test_the_spool_survives_a_service_restart_over_the_same_directory(tmp_path):
+    directory = str(tmp_path / "s")
+    clock = ManualClock(START_MS)
+    first = IngestionService(20261203, clock=clock, spool_dir=directory).start(run_loop=False)
+    for _ in range(2):
+        clock.advance_ms(2000)
+        first.tick()
+    spooled = [e.event_id for e in first.spool.page(limit=500)]
+    assert spooled
+    first.stop()
+
+    second = IngestionService(20261203, clock=clock, spool_dir=directory).start(run_loop=False)
+    try:
+        assert [e.event_id for e in second.spool.page(limit=500)] == spooled
+    finally:
+        second.stop()

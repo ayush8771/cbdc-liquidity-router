@@ -188,13 +188,51 @@ WRITE_NEEDLES = ("write_text", "write_bytes", "os.remove", "os.rename", "os.repl
 OPEN_FOR_WRITING = re.compile(r"""open\([^)]*["'][rwax+bt]*[wax+]""")
 
 
+# Phase 3.4-S3: `spool.py` is the ONE module authorized to write, under the
+# narrow AD-1 §3.6 [P-6] amendment (one named volume at the spool directory;
+# docs/PHASE3_34S3_AUTHORIZATION.md §2). Every other module still writes
+# nothing, and the exemption is one file name, not a relaxed rule.
+WRITE_EXEMPT = ("spool.py",)
+# The first argument of every `open(..., "w"/"a"/"x")` in the spool module.
+WRITE_TARGET = re.compile(r"open\(([^,]+),\s*.[wax]")
+
+
 def test_the_component_writes_no_file():
-    """No write, no delete, no rename, anywhere in the package."""
+    """No write, no delete, no rename, anywhere in the package but the spool."""
     for path in SOURCES:
+        if path.name in WRITE_EXEMPT:
+            continue
         code = code_only(path)
         for needle in WRITE_NEEDLES:
             assert needle not in code, f"{path.name} writes to the filesystem: {needle}"
         assert OPEN_FOR_WRITING.search(code) is None, f"{path.name} opens a file for writing"
+
+
+def test_the_spool_writes_only_inside_its_own_directory():
+    """The one authorized writer writes nowhere else.
+
+    Every path it opens, replaces or creates is built from `self.directory`, so
+    no host path, no package path and no absolute location outside the
+    configured spool directory can be written. `self.directory` itself comes
+    from `CBDC_INGESTION_SPOOL_DIR`, which is empty by default and disables the
+    spool entirely.
+    """
+    spool = next(p for p in SOURCES if p.name == "spool.py")
+    code = code_only(spool)
+    # The only two names it writes to are the two properties below, plus their
+    # ".tmp" forms; both are os.path.join(self.directory, ...).
+    assert 'os.path.join(self.directory, SPOOL_FILE)' in code
+    assert 'os.path.join(self.directory, ACK_FILE)' in code
+    for write in re.findall(WRITE_TARGET, code):
+        assert write in ("self._path", "tmp", "self._ack_path"), write
+    for replaced in re.findall(r"os\.replace\(([^)]*)\)", code):
+        assert replaced in ("tmp, self._path", "tmp, self._ack_path"), replaced
+    assert re.findall(r"os\.makedirs\(([^,)]*)", code) == ["self.directory"]
+    # And nothing else in the package constructs a spool path.
+    for path in SOURCES:
+        if path.name == "spool.py":
+            continue
+        assert "SPOOL_FILE" not in code_only(path), path.name
 
 
 def test_the_write_pattern_actually_matches_a_write():

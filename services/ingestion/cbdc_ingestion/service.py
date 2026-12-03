@@ -70,7 +70,8 @@ class IngestionService:
     def __init__(self, seed: int, *, clock: Optional[Clock] = None, case_id: str = "normal",
                  start_ms: Optional[int] = None,
                  sources: Sequence[str] = (),
-                 registry_path=None, allocations_path=None) -> None:
+                 registry_path=None, allocations_path=None,
+                 spool_dir: str = "") -> None:
         self.clock: Clock = clock or SystemClock()
         self.instance_id = str(uuid.uuid4())
         self.store = LatestStore()
@@ -83,6 +84,14 @@ class IngestionService:
         self._adapters: list = []
         self._pipelines: list = []
         self._sink = None
+        # Phase 3.4-S3: the durable handoff spool (AD-3 H-1). None unless a
+        # directory was configured, and then /v1/latest, the generator and the
+        # store behave exactly as they do today.
+        self.spool = None
+        if spool_dir:
+            from .spool import HandoffSpool
+
+            self.spool = HandoffSpool(spool_dir, clock=self.clock)
         self._state = "starting"
         self._state_lock = threading.Lock()
         self._stop = threading.Event()
@@ -190,6 +199,12 @@ class IngestionService:
                 applied += 1
             else:
                 self._log_withheld(event)
+            # AD-2 R-7: the handoff buffer holds every **validated** envelope,
+            # not only the one that became current — lateness and ordering are
+            # the consumer's to decide (AD-2 R-4, R-5). A no-op with no spool
+            # configured, which is the D-24 default.
+            if self.spool is not None and event.get("validation", {}).get("status") == "validated":
+                self.spool.append(event)
         return applied
 
     # ----------------------------------------------------------- the adapter path

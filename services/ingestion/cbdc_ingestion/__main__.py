@@ -1,8 +1,10 @@
 """Entry point: `python -m cbdc_ingestion`.
 
 Starts the seeded generator and serves AD-1 §3.1's two paths until SIGINT or
-SIGTERM, then stops the generator and closes the listener. Nothing is written to
-disk, and no outbound connection is ever opened.
+SIGTERM, then stops the generator and closes the listener. No outbound connection is ever
+opened. Nothing is written to disk **unless `CBDC_INGESTION_SPOOL_DIR` is set**,
+which enables the Phase 3.4-S3 durable handoff spool in that one directory
+(AD-3 H-1; the narrow AD-1 §3.6 amendment). Empty by default.
 """
 from __future__ import annotations
 
@@ -22,7 +24,8 @@ logger = logging.getLogger("cbdc_ingestion")
 def run(settings: Settings) -> int:
     logging.basicConfig(level=getattr(logging, settings.log_level, logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    service = IngestionService(settings.seed, case_id=settings.case_id)
+    service = IngestionService(settings.seed, case_id=settings.case_id,
+                               spool_dir=settings.spool_dir)
     server = make_server(service, host=settings.host, port=settings.port)
     stopping = threading.Event()
 
@@ -37,8 +40,9 @@ def run(settings: Settings) -> int:
 
     service.start()
     host, port = server.server_address[:2]
+    paths = "/v1/latest" if service.spool is None else "/v1/latest, /v2/events"
     logger.info("serving %s and /healthz on http://%s:%s (generator %s, source %s, synthetic only)",
-                "/v1/latest", host, port, GENERATOR_VERSION, SOURCE_ID)
+                paths, host, port, GENERATOR_VERSION, SOURCE_ID)
     try:
         server.serve_forever(poll_interval=0.2)
     finally:
