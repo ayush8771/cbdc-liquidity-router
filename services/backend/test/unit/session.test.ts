@@ -231,12 +231,15 @@ describe("session store failure fails closed (A-3)", () => {
     );
   });
 
-  it("leaves a stream open when the backstop cannot reach the store", async () => {
+  it("reports not-live when the backstop cannot reach the store, so the stream closes (AD-10 §4.3 item 9)", async () => {
     const store = fakeStore([ANALYST]);
     const auth = createSessionAuth({ store, securityLog: fakeSecurityLog().log });
     store.fail = new Error("down");
-    // Unknown, not dead: a transient fault must not tear every stream down.
-    assert.equal(await auth.isLive("a".repeat(64)), true);
+    // Cannot confirm, so not live: the stream closes within one backstop
+    // interval instead of staying open for the length of the outage. The
+    // reconnect gets 503 from the middleware, never 401, so nobody is signed
+    // out by a database fault.
+    assert.equal(await auth.isLive("a".repeat(64)), false);
   });
 });
 

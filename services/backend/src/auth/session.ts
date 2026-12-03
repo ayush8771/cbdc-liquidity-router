@@ -135,10 +135,15 @@ export interface SessionAuth {
    */
   findUser(userId: string): Promise<AuthUser | undefined>;
   /**
-   * True when the session is still usable. The stream backstop calls this; it
-   * returns false rather than throwing, and a store fault leaves the stream
-   * open until the store answers, because tearing every stream down on a
-   * transient database fault would be a worse failure than a late close.
+   * True when the session is CONFIRMED still usable. The stream backstop calls
+   * this; it returns false rather than throwing, and a store fault is also
+   * false, because AD-10 §4.3 item 9 requires a check that cannot confirm the
+   * session to close the stream, within one backstop interval.
+   *
+   * The reconnect is what distinguishes the two causes, not this call: the
+   * session middleware answers 503 while the store is unreadable and 401 only
+   * for a session that is genuinely gone, so a database outage never signs
+   * anyone out — the D-24 client retries a 503 with backoff.
    */
   isLive(sessionIdSha256: string): Promise<boolean>;
 }
@@ -271,9 +276,12 @@ export function createSessionAuth(options: SessionAuthOptions): SessionAuth {
       try {
         row = await store.load(sessionIdSha256);
       } catch {
-        // Unknown, not dead: a transient store fault must not tear down every
-        // open stream. The next backstop tick asks again.
-        return true;
+        // Cannot confirm, so not live (AD-10 §4.3 item 9). An open stream is
+        // closed within one backstop interval rather than kept open for the
+        // length of an outage. Confidentiality over availability here: the
+        // client reconnects at once and gets 503, never 401, so it retries
+        // with backoff and the session survives the outage.
+        return false;
       }
       return row !== undefined && !expired(row, now());
     },

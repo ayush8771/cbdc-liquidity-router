@@ -188,19 +188,30 @@ def read_secret_needles(secrets_dir: str | None) -> list[str]:
     if not secrets_dir:
         return []
     needles = []
-    for name in ("database_url", "oidc_client_secret", "keycloak_admin_password",
+    missing = []
+    # database_url_app is the one the BACKEND actually connects with (AD-11 Part A: the
+    # application runs as cbdc_app, not the owner), so leaving it out would have meant the
+    # live credential was the only one never searched for.
+    for name in ("database_url", "database_url_app", "oidc_client_secret", "keycloak_admin_password",
                  "db_app_password", "db_retention_password", "db_seed_password"):
         path = Path(secrets_dir) / name
         if not path.is_file():
+            missing.append(name)
             continue
         value = path.read_text(encoding="utf-8").rstrip("\r\n")
-        if name == "database_url":
+        if name.startswith("database_url"):
             # The URL itself is not the secret; the password inside it is.
             m = re.search(r"://[^:/@]+:([^@]+)@", value)
             if m:
                 needles.append(m.group(1))
+            else:
+                missing.append(f"{name} (no password in the URL)")
             continue
         needles.append(value)
+    # A silent skip would make every search below pass over an empty list, so the check that
+    # proves AD10-D9 would report success having looked for nothing.
+    if missing:
+        raise ValueError("secret files missing or unreadable: " + ", ".join(missing))
     return [n for n in needles if len(n) >= 16]
 
 
@@ -218,7 +229,13 @@ def main(argv=None) -> int:
     try:
         needles = read_needles(args.tokens_file, args.env_file) + read_secret_needles(args.secrets_dir)
     except (OSError, ValueError, KeyError, TypeError) as e:
-        print(f"cannot read the tokens or env file ({type(e).__name__})", file=sys.stderr)
+        print(f"cannot read the tokens or env file ({type(e).__name__}: {e})", file=sys.stderr)
+        return 2
+    # Every search below is "does this value appear anywhere"; with no needles they all pass
+    # having looked for nothing, which would make the AD10-D9 result meaningless.
+    if not needles:
+        print("no secret values to search for: the tokens, env or secrets files yielded none",
+              file=sys.stderr)
         return 2
     by_service = project_containers(args.project)
     r = Report()
@@ -230,6 +247,8 @@ def main(argv=None) -> int:
     r.check("a write to the mounted token file fails", lambda: check_token_file_not_writable(by_service["backend"]["Id"]))
     r.check("no container restarted", lambda: check_no_restart_loops(by_service))
     # AD10-D9 (D-27 R4, C3): the two places a secret would leak if it were passed as a value.
+    # The count is printed so a run that searched for too few values is visible in the log.
+    r.check(f"{len(needles)} secret values were collected to search for", lambda: f"{len(needles)} values")
     r.check("no secret value in any container's environment", lambda: check_no_secrets_in_inspect(by_service, needles))
     r.check("no secret value in any image's history", lambda: check_no_secrets_in_image_history(by_service, needles))
     for name, c in sorted(by_service.items()):

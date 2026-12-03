@@ -92,6 +92,7 @@ function harness(
     users?: typeof ANALYST[];
     now?: () => number;
     config?: Partial<OidcAuthConfig>;
+    maxFlows?: number;
   } = {},
 ): Harness {
   const store = fakeStore(overrides.users ?? [ANALYST]);
@@ -104,6 +105,7 @@ function harness(
     securityLog: security.log,
     logger: silentLogger,
     now: overrides.now,
+    maxFlows: overrides.maxFlows,
     // A real Configuration built from fixed metadata, so the authorization URL
     // is built by the library exactly as in production. No network: discovery
     // is replaced, and `exchange` replaces the only other call that would make
@@ -205,6 +207,26 @@ describe("login start (O-1)", () => {
     assert.ok(given.pkceCodeVerifier);
     assert.equal(given.expectedState, new URL(location).searchParams.get("state"));
     assert.equal(given.expectedNonce, new URL(location).searchParams.get("nonce"));
+  });
+
+  it("at the in-flight cap refuses the new attempt and keeps the existing ones usable", async () => {
+    const h = harness({ maxFlows: 2 });
+    const first = await h.startLogin();
+    await h.startLogin();
+
+    // The cap is reached: a further start is refused with a 503 carrying
+    // Retry-After, rather than silently evicting someone else's attempt.
+    await assert.rejects(
+      h.startLogin(),
+      (error: unknown) =>
+        error instanceof ApiError && error.status === 503 && error.headers?.["Retry-After"] === "5",
+    );
+    assert.ok(h.security.events.some((e) => e.action === "rate_limited" && e.outcome === "refused"));
+
+    // The decisive part: the FIRST attempt, which the old eviction would have
+    // dropped as the oldest, still completes. A flood denies only itself.
+    const done = await h.callback({ cookie: asCookie(first.flowCookie) });
+    assert.equal(done.status, 302);
   });
 });
 

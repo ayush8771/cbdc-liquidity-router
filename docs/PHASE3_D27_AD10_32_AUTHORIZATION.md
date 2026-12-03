@@ -298,6 +298,32 @@ surface of six workflows including a **gate** workflow, so it is **left to the o
 done here.
 
 
+### 7.7 Review findings fixed, 3 December 2026
+
+A read-only review of the 3.2 diff against D-27, AD-10, AD-11 and contract v0.5 raised four items.
+All four are addressed; none needed a contract change, a migration or a new error code.
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | **An open SSE stream survived a session-store outage indefinitely**, contradicting AD-10 §4.3 item 9, which requires a check that *cannot confirm* the session to close the stream within one backstop interval. `isLive` returned `true` on a store fault and the hub's rejection handler kept the stream open. | **Fixed in the code, not the record.** `src/auth/session.ts` `isLive` now returns **false** when the store cannot be read, and `src/observations/streamHub.ts` closes the stream when the hook rejects. An unconfirmable stream now closes within one 15 s heartbeat. The two causes are still distinguished where it matters — on the **reconnect**: the session middleware answers **503 + `Retry-After`** while the store is unreadable and **401** only for a session that is genuinely gone, so a database outage closes streams but signs nobody out; the D-24 client already treats 503 as recoverable (`observationController.ts:241`) and 401 as permanent. Confidentiality over availability, which is what AD-10 chose. |
+| 2 | **The X-1 secret scan never searched for `database_url_app`** — the credential the backend now actually connects with — and degraded to **zero needles while still reporting success** when the secrets directory was absent or a file was missing. | **Fixed.** `e2e/stack-security.py` adds `database_url_app` (password extracted from the URL, as for `database_url`), raises `ValueError` naming any missing file instead of skipping it silently, refuses to run with an empty needle list, and prints the needle count as its own check row so a run that searched for too few values is visible. Verified directly: no directory → `[]` (the legitimate Phase 2 case), full directory → **7** needles, one file removed → `ValueError: secret files missing or unreadable: db_seed_password`. |
+| 3 | **A login flood evicted other users' in-flight logins.** At `MAX_FLOWS = 500` the cap dropped the **oldest** attempt — a live one, belonging to someone still at the provider's form, whose callback was then refused as `login_refused_state`. ~600 attempts fit inside `FLOW_TTL_MS` at the approved 60 r/m, and the NAT-shared bucket let one client do it to everyone. | **Fixed, fail closed.** Nothing is evicted: at the cap the **new** attempt is refused, so a flood denies only itself. The cap is also raised to 5000, which the approved edge throttle cannot reach within one TTL, so the refusal path is a backstop rather than a working limit. The refusal is **503 + `Retry-After: 5`** — the only non-302 the contract documents for `/auth/login` — and is recorded as a `rate_limited` security event, an action the existing CHECK constraint already allows, so there is no migration and no new error code. The reused `IDP_UNAVAILABLE` code is imprecise about the cause; the true cause is in the security event and the server log, and a dedicated code would need the §4.5 contract revision. |
+| 4 | **Sign-out does not end the provider's session**, so the next sign-in is silent. | **Documented as an accepted limitation**, AD-10 §4.3 item 13 — no redesign. The code matches contract v0.5 §3, which defines logout as local-only; the gap was that nothing said so. What sign-out does guarantee is unchanged: the row is gone, so every request and every open stream of that session stops at once. Closing it needs a stored `id_token`, a redirect through `end_session_endpoint` and a contract revision, so it stays out of 3.2 and is named for Gate 4's external review. |
+
+**Tests, focused on the changed code** (Node 20.20.2 in Docker; no suite was rerun in full):
+`npx tsc -p tsconfig.json --noEmit` clean, and `node --import tsx --test` over
+`session.test.ts`, `streamRevocation.test.ts`, `oidc.test.ts`, `appOidc.test.ts` and
+`requestGuards.test.ts` → **101 tests, 101 pass, 0 fail**. Two existing assertions were inverted to
+match AD-10 §4.3 item 9 (they previously asserted the stream stayed open) and one test was added for
+the in-flight cap, which also asserts that the **first** attempt still completes — the one the old
+eviction would have dropped.
+
+**Not changed:** the `e2e/stack-security.py` secret scan is still not exercised in CI, because
+`phase2-stack.yml` passes no `--secrets-dir`; the equivalent X-1 assertion runs in
+`phase3-oidc-smoke.yml` over every file in the directory. Wiring the Phase 3.2 overlay into
+`phase2-stack` is a separate change and is not made here.
+
+
 ## 8. Sign-off
 
 - [x] Project owner (Ayush), 2 December 2026, under D-26: no independent human review.

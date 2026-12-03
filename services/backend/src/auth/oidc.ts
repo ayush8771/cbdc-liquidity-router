@@ -38,7 +38,14 @@ export const FLOW_COOKIE = "cbdc_login";
 /** A login attempt must be completed within this long. */
 export const FLOW_TTL_MS = 10 * 60 * 1000;
 /** shortcut: in-process flow store, so a restart invalidates in-flight logins (the user simply signs in again). Upgrade to a table if the backend is ever run as more than one process. */
-const MAX_FLOWS = 500;
+//
+// Sized so the approved edge throttle cannot reach it: 60 r/m (AD-10 §5.3.1) over the 10-minute
+// FLOW_TTL_MS is at most ~600 live attempts, and a flow is a few hundred bytes. At 500 a flood
+// could reach the cap, and the cap used to evict the OLDEST attempt — which is a live one
+// belonging to someone still at the provider's login form, whose callback was then refused.
+// Nothing is evicted any more: at the cap a NEW attempt is refused instead (fail closed), so one
+// client can never displace another's login.
+const MAX_FLOWS = 5000;
 
 interface Flow {
   state: string;
@@ -68,6 +75,8 @@ export interface OidcAuthOptions {
     checks: client.AuthorizationCodeGrantChecks,
   ) => Promise<{ claims(): client.IDToken | undefined }>;
   now?: () => number;
+  /** Injectable for tests only; production uses MAX_FLOWS. */
+  maxFlows?: number;
 }
 
 export interface OidcAuth {
@@ -86,6 +95,7 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
   const securityLog = neverThrows(options.securityLog);
   const now = options.now ?? (() => Date.now());
   const flows = new Map<string, Flow>();
+  const maxFlows = options.maxFlows ?? MAX_FLOWS;
 
   // Discovery is lazy and cached, so the backend starts even when the IdP is
   // down, exactly as it starts with the database down. A failed discovery is
@@ -154,11 +164,28 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
         const flowId = randomBytes(32).toString("base64url");
 
         dropExpiredFlows();
-        // A flood of login starts must not grow without bound; the oldest
-        // in-flight attempt is dropped first.
-        if (flows.size >= MAX_FLOWS) {
-          const oldest = flows.keys().next();
-          if (!oldest.done) flows.delete(oldest.value);
+        // A flood of login starts must not grow without bound, and must not
+        // cost anyone else their login: this refuses the NEW attempt rather
+        // than evicting an existing one, so a flood denies only itself.
+        if (flows.size >= maxFlows) {
+          securityLog({
+            action: "rate_limited",
+            outcome: "refused",
+            requestId: req.requestId,
+            detail: "too many login attempts in flight",
+          });
+          logger.warn("login refused: the in-flight attempt limit is reached", {
+            requestId: req.requestId,
+            inFlight: flows.size,
+          });
+          // 503 with Retry-After: the one non-302 the contract documents for
+          // this endpoint, and the condition is temporary and server-side.
+          next(
+            new ApiError(503, "IDP_UNAVAILABLE", "The identity provider is unavailable. Try again shortly.", {}, {
+              "Retry-After": "5",
+            }),
+          );
+          return;
         }
         flows.set(flowId, { state, nonce, pkceCodeVerifier, createdAt: now() });
 

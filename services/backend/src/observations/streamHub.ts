@@ -285,7 +285,11 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
             if (!live && !this.closed) this.close("session_ended", true);
           },
           () => {
-            // Unknown, not dead: a transient fault must not tear down streams.
+            // A rejected check is also a check that cannot confirm the session,
+            // so it closes the stream too (AD-10 §4.3 item 9). createSessionAuth
+            // already answers false rather than rejecting; this covers any other
+            // implementation of the hook.
+            if (!this.closed) this.close("session_ended", true);
           },
         );
       }, heartbeatMs);

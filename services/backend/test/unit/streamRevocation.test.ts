@@ -138,7 +138,7 @@ describe("the heartbeat backstop (S-3)", () => {
     assert.ok(!kept.destroyed);
   });
 
-  it("keeps the stream open when the backstop throws", async () => {
+  it("closes the stream when the backstop throws, within one heartbeat (AD-10 §4.3 item 9)", async () => {
     const { hub: h, clock } = hub({
       verifySession: async () => {
         throw new Error("store down");
@@ -147,9 +147,11 @@ describe("the heartbeat backstop (S-3)", () => {
     const sink = open(h, "u-analyst-1", SESSION_A);
     clock.advance(15000);
     await new Promise((resolve) => setImmediate(resolve));
-    // Unknown, not dead: a transient fault must not tear every stream down.
-    assert.ok(!sink.destroyed);
-    assert.equal(h.stats().total, 1);
+    // A rejected check cannot confirm the session, so the stream closes rather
+    // than staying open for the length of the outage. The client reconnects and
+    // the middleware answers 503, never 401.
+    assert.ok(sink.destroyed);
+    assert.equal(h.stats().total, 0);
   });
 
   it("never asks about a dev-mode stream, which has no session", async () => {
