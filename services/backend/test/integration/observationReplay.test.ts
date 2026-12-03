@@ -11,11 +11,18 @@
 // A5   the injected clock is not a source of envelope timestamps
 // A6   watermark stall detected and counted
 // A8   replay order and current-value order are separate
+// A7   replay load does not affect routing or Phase 2 records
 // plus cursor concurrency: FOR UPDATE NOWAIT and the compare-and-set
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { PrismaClient } from "@prisma/client";
+import { createApp } from "../../src/app.js";
+import type { DevUser } from "../../src/config/devTokens.js";
+import { createInferenceClient, type InferenceRequest, type JsonObject } from "../../src/inferenceClient/client.js";
+import { newToken, sha256Hex } from "../helpers/devTokens.js";
+import { silentLogger, startServer } from "../helpers/server.js";
 import {
   createReplayReader,
   persistEvent,
@@ -328,5 +335,123 @@ describe("Phase 3.4-S1 gap-safe replay", { skip: DATABASE_URL === undefined ? "D
       "a second advance from the same expected value is refused, so the cursor cannot move backwards",
     );
     assert.equal(r.counters().cursorConflicts, 1);
+  });
+});
+
+// ------------------------------------------------------------------------ A7
+// AD-6 non-interference T-1, T-2 (AD-3 H-7) for the *replay* path. The S1
+// suite above covered the reader's own behaviour; the ten tests it ran did not
+// include A7, whose focused coverage this block adds. The in-memory D-24 path's
+// T-1/T-2 are tested in test/unit/observationIsolation.test.ts; replay load is
+// a different load, so it gets its own check.
+describe("A7: replay load does not affect routing or Phase 2 records (AD-6 T-1, T-2)", {
+  skip: DATABASE_URL === undefined ? "DATABASE_URL unset" : false,
+}, () => {
+  const token = newToken();
+  const users: DevUser[] = [
+    { userId: "u-analyst-a7", email: "analyst@example.test", role: "analyst", tokenSha256: sha256Hex(token) },
+  ];
+  const STATE_PATH = "/api/v1/state?corridor=GBR-%3EPHL&mode=historicalReplay&date=2024-06-14";
+  let prisma: PrismaClient;
+  let db: TxRunner;
+
+  before(async () => {
+    prisma = new PrismaClient({ datasources: { db: { url: DATABASE_URL! } } });
+    db = prisma as unknown as TxRunner;
+    await prisma.$connect();
+    await prisma.$executeRawUnsafe(`DELETE FROM "ObservationEvent"`);
+    await prisma.$executeRawUnsafe(`DELETE FROM "ObservationConsumerPosition"`);
+  });
+
+  after(async () => {
+    await prisma.$disconnect();
+  });
+
+  function stateFixture(): JsonObject {
+    const url = new URL("../../../../contracts/fixtures/inference/state/200_replay_gbr_phl.json", import.meta.url);
+    const parsed = JSON.parse(readFileSync(url, "utf8")) as { response: { body: JsonObject } };
+    return parsed.response.body;
+  }
+
+  /** Phase 2 record state: the row counts no observation write may touch. */
+  async function phase2Snapshot(): Promise<Record<string, number>> {
+    return {
+      transactionRequest: await prisma.transactionRequest.count(),
+      routingDecision: await prisma.routingDecision.count(),
+      allocation: await prisma.allocation.count(),
+      comparison: await prisma.comparison.count(),
+      explanation: await prisma.explanation.count(),
+      auditLog: await prisma.auditLog.count(),
+      user: await prisma.user.count(),
+    };
+  }
+
+  async function routingStack() {
+    const calls: InferenceRequest[] = [];
+    const body = stateFixture();
+    const client = createInferenceClient(
+      { url: "http://inference.invalid", mode: "mock", timeoutMs: 1000 },
+      {
+        logger: silentLogger,
+        mockHandler: (request) => {
+          calls.push(request as InferenceRequest);
+          return request.path === "/v1/state" ? { status: 200, body } : undefined;
+        },
+      },
+    );
+    const server = await startServer(createApp({ logger: silentLogger, users, inferenceClient: client }));
+    const get = async () => {
+      const r = await fetch(server.baseUrl + STATE_PATH, { headers: { Authorization: `Bearer ${token}` } });
+      return { status: r.status, body: await r.text() };
+    };
+    return { calls, get, close: server.close };
+  }
+
+  it("routing responses, inference requests and Phase 2 row counts are identical with replay load running", async () => {
+    const stack = await routingStack();
+    try {
+      const baseline = await stack.get();
+      assert.equal(baseline.status, 200);
+      const baselineCalls = stack.calls.length;
+      const before2 = await phase2Snapshot();
+
+      // Replay load: 200 persisted events and repeated reader passes, running
+      // while the routing-side requests are in flight.
+      const reader = createReplayReader(db, { consumerId: "a7" });
+      await reader.register();
+      let stop = false;
+      const load = (async () => {
+        let delivered = 0;
+        while (!stop) {
+          for (let i = 0; i < 20; i += 1) await persistEvent(db, event("GBP/PHP"));
+          const pass = await reader.read();
+          if (pass.kind === "delivered") {
+            delivered += pass.rows.length;
+            await reader.commitPosition(pass.position, pass.nextPosition);
+          }
+        }
+        return delivered;
+      })();
+
+      const under: Array<{ status: number; body: string }> = [];
+      for (let i = 0; i < 10; i += 1) under.push(await stack.get());
+      stop = true;
+      const delivered = await load;
+
+      assert.ok(delivered > 0, "the replay load really did deliver rows");
+      for (const r of under) {
+        assert.equal(r.status, baseline.status);
+        assert.equal(r.body, baseline.body, "routing response unchanged under replay load (T-1)");
+      }
+      // requestId is a fresh random id per HTTP request; everything else must match.
+      const strip = (c: InferenceRequest[]) => c.map(({ requestId: _id, ...rest }) => rest);
+      const first = strip(stack.calls.slice(0, baselineCalls));
+      for (let i = baselineCalls; i < stack.calls.length; i += baselineCalls) {
+        assert.deepEqual(strip(stack.calls.slice(i, i + baselineCalls)), first, "same inference requests (T-1)");
+      }
+      assert.deepEqual(await phase2Snapshot(), before2, "no Phase 2 record changed (T-2, AD-3 H-6)");
+    } finally {
+      await stack.close();
+    }
   });
 });

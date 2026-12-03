@@ -346,7 +346,13 @@ the approval and the AD-2/AD-11 revisions, the migration and reader, the accepta
 | Acceptance tests | `services/backend/test/integration/observationReplay.test.ts` |
 | Drift and boundary guards extended | `test/unit/migration.test.ts`, `test/unit/observationIsolation.test.ts` |
 
-**Measured:** all **ten** acceptance tests pass against **PostgreSQL 18.6**, and the whole
+**Measured (corrected 3 December 2026):** the first record claimed "all ten acceptance tests
+pass". That count was the nine tests A1, A1b, A2, A3, A3b, A4, A5, A6, A8 plus a cursor-concurrency
+test — **A7 had no focused test**. A7 is now written as a focused test of the *replay* path
+(`test/integration/observationReplay.test.ts`, the "A7" describe block): routing-side responses,
+the inference requests behind them and the Phase 2 row counts are identical while a replay load
+of persisted events and reader passes runs. **All ten acceptance criteria, A1 to A8, plus cursor
+concurrency — 11 tests — now pass** against **PostgreSQL 18.6**, and the whole
 backend suite is **2143 passed, 0 failed, 0 skipped** with `DATABASE_URL` set to a throwaway
 database (created and removed for the run; the project's dev stack was not used). `npm run
 typecheck` is clean. No Python suite was run: no Python changed.
