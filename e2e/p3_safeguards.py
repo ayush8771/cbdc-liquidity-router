@@ -6,7 +6,9 @@
       container are hashed, a real observation soak runs (p3_stream_probe phases soak and faults, on a disposable stack), and both are hashed again.
   T-7 "Contract fixtures, decision_id vectors and the Phase 1 and 2 suites pass unmodified."
       Protected paths are compared with the approved Phase 2 baseline (the merge commit of PR #14, the integrated Phase 2). Modifying, deleting
-      or renaming a baseline file there fails. Adding a file there fails unless it is in AUTHORIZED_ADDITIONS. The suites themselves are run by CI.
+      or renaming a baseline file there fails. Adding a file there fails unless it is in AUTHORIZED_ADDITIONS, and modifying one
+      fails unless it is in AUTHORIZED_MODIFICATIONS; both are exact paths, each with its approving decision, and both are recorded
+      in docs/PHASE3_T7_EXCEPTION.md. The suites themselves are run by CI.
   T-8 "Text check on the UI and status documents for the forbidden phrases." (AD-6 section 6, D-15; scope 1.3 and 6)
 
 Approved text versus choices made here (confirmed against AD-6 v0.2, scope v1.4, AD-1 v0.5; recorded for Stage 7 CI):
@@ -45,20 +47,44 @@ PROTECTED = ("src/", "data/", "outputs/", "tests/", "contracts/fixtures/", "cont
              "requirements.txt", "requirements-lock.txt")
 PROTECTED_ROOT_PY = re.compile(r"^[^/]+\.py$")  # the Phase 1 run_*.py and analysis scripts at the repository root
 # Phase 3 additions inside protected paths that an approved document authorizes. Anything else added there is a violation.
-AUTHORIZED_ADDITIONS = {"contracts/test-vectors/event_payload_hash.v1.json"}  # AD-4 section 10 payload hash vectors
+# EXACT paths only: no prefix, no glob, no directory. A test enforces that.
+AUTHORIZED_ADDITIONS = {
+    "contracts/test-vectors/event_payload_hash.v1.json": "AD-4 section 10 payload hash vectors",
+    # D-27 section 7 (the contract-checker row): three fixtures captured from the live OIDC run, for the
+    # GET /api/v1/auth/login, GET /api/v1/auth/callback and POST /api/v1/auth/logout operations that the
+    # approved contract v0.5 section 3 defines. Recorded in docs/PHASE3_T7_EXCEPTION.md.
+    "contracts/fixtures/app/auth/204_logout.json": "D-27 section 7; contract v0.5 section 3",
+    "contracts/fixtures/app/auth/302_callback_signed_in.json": "D-27 section 7; contract v0.5 section 3",
+    "contracts/fixtures/app/auth/302_login_redirect.json": "D-27 section 7; contract v0.5 section 3",
+}
+# Phase 3 MODIFICATIONS of protected files that an approved document authorizes, path by path, with the
+# reference. Nothing else may be modified, and a deletion or a rename is never authorized here.
+# Recorded, with the verified content of each diff, in docs/PHASE3_T7_EXCEPTION.md.
+AUTHORIZED_MODIFICATIONS = {
+    "services/backend/src/routes/auth.ts": "D-28 section 3 table: authMe takes the active mode; no dev default",
+    "services/backend/src/routes/health.ts": "D-28 section 3 table: healthCheck takes the active mode",
+    "contracts/openapi/app.v1.yaml": "D-28 section 3 table (authMode enum) and D-27 section 7 with contract v0.5 section 3 (the three auth operations, DRAFT)",
+}
 
 
 def is_protected(path: str) -> bool:
     return path.startswith(PROTECTED) or bool(PROTECTED_ROOT_PY.match(path))
 
 
-def protected_problems(changes: list, allowed=AUTHORIZED_ADDITIONS) -> list:
-    """`changes` is [(status, path)] against the baseline, status one of A, M, D, R, T, U (untracked counts as A)."""
+def protected_problems(changes: list, allowed=AUTHORIZED_ADDITIONS, modified=AUTHORIZED_MODIFICATIONS) -> list:
+    """`changes` is [(status, path)] against the baseline, status one of A, M, D, R, T, U (untracked counts as A).
+
+    Two separate allowlists, both EXACT paths: `allowed` names files an approved document authorizes
+    ADDING, `modified` names files it authorizes MODIFYING. Neither permits the other's status, and
+    neither permits a deletion, a rename or a type change -- those are always violations.
+    """
     out = []
     for status, path in changes:
         if not is_protected(path):
             continue
         if status == "A" and path in allowed:
+            continue
+        if status == "M" and path in modified:
             continue
         out.append(f"{path}: {'added, not authorized' if status == 'A' else {'M': 'modified', 'D': 'deleted'}.get(status, 'changed (' + status + ')')}")
     return out
@@ -197,7 +223,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "protected":
         ch = changes_since(args.baseline)
-        return report("T-7", protected_problems(ch), f"{len(ch)} changes since {args.baseline}; none in a protected path except authorized additions")
+        return report("T-7", protected_problems(ch), f"{len(ch)} changes since {args.baseline}; none in a protected path except the authorized additions and modifications of docs/PHASE3_T7_EXCEPTION.md")
     if args.cmd == "text":
         try:
             files = text_files()

@@ -1,6 +1,7 @@
 """Tests for e2e/p3_safeguards.py (AD-6 T-6, T-7, T-8): each guard passes a clean case and is shown to catch a violation.
 Run: pytest infra/scripts/tests/test_p3_safeguards.py
 """
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -36,6 +37,47 @@ def test_authorized_and_unprotected_changes_pass(status, path):
 def test_an_addition_is_authorized_only_by_name():
     assert sg.protected_problems([("A", "contracts/test-vectors/other.json")])
     assert sg.protected_problems([("M", "contracts/test-vectors/event_payload_hash.v1.json")])  # the authorized file must not be altered either
+
+
+# --- the Phase 3.2 modification allowlist (docs/PHASE3_T7_EXCEPTION.md) -------------------------------------------
+
+@pytest.mark.parametrize("path", sorted(sg.AUTHORIZED_MODIFICATIONS))
+def test_each_authorized_modification_passes_as_a_modification_only(path):
+    """The exception is narrow in BOTH directions: modifying is allowed, nothing else is."""
+    assert sg.protected_problems([("M", path)]) == []
+    assert sg.protected_problems([("D", path)]), f"deleting {path} must still fail"
+    assert sg.protected_problems([("A", path)]), f"adding {path} must still fail"
+    assert sg.protected_problems([("T", path)]), f"a type change of {path} must still fail"
+
+
+def test_the_modification_allowlist_is_exactly_the_three_authorized_phase32_files():
+    assert set(sg.AUTHORIZED_MODIFICATIONS) == {
+        "services/backend/src/routes/auth.ts",
+        "services/backend/src/routes/health.ts",
+        "contracts/openapi/app.v1.yaml",
+    }
+    # Every entry carries its approving decision, and the record exists.
+    for path, reference in sg.AUTHORIZED_MODIFICATIONS.items():
+        assert re.search(r"D-2[78]", reference), f"{path}: no decision reference"
+    for path, reference in sg.AUTHORIZED_ADDITIONS.items():
+        assert reference.strip(), f"{path}: no reference"
+    assert (REPO / "docs" / "PHASE3_T7_EXCEPTION.md").is_file()
+
+
+@pytest.mark.parametrize("entries", [sg.AUTHORIZED_ADDITIONS, sg.AUTHORIZED_MODIFICATIONS])
+def test_neither_allowlist_can_whitelist_a_directory_or_a_pattern(entries):
+    """A prefix or a glob would silently widen the exception; exact file paths only."""
+    for path in entries:
+        assert not path.endswith("/"), path
+        assert not any(c in path for c in "*?[]"), path
+        assert sg.is_protected(path), f"{path} is not even in a protected path"
+
+
+def test_a_neighbour_of_an_authorized_file_is_still_protected():
+    assert sg.protected_problems([("M", "services/backend/src/routes/auth2.ts")])
+    assert sg.protected_problems([("M", "services/backend/src/routes/health.tsx")])
+    assert sg.protected_problems([("M", "contracts/openapi/engine.v1.yaml")])
+    assert sg.protected_problems([("A", "contracts/fixtures/app/auth/500_other.json")])
 
 
 def git(cwd, *a):
