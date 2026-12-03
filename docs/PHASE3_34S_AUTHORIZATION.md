@@ -261,10 +261,13 @@ Two independent bounds, and the implementation keeps them apart:
 
 **Expiry semantics, durable and clock-testable.** A row's age is `now() − inserted_at`, where
 `inserted_at` is the **acceptance** time in the row, and `now()` is the reader's **injected
-clock** (AD-2 §5.4). A pass is **`outside_window`** when any undelivered row above the
-consumer's position has `inserted_at < now() − 24 h`; the consumer is told so and resyncs from
-current state, and **its position is not advanced**. A consumer inside the window receives every
-undelivered row.
+clock** (AD-2 §5.4). A pass is **`outside_window`** on either of two triggers, both read from
+stored values: (a) an undelivered row above the consumer's position has
+`inserted_at < now() − 24 h`, or (b) the position row's own `updated_at` is itself older than
+24 h. Trigger (b) is not redundant — it is the case that survives **retention having deleted the
+rows**, where (a) would find nothing and wrongly report the consumer caught up. On either
+trigger the consumer is told so and resyncs from current state, and **its position is not
+advanced**. A consumer inside the window receives every undelivered row.
 
 **Rows between the window and retention still exist and are still not replayed.** Being inside
 retention is not a replay entitlement: the guarantee is the window. That is deliberate, so the
@@ -286,14 +289,21 @@ delivery, so a slow consumer never pins `xmin` and never stalls its own replay.
 
 **Cursor advancement is guarded twice:**
 
-1. **A session-level advisory lock** per `consumer_id` is held across the whole pass
-   (`pg_try_advisory_lock`). A second concurrent pass for the same consumer does **not** read a
-   window: it returns `busy` and does nothing. This is a session lock, not a row lock held in an
-   open transaction, for the reason above.
+1. **`SELECT … FOR UPDATE NOWAIT` on the position row inside the read transaction.** A second
+   concurrent pass for the same consumer does not read a window: it returns `busy`. This guard
+   covers the read only — it is released when the read transaction commits, before delivery,
+   because holding a transaction open across delivery would pin `xmin` and stall the reader's own
+   replay. **A session-level advisory lock is deliberately not used:** the client pools
+   connections, so a session lock taken in one query is not reliably held by the next.
 2. **A compare-and-set on the position row:** `UPDATE … SET position_xid = $new WHERE
    consumer_id = $id AND position_xid = $expected`. Zero rows updated means another pass moved
-   it; the pass reports the conflict and does **not** retry or force the value, so the cursor can
-   never move backwards or skip a window.
+   it; the pass reports the conflict and does **not** retry or force the value. **This is the
+   guard that carries the correctness**: the cursor can never move backwards or skip a window.
+
+**What this permits, stated rather than hidden:** two passes whose reads do not overlap in time
+can deliver the same window twice, and exactly one of them advances the cursor. That is
+at-least-once delivery with an idempotent effect (§10.4), which is the approved semantics, not a
+defect.
 
 Two consumers with different `consumer_id`s are fully independent and replay concurrently.
 
@@ -320,3 +330,45 @@ a window and persisting the position redelivers that window; **A3b** asserts it.
 genuinely exactly-once case is an in-database consumer that advances the position in its own
 transaction, and this slice does not ship one. AD-2 R-9's "exactly once" and AD-11 §4's wording
 are revised to match (§5 row 4), and §4's test wording above is corrected in the same sense.
+
+---
+
+## 11. Implementation record (3 December 2026)
+
+**Implemented on `feature/phase3-target-b` and complete for this sub-slice.** Commits:
+the approval and the AD-2/AD-11 revisions, the migration and reader, the acceptance tests.
+
+| What | Where |
+|---|---|
+| Bounded P-2 migration | `services/backend/prisma/migrations/20261203120000_phase34s1_observation_replay/migration.sql` |
+| Schema models (`xid8` as `Unsupported`, raw SQL only) | `services/backend/prisma/schema.prisma` |
+| Persistence and replay reader | `services/backend/src/observations/replayStore.ts` |
+| Acceptance tests | `services/backend/test/integration/observationReplay.test.ts` |
+| Drift and boundary guards extended | `test/unit/migration.test.ts`, `test/unit/observationIsolation.test.ts` |
+
+**Measured:** all **ten** acceptance tests pass against **PostgreSQL 18.6**, and the whole
+backend suite is **2143 passed, 0 failed, 0 skipped** with `DATABASE_URL` set to a throwaway
+database (created and removed for the run; the project's dev stack was not used). `npm run
+typecheck` is clean. No Python suite was run: no Python changed.
+
+**Two design claims were corrected by the implementation**, and §10.1 and §10.2 carry the
+corrected text:
+
+1. **`outside_window` needs a second trigger.** The row-age trigger alone reports a consumer
+   "caught up" once retention has **deleted** the rows it never received. The position row's own
+   age is now also a trigger (A4 is the test).
+2. **No session-level advisory lock.** The client pools connections, so a session lock is not
+   reliably held across a pass. The guards are `FOR UPDATE NOWAIT` during the read and the
+   compare-and-set on the advance, and the consequence — two non-overlapping passes may deliver
+   one window twice — is stated rather than hidden.
+
+**Not wired in.** The D-24 observation path remains in-memory and unchanged, the generator stays
+the service default, no registry record selects anything, and no route, stream or consumer reads
+this module yet. It is exercised only by its tests. **Nothing here passes a gate.**
+
+### 11.1 What remains for the complete 3.4-S exit
+
+Normalization, the late-event buckets and the late-tracking horizon (AD-2 §6), downstream
+publication, the observed/simulated distinctness demonstration, a consumer that actually
+subscribes, and the 3.4-S exit record itself. Each needs its own owner authorization; this one
+covers §3 only.
