@@ -1,6 +1,11 @@
 # Phase 3.4-S — PROPOSED synthetic exit record
 
-**Status: v1.0, 3 December 2026 — PROPOSED. NOT GRANTED. The exit is NOT reached.**
+**Status: v1.1, 3 December 2026 — GRANTED by the project owner. Milestone 3.4-S is REACHED.**
+The grant is recorded in §7 and was given on this record and on the **passing CI at `9eb5a57`**.
+**It is a milestone exit, not a gate: all four capability gates remain CLOSED (D-18), §3's
+non-claims and §4's limitations L-1 to L-7 are part of the grant, and milestone 3.5 is NOT
+authorized** (§8). The body below is the record as proposed and is **unchanged** apart from this
+status block and §7, so what was granted is exactly what was read.
 Prepared under **D-26** (solo governance: no independent human review) on branch
 `feature/phase3-target-b`, for the owner's decision. **No gate moves, all four capability gates
 remain CLOSED (D-18), and nothing in this document asserts readiness for a provider, a
@@ -109,3 +114,43 @@ closed by synthetic work, and none is proposed as closed here.
 **Grant or refuse the 3.4-S synthetic exit** on this record, with §3's non-claims and §4's
 limitations as part of the grant. **Until then 3.4-S is NOT reached**, and milestone 3.5 and
 beyond stay **not started and not authorized**.
+
+---
+
+## 7. The owner's grant (3 December 2026)
+
+**The project owner granted the Phase 3.4-S synthetic exit on 3 December 2026**, under **D-26**
+(solo governance: no independent human review), on this record and on the **passing CI at commit
+`9eb5a57`** of branch `feature/phase3-target-b` — `tests` (Phase 1), `phase2-docker` (Phase 2) and
+all twelve `phase3-observations` jobs green, including the mandatory `phase34-handoff-e2e` job and
+the AD-6 **T-7** guard and regression gate.
+
+**Milestone 3.4-S is REACHED.** What that means, and only that:
+
+| Preserved by the grant | |
+|---|---|
+| **Limitations L-1 to L-7 (§4)** | All seven stand, unaltered, as part of the grant — including **L-2** (pre-acceptance refusal is counted loss, the approved **S-2** contract), **L-3** (provenance isolation by query, **not** by privilege; Part C unapplied; **real observed data must not be admitted**) and **L-5** (**the full Compose overlay with the handoff on has NOT been run**) |
+| **Synthetic-only operation** | No provider, credential, egress, internet route or site. Private development environment only (D-16) |
+| **D-24 defaults unchanged** | The generator and `GET /v1/latest` remain the service default; the spool exists only with `CBDC_INGESTION_SPOOL_DIR`, the backend half only with `OBSERVATIONS_HANDOFF=on`, both empty by default; `ppoProjected` disabled; the OpenAPI files DRAFT |
+| **All four capability gates CLOSED** | D-18 unchanged. This exit passes no gate and lowers no exit criterion |
+| **No production, live-data, performance or full-Compose claim** | §3's non-claims are part of the grant: no exactly-once, no pre-acceptance no-loss claim, no privilege-level isolation, no real network fault, **no capacity or latency evidence** (T6 uninstrumented, official exit criterion 9 **unmet**, AD-8 §6.2.1's escalation untouched), and no overlay run |
+
+## 8. Milestone 3.5 is NOT authorized
+
+The grant covers **3.4-S and nothing after it**. **3.5, 3.6, 3.7 and 3.3-L remain not started and
+not authorized**, and **3.4-L** needs 3.3-L and a Gate 3-approved source. The minimum
+prerequisites for a **3.5-S** start, from `docs/PHASE3_SCOPE.md` §7.1's dependency column and its
+blocking list, are:
+
+| # | Prerequisite for 3.5-S |
+|---|---|
+| 1 | **3.4-S reached** — satisfied by this record |
+| 2 | **The 3.1 deliverables 3.5 depends on, approved**: **AD-6 Part 2**, **AD-7**, **AD-8** and **AD-9**. AD-6 Part 2 and AD-9 are approved documents under the 3.1 package (D-26); **AD-8 is only PARTIALLY approved** (synthetic rows), so **F-5's targets stay provisional** |
+| 3 | **AD-8 approved as a whole, with its §3 segment budgets re-measured** — 3.5-S's own exit is *"latency budget met and fallback exercised"*, which cannot be judged against a partially approved budget document |
+| 4 | **T6 render instrumentation** (**E-3**), without which event-to-display latency is not measurable at all and **official exit criterion 9** stays unmet |
+| 5 | **A bounded owner authorization of its own**, in the form every slice so far has needed (D-24, 3.3-A, 3.3-S, 3.2-S1, 3.4-S1 to 3.4-S4), with scope, exclusions and acceptance criteria recorded **before** any code |
+| 6 | **AD6-Q3** answered if displayed context is to be recorded (the D-24 slice stored nothing; `docs/PHASE3_SCOPE.md` §6 carries the requirement forward to 3.5) |
+
+**Not prerequisites for 3.5-S, and not closed by it:** Gate 1 (`ppo_projected` activation, which
+3.5-**L** may use), Gate 3 (a real provider), Gate 4 (exposure), AD-6 **B-4**'s inference side,
+**AD10-D8** TLS, AD-12 §3.3 load modes, and the **P-10** independent reviews.
