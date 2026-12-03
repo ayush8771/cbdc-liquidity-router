@@ -88,6 +88,8 @@ class IngestionService:
         # directory was configured, and then /v1/latest, the generator and the
         # store behave exactly as they do today.
         self.spool = None
+        # Events a full spool refused: never handed off, counted exactly.
+        self.spool_rejected = 0
         if spool_dir:
             from .spool import HandoffSpool
 
@@ -204,8 +206,33 @@ class IngestionService:
             # the consumer's to decide (AD-2 R-4, R-5). A no-op with no spool
             # configured, which is the D-24 default.
             if self.spool is not None and event.get("validation", {}).get("status") == "validated":
-                self.spool.append(event)
+                self._spool_event(event)
         return applied
+
+    def _spool_event(self, event: dict) -> None:
+        """Spools one validated envelope, or counts the refusal.
+
+        A full spool refuses the append (backpressure) and keeps everything
+        already spooled. The refused event was never handed off, so it is
+        counted here as pre-acceptance loss (AD-2 §7 L-4) and the loop
+        continues: a full spool must not stop the component or kill the tick.
+        """
+        from .spool import SpoolFull
+
+        try:
+            self.spool.append(event)
+        except SpoolFull:
+            self.spool_rejected += 1
+            now_ms = self.clock.now_ms()
+            if now_ms - self._last_log_ms.get("spool_full", -LOG_INTERVAL_MS) >= LOG_INTERVAL_MS:
+                self._last_log_ms["spool_full"] = now_ms
+                logger.warning("handoff spool full: %d event(s) not handed off", self.spool_rejected)
+
+    def spool_counters(self) -> dict:
+        """The spool's counters plus the service-side refusal count (AD-2 R-17)."""
+        if self.spool is None:
+            return {}
+        return {**self.spool.counters(), "handoff_rejected": self.spool_rejected}
 
     # ----------------------------------------------------------- the adapter path
     def _start_adapters(self) -> None:

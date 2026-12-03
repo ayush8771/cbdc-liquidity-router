@@ -42,7 +42,10 @@ It takes two query parameters, the only input this component accepts anywhere:
 - `limit` — at most how many entries to return; 1 to 500, default 100.
 
 The 200 body is `protocol_version` `"2.0"`, `instance_id`, `source_id`,
-`position` (`after` and `next`) and `events`. `position.next` is the highest
+`position` (`after` and `next`), `events`, and `positions` — the spool position
+of each event, in the same order, so a consumer can **detect a missing offset**
+instead of assuming the sequence is whole. Positions are contiguous unless a
+durability defect lost one, which the producer also counts (`position_gaps`). `position.next` is the highest
 position in the page, or `after` when the page is empty, and it is what the
 caller sends back once those events are committed. A bad `after` or `limit` is
 `400 INVALID_REQUEST`. Delivery is **at-least-once with an idempotent effect**:
@@ -230,6 +233,7 @@ class IngestionHandler(BaseHTTPRequestHandler):
             "position": {"after": after,
                          "next": entries[-1].position if entries else after},
             "events": [entry.envelope for entry in entries],
+            "positions": [entry.position for entry in entries],
         })
 
     def _has_body(self) -> bool:

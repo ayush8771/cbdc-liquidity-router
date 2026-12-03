@@ -16,7 +16,7 @@ import pytest
 from cbdc_ingestion.clock import ManualClock
 from cbdc_ingestion.http_api import EVENTS_PATH, HANDOFF_PROTOCOL_VERSION, make_server
 from cbdc_ingestion.service import IngestionService
-from cbdc_ingestion.spool import ACK_FILE, SPOOL_FILE, HandoffSpool
+from cbdc_ingestion.spool import ACK_FILE, SPOOL_FILE, HandoffSpool, SpoolFull
 
 START_MS = 1_764_000_000_000
 
@@ -95,44 +95,109 @@ def test_c2_a_corrupt_middle_record_is_counted_not_served(tmp_path):
 
 
 # ------------------------------------------------------------------------- C3
+# Revised 3 December 2026: the bounds apply BACKPRESSURE and discard nothing.
+# A durably spooled, unacknowledged entry is never dropped for a bound.
 
-def test_c3_the_count_bound_discards_the_oldest_and_counts_it(tmp_path):
+def test_c3_the_count_bound_refuses_the_append_and_keeps_everything(tmp_path):
     spool = spool_at(tmp_path, max_entries=3)
+    for i in range(3):
+        spool.append(envelope(f"e{i}"))
+    assert spool.full is True
+
+    for i in range(3, 6):
+        with pytest.raises(SpoolFull):
+            spool.append(envelope(f"e{i}"))
+
+    assert [e.event_id for e in spool.page()] == ["e0", "e1", "e2"], "nothing was discarded"
+    counters = spool.counters()
+    assert counters["rejected_full"] == 3
+    assert counters["appended"] == 3
+    assert counters["occupancy"] == 3
+    # The refusals are pre-acceptance loss and are counted, not hidden.
+    assert "discarded_exhausted" not in counters
+
+    # Acknowledging makes room again, and the positions continue.
+    spool.acknowledge(2)
+    assert spool.full is False
+    assert spool.append(envelope("e6")) == 4
+
+
+def test_c3_the_byte_bound_refuses_the_append_and_keeps_everything(tmp_path):
+    spool = spool_at(tmp_path, max_bytes=600)
+    appended = 0
+    rejected = 0
+    for i in range(20):
+        try:
+            spool.append(envelope(f"e{i}"))
+            appended += 1
+        except SpoolFull:
+            rejected += 1
+    assert appended > 0 and rejected > 0
+    counters = spool.counters()
+    assert counters["occupancy"] == appended, "every accepted entry is still there"
+    assert counters["occupancy_bytes"] <= 600
+    assert counters["rejected_full"] == rejected
+
+
+def test_c3_age_is_reported_and_never_discards(tmp_path):
+    clock = ManualClock(START_MS)
+    spool = spool_at(tmp_path, clock=clock, stale_after_ms=60_000)
+    spool.append(envelope("old"))
+    assert spool.counters()["stale_unacknowledged"] == 0
+
+    clock.advance_ms(90_000)
+    counters = spool.counters()
+    assert counters["oldest_age_ms"] == 90_000
+    assert counters["stale_unacknowledged"] == 1, "a stalled consumer is visible"
+    assert [e.event_id for e in spool.page()] == ["old"], "age discards nothing"
+
+    # And it is still there after a restart, however old it is.
+    assert [e.event_id for e in spool_at(tmp_path, clock=clock).page()] == ["old"]
+
+
+def test_c3_a_full_spool_does_not_stop_the_service_and_the_refusal_is_counted(tmp_path):
+    clock = ManualClock(START_MS)
+    service = IngestionService(20261203, clock=clock, spool_dir=str(tmp_path / "s")).start(run_loop=False)
+    try:
+        service.spool.max_entries = 2
+        for _ in range(4):
+            clock.advance_ms(2000)
+            service.tick()  # four events per tick, so the spool fills at once
+        counters = service.spool_counters()
+        assert counters["occupancy"] == 2
+        assert counters["handoff_rejected"] > 0
+        assert counters["handoff_rejected"] == counters["rejected_full"]
+        # D-24 is unaffected: /v1/latest still has every pair's current value.
+        assert len(service.store.events()) == 4
+        assert service.state == "running"
+    finally:
+        service.stop()
+
+
+# ------------------------------------------------- missing offsets (gap detection)
+
+def test_a_missing_position_in_the_kept_window_is_detected_and_counted(tmp_path):
+    spool = spool_at(tmp_path)
+    for i in range(4):
+        spool.append(envelope(f"e{i}"))
+
+    # A record removed from the middle of the file: positions 1, 2 and 4 remain.
+    path = tmp_path / "spool" / SPOOL_FILE
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(lines[:2] + lines[3:]), encoding="utf-8", newline="")
+
+    reopened = spool_at(tmp_path)
+    assert reopened.counters()["position_gaps"] == 1
+    assert [e.position for e in reopened.page()] == [1, 2, 4], "what is there is still served"
+
+
+def test_a_whole_spool_reports_no_gap(tmp_path):
+    spool = spool_at(tmp_path)
     for i in range(5):
         spool.append(envelope(f"e{i}"))
-    assert [e.event_id for e in spool.page()] == ["e2", "e3", "e4"]
-    assert spool.counters()["discarded_exhausted"] == 2
-    assert spool.counters()["appended"] == 5
-    # And the loss survives a restart as a fact about the file, not a guess.
-    assert [e.event_id for e in spool_at(tmp_path, max_entries=3).page()] == ["e2", "e3", "e4"]
-
-
-def test_c3_the_byte_bound_discards_the_oldest_and_counts_it(tmp_path):
-    spool = spool_at(tmp_path, max_bytes=400)
-    for i in range(8):
-        spool.append(envelope(f"e{i}"))
-    counters = spool.counters()
-    assert counters["discarded_exhausted"] > 0
-    assert counters["occupancy_bytes"] <= 400
-    assert len(spool) == counters["occupancy"]
-
-
-def test_c3_the_age_bound_runs_on_the_injected_clock(tmp_path):
-    clock = ManualClock(START_MS)
-    spool = spool_at(tmp_path, clock=clock, max_age_ms=60_000)
-    spool.append(envelope("old"))
-    clock.advance_ms(30_000)
-    spool.append(envelope("middle"))
-    clock.advance_ms(40_000)  # "old" is now 70 s, "middle" 40 s
-
-    assert spool.sweep() == 1
-    assert [e.event_id for e in spool.page()] == ["middle"]
-    assert spool.counters()["discarded_expired"] == 1
-    # An append applies the bound too, without a separate sweep.
-    clock.advance_ms(60_000)
-    spool.append(envelope("new"))
-    assert [e.event_id for e in spool.page()] == ["new"]
-    assert spool.counters()["discarded_expired"] == 2
+    spool.acknowledge(2)
+    # The acknowledged prefix is not a gap: positions 3, 4, 5 are contiguous.
+    assert spool_at(tmp_path).counters()["position_gaps"] == 0
 
 
 # ------------------------------------------------------------------------- C4
@@ -232,6 +297,7 @@ def test_c6_the_handoff_page_paginates_acknowledges_and_refuses_bad_input(runnin
     assert len(first["events"]) == 2
     assert first["position"] == {"after": 0, "next": 2}
     assert first["source_id"] == "synthetic.fx"
+    assert first["positions"] == [1, 2], "each event carries its spool position"
     assert all(event["validation"]["status"] == "validated" for event in first["events"])
 
     # The same request again, having acknowledged nothing: the same two events.

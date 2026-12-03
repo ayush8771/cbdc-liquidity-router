@@ -24,12 +24,23 @@ a reader can see is on disk. A crash in the middle of an append can leave a
 before it. A torn record is never half-served, and the position it would have
 taken is simply reused.
 
-**Bounds** (AD-2 R-7), the first reached applies: count **12,000**, bytes
-**32 MiB**, entry age **10 min**. Reaching one discards the **oldest** entries
-and **counts** them (`discarded_exhausted`, `discarded_expired`) — AD-2 §7
-**L-1**/**L-2** require the loss to be measured, never silent. Discarding stops
-at the acknowledged frontier only for acknowledgement: a bound may discard an
-unacknowledged entry, and that is the counted loss the bound exists to bound.
+**Bounds, and backpressure instead of discard** (AD-2 R-7; owner decision of
+3 December 2026). The limits are count **12,000** and bytes **32 MiB**. When one
+is reached the spool **refuses the new append** — `append` raises `SpoolFull` and
+counts `rejected_full` — and **nothing already spooled is discarded**. An entry
+that is durably spooled is therefore lost only by acknowledgement, never by a
+bound.
+
+The **loss contract this leaves**, stated for the owner rather than hidden: a
+refused append means the event **was never handed off**, so it is counted at the
+producer (`rejected_full` here, `handoff_rejected` on the service) and is lost
+**before** the acceptance point exactly as AD-2 §7 **L-4** describes
+pre-acceptance loss. That is unavoidable without an unbounded spool: the only
+other choices are to discard something already accepted for handoff (which this
+decision rejects) or to block the generator (which would stall the component).
+The **age limit no longer discards**: entry age is reported
+(`oldest_age_ms`, `stale_unacknowledged`) so a stalled consumer is visible, and
+the count and byte limits are what bound the storage.
 
 **Acknowledgement** (AD-3 **H-5**): the backend acknowledges a position only
 after the entries up to it are committed in P-2. Only then are they discarded.
@@ -55,20 +66,29 @@ logger = logging.getLogger(__name__)
 SPOOL_FILE = "spool.jsonl"
 ACK_FILE = "ack"
 
-# AD-2 R-7's three independent limits, the first reached applies.
+# AD-2 R-7's storage limits. Reaching either refuses the append; neither
+# discards. `STALE_AFTER_MS` only reports an unacknowledged backlog's age.
 MAX_ENTRIES = 12_000
 MAX_BYTES = 32 * 1024 * 1024
-MAX_AGE_MS = 10 * 60 * 1000
+STALE_AFTER_MS = 10 * 60 * 1000
 
 COUNTER_NAMES = (
     "appended",
     "served",
     "acknowledged",
     "discarded_acknowledged",
-    "discarded_exhausted",
-    "discarded_expired",
+    # Appends refused because a bound was reached. Pre-acceptance loss, counted
+    # exactly (AD-2 §7 L-4); nothing already spooled is discarded for a bound.
+    "rejected_full",
     "torn_records",
+    # Positions missing from the kept window: a durability defect, counted and
+    # reported rather than served as if the sequence were whole.
+    "position_gaps",
 )
+
+
+class SpoolFull(Exception):
+    """A bound was reached, so the append is refused. The spool is unchanged."""
 
 
 @dataclass(frozen=True)
@@ -90,12 +110,12 @@ class HandoffSpool:
 
     def __init__(self, directory: str, *, clock: Optional[Clock] = None,
                  max_entries: int = MAX_ENTRIES, max_bytes: int = MAX_BYTES,
-                 max_age_ms: int = MAX_AGE_MS) -> None:
+                 stale_after_ms: int = STALE_AFTER_MS) -> None:
         self.directory = directory
         self.clock: Clock = clock or SystemClock()
         self.max_entries = int(max_entries)
         self.max_bytes = int(max_bytes)
-        self.max_age_ms = int(max_age_ms)
+        self.stale_after_ms = int(stale_after_ms)
         self._lock = threading.Lock()
         self._entries: List[SpoolEntry] = []
         self._bytes = 0
@@ -120,6 +140,7 @@ class HandoffSpool:
         if not os.path.exists(self._path):
             return
         torn = 0
+        gaps = 0
         with open(self._path, "r", encoding="utf-8") as handle:
             raw_lines = handle.read().split("\n")
         # A complete record always ends in "\n", so the final element is "" on a
@@ -143,10 +164,17 @@ class HandoffSpool:
                 continue
             if entry.position <= self._acknowledged:
                 continue
+            if self._entries and entry.position != self._entries[-1].position + 1:
+                # A hole in the kept window: positions are assigned +1 per
+                # append, so a missing one means a record was lost or rewritten.
+                gaps += entry.position - self._entries[-1].position - 1
             self._entries.append(entry)
             self._bytes += len(line.encode("utf-8")) + 1
             self._next_position = max(self._next_position, entry.position + 1)
         self._counters["torn_records"] = torn
+        self._counters["position_gaps"] = gaps
+        if gaps:
+            logger.error("spool: %d position(s) missing from the kept window", gaps)
         if torn:
             logger.warning("spool: discarded %d torn record(s) on load", torn)
         # Rewrite without the acknowledged prefix and without the torn tail, so
@@ -201,6 +229,15 @@ class HandoffSpool:
             entry = SpoolEntry(position=self._next_position, at_ms=self.clock.now_ms(),
                                event_id=event_id, envelope=envelope)
             line = self._line(entry)
+            # Backpressure, not discard: the bound refuses the NEW event and
+            # keeps every entry already spooled (owner decision, §2 above).
+            if (len(self._entries) + 1 > self.max_entries
+                    or self._bytes + len(line.encode("utf-8")) > self.max_bytes):
+                self._counters["rejected_full"] += 1
+                logger.warning("spool full: append refused (entries=%d bytes=%d)",
+                               len(self._entries), self._bytes)
+                raise SpoolFull(
+                    f"spool is full: {len(self._entries)} entries, {self._bytes} bytes")
             with open(self._path, "a", encoding="utf-8", newline="\n") as handle:
                 handle.write(line)
                 handle.flush()
@@ -209,34 +246,13 @@ class HandoffSpool:
             self._entries.append(entry)
             self._bytes += len(line.encode("utf-8"))
             self._counters["appended"] += 1
-            self._enforce_bounds()
             return entry.position
 
-    def _enforce_bounds(self) -> None:
-        """Discards the oldest while any bound is exceeded. Caller holds the lock."""
-        discarded_age = 0
-        now_ms = self.clock.now_ms()
-        while self._entries and now_ms - self._entries[0].at_ms > self.max_age_ms:
-            self._entries.pop(0)
-            discarded_age += 1
-        discarded_bound = 0
-        while self._entries and (len(self._entries) > self.max_entries or self._bytes > self.max_bytes):
-            dropped = self._entries.pop(0)
-            self._bytes -= len(self._line(dropped).encode("utf-8"))
-            discarded_bound += 1
-        if discarded_age or discarded_bound:
-            self._counters["discarded_expired"] += discarded_age
-            self._counters["discarded_exhausted"] += discarded_bound
-            self._rewrite()
-            logger.warning("spool: discarded oldest entries: expired=%d exhausted=%d",
-                           discarded_age, discarded_bound)
-
-    def sweep(self) -> int:
-        """Applies the age bound now, without an append. Returns how many expired."""
+    @property
+    def full(self) -> bool:
+        """Whether the next append would be refused."""
         with self._lock:
-            before = self._counters["discarded_expired"]
-            self._enforce_bounds()
-            return self._counters["discarded_expired"] - before
+            return len(self._entries) >= self.max_entries or self._bytes >= self.max_bytes
 
     # ------------------------------------------------------------------ reading
     def page(self, after: int = 0, limit: int = 100) -> List[SpoolEntry]:
@@ -286,12 +302,18 @@ class HandoffSpool:
             return len(self._entries)
 
     def counters(self) -> dict:
-        """AD-2 R-17's spool counters: occupancy, expiries and exhaustion losses."""
+        """AD-2 R-17's spool counters: occupancy, refusals and backlog age."""
         with self._lock:
+            now_ms = self.clock.now_ms()
+            oldest_age_ms = 0 if not self._entries else now_ms - self._entries[0].at_ms
             return {
                 **self._counters,
                 "occupancy": len(self._entries),
                 "occupancy_bytes": self._bytes,
                 "acknowledged_position": self._acknowledged,
                 "next_position": self._next_position,
+                "oldest_age_ms": oldest_age_ms,
+                # A consumer that has not acknowledged within the staleness
+                # window: reported, never a reason to discard.
+                "stale_unacknowledged": 1 if oldest_age_ms > self.stale_after_ms else 0,
             }
