@@ -48,7 +48,10 @@ name: phase3-observations
 # name, title, file names) is placed in a shell command; only the default GITHUB_* run variables are used.
 on:
   push:
-    branches: [main, feature/phase3-platform]
+    # feature/phase3-target-b is listed so the mandatory phase34-handoff-e2e job
+    # actually runs on the branch the Phase 3.4 work lives on: without it the
+    # workflow would only run on a pull request, and none is opened.
+    branches: [main, feature/phase3-platform, feature/phase3-target-b]
     paths:
       - ".github/workflows/phase3-observations.yml"
       - "services/ingestion/**"

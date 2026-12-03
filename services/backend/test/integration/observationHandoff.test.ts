@@ -19,6 +19,8 @@ import { PrismaClient } from "@prisma/client";
 import { createAcceptor, type AcceptResult, type Acceptor } from "../../src/observations/acceptance.js";
 import { e2eGate } from "../helpers/e2eGate.js";
 import { createHandoffClient } from "../../src/observations/handoffClient.js";
+import { createHandoffRunner } from "../../src/observations/handoffRunner.js";
+import { silentLogger } from "../helpers/server.js";
 import { createPublisher, createSubscribingConsumer } from "../../src/observations/publisher.js";
 import { createHandoffCursor, createReplayReader, type RawSql, type TxRunner } from "../../src/observations/replayStore.js";
 
@@ -353,6 +355,57 @@ describe("Phase 3.4-S3 end-to-end durable handoff", { skip }, () => {
     });
     assert.ok(client.position() >= position);
     assert.equal(client.counters().acceptFailures, 0);
+  });
+
+  // ------------------------------- S-4: the integrated pipeline and recovery
+
+  it("S-4: the runner drives the whole pipeline, and recovers across an ingestion restart", async () => {
+    const acceptor = createAcceptor(db);
+    const cursor = createHandoffCursor(db, "integrated");
+    const consumer = createSubscribingConsumer("s4");
+    const publisher = createPublisher(db, { consumerId: "s4", subscribers: [consumer] });
+    await publisher.reader.register();
+    await prisma.$executeRawUnsafe(
+      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8 WHERE "consumerId" = 's4'`,
+    );
+    // Composed exactly as server.ts composes it when OBSERVATIONS_HANDOFF=on.
+    const runner = createHandoffRunner({
+      client: createHandoffClient({ url: ingestion.url, acceptor, cursor, limit: 50 }),
+      logger: silentLogger,
+      intervalMs: 50,
+    });
+    await runner.start();
+    try {
+      // The runner's own work first: the durable cursor moving is what proves
+      // the composed path ran, since rows from earlier tests are already stored.
+      await waitFor(async () => (await cursor.load()).position > 0);
+      await waitFor(async () => {
+        await publisher.runOnce();
+        return ["AED/MXN", "EUR/USD", "GBP/PHP", "USD/INR"].every((s) => consumer.current(s) !== undefined);
+      });
+      const before = await cursor.load();
+      assert.ok(before.position > 0, "the runner advanced the durable cursor");
+      assert.ok(runner.passes() > 0);
+
+      // Recovery: the producer restarts under the running pipeline.
+      await ingestion.restart();
+      await waitFor(async () => {
+        await publisher.runOnce();
+        return (await cursor.load()).position > before.position;
+      });
+      const applied = consumer.applied();
+      assert.ok(applied > 0);
+      // Nothing was stored twice: every event_id the consumer applied is one row.
+      const rows = await prisma.$queryRawUnsafe<{ n: bigint }>(
+        `SELECT count(DISTINCT "eventId") AS n FROM "ObservationEvent"`,
+      );
+      const total = await prisma.$queryRawUnsafe<{ n: bigint }>(
+        `SELECT count(*) AS n FROM "ObservationEvent"`,
+      );
+      assert.equal(Number(rows[0]!.n), Number(total[0]!.n), "one row per event_id");
+    } finally {
+      runner.stop();
+    }
   });
 
   // ------------------------------------------------------------------- C12
