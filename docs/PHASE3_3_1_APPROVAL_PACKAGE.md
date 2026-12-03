@@ -1,23 +1,32 @@
 # Phase 3.1 architecture approval package (consolidated)
 
-**Status:** **PROPOSED. This is not an approval.** 3 December 2026, on `feature/phase3-target-b`.
+**Status:** **APPROVED by the project owner, 3 December 2026**, subject to the three conditions in
+**§11.1**. **Approved under D-26: no independent human review.** On `feature/phase3-target-b`.
 
-Nothing in this document approves a document, decides a decision, closes a deferral, satisfies an
-exit criterion, completes a milestone, waives a review or opens a gate. It is a single sheet of
-**recommendations for the project owner's sign-off**, assembled so that the cross-document
-dependencies between AD-1 and AD-13 are resolved together rather than one pull request at a time.
-Until the owner signs §10, every row below reads **PROPOSED**, and the repository state is unchanged:
+The approval covers **§9's P-1 to P-11** and the **AD decisions recommended in §3**, in the dependency
+order of §10 block B. **§11 is the approval record** and is authoritative for what was granted.
 
-- **AD-10 and AD-11 stay DRAFT as documents**; **AD-4 Part 2 stays DRAFT**; **AD-2, AD-3, AD-6 Part 2,
-  AD-7, AD-9 and AD-13 stay unapproved**; **AD-8 stays partially approved (synthetic rows only)**;
-  **AD-12 Part B and the §3.3 load modes stay deferred**.
-- **All four capability gates remain CLOSED** (D-18). **F-5 stays provisional and official exit
-  criterion 9 is unmet.** **Milestone 3.2 is not complete** and **milestone 3.7 has not started.**
-- **No code milestone 3.3-L, 3.4, 3.5, 3.6 or 3.7 is authorized.** Target A stays synthetic-only and
-  local-only; `ppoProjected` stays disabled; the OpenAPI files stay DRAFT and non-normative.
+**What the approval does not do.** It approves **documents and decisions**, nothing else. It does
+**not** close a deferral, satisfy an evidence requirement, implement or enforce a control, meet an exit
+criterion, complete or exit a milestone, supply independent review, or open a gate:
 
-**Written under D-26 (solo development mode).** This package does **not** claim, substitute for or
-waive independent human review. §6 states exactly what review each document has and has not had.
+- **Every §4 deferral (D-1 to D-10) stays open**, including the gap-safe replay **mechanism** (AD2-D8 =
+  AD11-D14), **B-4**, **TLS**, the **§3.3 load modes** and **AD5-Q6**.
+- **Every §5 evidence requirement (E-1 to E-13) stays unmet**, including **E-1** independent review,
+  **E-2** B-4, **E-3** T6 instrumentation, **E-4** criterion 9's load tests, and **E-5/E-12/E-13**
+  AD-11's schema, roles and triggers and AD-6's database enforcement. **No migration is authorized.**
+- **Every unresolved review in §6 stays unresolved.** Five documents carry changes-requested rounds
+  their reviewers never re-reviewed; the approval does not convert, resolve or re-attribute them.
+- **All four capability gates remain CLOSED** (D-18). **F-5's targets and official exit criterion 9 are
+  advanced on paper only — criterion 9 stays unmet** until load tests exist.
+- **Milestone 3.2 is not content-ready until P-3 is applied, and does not exit without 3.7.**
+  **Milestone 3.7 is not startable.** **No code milestone 3.3-L, 3.4, 3.5, 3.6 or 3.7 is authorized.**
+  Target A stays synthetic-only and local-only; `ppoProjected` stays disabled; the OpenAPI files stay
+  DRAFT and non-normative. **No implementation, deployment, PR or merge is authorized.**
+
+**Written and approved under D-26 (solo development mode).** This package does **not** claim,
+substitute for or waive independent human review. §6 states exactly what review each document has and
+has not had, and **§11.1 condition 3 preserves it.**
 
 **No tests, audits or implementation were run for this document.** It rests on the decision registers,
 status blocks and recorded reviews of the documents it cites. Where a row needs runtime evidence, §5
@@ -266,6 +275,7 @@ needs, not what milestone 3.7 needs.
 | **E-10** | **CSP evidence breadth** | **Chromium only**; the violation watch is per-page, so a popup is unwatched; the `@on` streaming-stability test ran a **60 s** soak, not 300 s | Another engine, and a full-length soak |
 | **E-12** | **AD-11's new schema, roles and triggers** (AD11-D1, D2, D5, D11, D15) | **None of it exists.** The separate schema, `cbdc_obs_writer`, `cbdc_retention`, the definer functions and the append-only triggers are **proposals**. The only database controls in effect are **Part A's 3.2 subset**, which this package preserves unchanged | A migration and privilege change, **not authorized here**, then `db:roles:verify` extended and passing over the new families |
 | **E-13** | **AD-6's database-isolation half as an enforced control** | **Decided on paper only** once §3.8 is signed. Nothing enforces it | **E-12** in effect, plus AD-11 §11 items 10 and 11 and **AD-13 G4-2**: as `cbdc_obs_writer` every read or write on P-1 fails; as `cbdc_app` every write on P-2 to P-4 fails. **Until then AD-6 is not enforced on either half** |
+| **E-14** | **`confirmed: false` on a waived manual observation** (AD10-D19, AD11-D9) | **Not implemented.** It is a **design requirement only**; no code stores, surfaces or enforces it, and **manual observations are disabled under D-26** (§11.1 condition 2) | A `manual` source becoming registrable at all — which needs a second person to exist — then storage, display and a test. **Must not be described as implemented or in effect** |
 | **E-11** | **CI coverage of this branch** | Deferred: `tests`, `phase2-docker`, `phase2-integration`, `phase2-stack`, `phase3-observations` and `phase3-acceptance-gate` restrict `push` to `main`, `feature/phase2-platform` and `feature/phase3-platform` | A workflow change, not requested here |
 
 ---
@@ -410,47 +420,84 @@ indefinite reviewer reference.
 
 ## 10. Final owner sign-off checklist
 
-**Unsigned. Nothing below is recorded as given.** Sign in order; each block assumes the one above it.
+**SIGNED by the project owner, 3 December 2026**, subject to §11.1's three conditions. Blocks A and B are granted; block C is **acknowledged as still open** — ticking it records that it was read, never that it was satisfied.
 
 **A — Policy decisions first (§9), because eleven document rows depend on them**
 
-- [ ] **P-1** reviewer-identity erasure — *never erase in the pilot, as an accepted risk under D-16, not a finding* (§9.1)
-- [ ] **P-2** separation of duties — *waiver is an exemption, never confirmation; no automatic self-review; waived items recorded unconfirmed*
-- [ ] **P-3** dev-auth removal — *narrowed to: removed from the OIDC-only pilot deployment path, retained only for isolated Phase 2 and D-24 regression tests; residual named*
-- [ ] **P-4** AD5-Q11(b) — *keep both rules per path; AD-1 §3.4 not reopened*
-- [ ] **P-5** AD8-Q3 availability targets — *accepted as pilot objectives, stated as limitations*
-- [ ] **P-6** AD11-D6 retention values — *Gate 3 terms win over the 24 h floor, per source, on the record* (§9.1)
-- [ ] **P-7** quarantine release — *owner-only, recorded as a P-5 outcome*
-- [ ] **P-8** CODEOWNERS — *keep deferred; D-26 is the reason*
-- [ ] **P-9** AD10-D8 TLS — *direction decided now, satisfaction at 3.7*
-- [ ] **P-10** approving five documents under solo review — *approve only with §6's review table reproduced in each status block*
-- [ ] **P-11** one AD-4 minor revision (v0.3) for AD4P2-Q5 and AD8-Q2
+- [x] **P-1** reviewer-identity erasure — *never erase in the pilot, as an accepted risk under D-16, not a finding* (§9.1)
+- [x] **P-2** separation of duties — *waiver is an exemption, never confirmation; no automatic self-review; waived items recorded unconfirmed*
+- [x] **P-3** dev-auth removal — *narrowed to: removed from the OIDC-only pilot deployment path, retained only for isolated Phase 2 and D-24 regression tests; residual named*
+- [x] **P-4** AD5-Q11(b) — *keep both rules per path; AD-1 §3.4 not reopened*
+- [x] **P-5** AD8-Q3 availability targets — *accepted as pilot objectives, stated as limitations*
+- [x] **P-6** AD11-D6 retention values — *Gate 3 terms win over the 24 h floor, per source, on the record* (§9.1)
+- [x] **P-7** quarantine release — *owner-only, recorded as a P-5 outcome*
+- [x] **P-8** CODEOWNERS — *keep deferred; D-26 is the reason*
+- [x] **P-9** AD10-D8 TLS — *direction decided now, satisfaction at 3.7*
+- [x] **P-10** approving five documents under solo review — *approve only with §6's review table reproduced in each status block*
+- [x] **P-11** one AD-4 minor revision (v0.3) for AD4P2-Q5 and AD8-Q2
 
 **B — Documents, in dependency order (§3)**
 
-- [ ] **AD-4 Part 2** (v0.3) — AD4P2-Q1 to Q7
-- [ ] **AD-2** — AD2-D1 to D7; **AD2-D8 deferred (D-2)**
-- [ ] **AD-10** (v0.3) — **AD10-D14**, **AD10-D19**; **D-3 (B-4)** and **D-4 (TLS)** deferred
-- [ ] **AD-11** — AD11-D1 to D13, D15; **AD11-D14 deferred (D-2)**; **Part A preserved unchanged, P-7 and P-8 not re-homed**
-- [ ] **AD-3** — after AD-2
-- [ ] **AD-7** — AD7-D1 to D8
-- [ ] **AD-8** as a whole — AD8-Q1 to Q5, Q7 to Q10
-- [ ] **AD-6 Part 2** — after AD-7 and AD-11; **as a design decision only, not as an enforced control**
-- [ ] **AD-9** — after AD-8 and AD-10
-- [ ] **AD-12 Part B** — §3.3 load modes **still deferred (D-5)**
-- [ ] **AD-13** — last
-- [ ] **Scope §2.4**'s three remaining `[PROPOSED]` blocks
+- [x] **AD-4 Part 2** (v0.3) — AD4P2-Q1 to Q7
+- [x] **AD-2** — AD2-D1 to D7; **AD2-D8 deferred (D-2)**
+- [x] **AD-10** (v0.3) — **AD10-D14**, **AD10-D19**; **D-3 (B-4)** and **D-4 (TLS)** deferred
+- [x] **AD-11** — AD11-D1 to D13, D15; **AD11-D14 deferred (D-2)**; **Part A preserved unchanged, P-7 and P-8 not re-homed**
+- [x] **AD-3** — after AD-2
+- [x] **AD-7** — AD7-D1 to D8
+- [x] **AD-8** as a whole — AD8-Q1 to Q5, Q7 to Q10
+- [x] **AD-6 Part 2** — after AD-7 and AD-11; **as a design decision only, not as an enforced control**
+- [x] **AD-9** — after AD-8 and AD-10
+- [x] **AD-12 Part B** — §3.3 load modes **still deferred (D-5)**
+- [x] **AD-13** — last
+- [x] **Scope §2.4**'s three remaining `[PROPOSED]` blocks
 
-**C — What signature does not do. Confirm each is understood as still open.**
+**C — What signature does not do. Each is acknowledged as STILL OPEN, not satisfied.**
 
-- [ ] **E-1** independent review of eight documents — *not satisfiable under D-26, not claimed*
-- [ ] **E-2** B-4, inference egress — *OPEN; T-5 ingestion-side only; T-13 not run*
-- [ ] **E-3** T6 instrumentation — *absent; N-1 and N-4 blocked*
-- [ ] **E-4** criterion 9 load tests — *AD-8 records the number, does not meet the criterion*
-- [ ] **E-5**, **E-12**, **E-13** AD-11's schema, roles, triggers and AD-6's database enforcement — *proposals; no migration authorized; only Part A's controls are in effect*
-- [ ] **E-7** TLS; **E-8** external security review — *E-8 genuinely blocked, needs a non-owner*
-- [ ] **Gates 1 to 4 remain CLOSED**; **3.2 is not content-ready until P-3 and does not exit without 3.7**; **3.7 is not startable**; **no code milestone is authorized**
+- [x] **E-1** independent review of eight documents — *not satisfiable under D-26, not claimed*
+- [x] **E-2** B-4, inference egress — *OPEN; T-5 ingestion-side only; T-13 not run*
+- [x] **E-3** T6 instrumentation — *absent; N-1 and N-4 blocked*
+- [x] **E-4** criterion 9 load tests — *AD-8 records the number, does not meet the criterion*
+- [x] **E-5**, **E-12**, **E-13** AD-11's schema, roles, triggers and AD-6's database enforcement — *proposals; no migration authorized; only Part A's controls are in effect*
+- [x] **E-7** TLS; **E-8** external security review — *E-8 genuinely blocked, needs a non-owner*
+- [x] **Gates 1 to 4 remain CLOSED**; **3.2 is not content-ready until P-3 and does not exit without 3.7**; **3.7 is not startable**; **no code milestone is authorized**
 
-**On signature, each document's own status block is updated to record its approval, its deferrals and
-§6's review position. This file then becomes history, not authority. Until then every row is a
-proposal, all four gates stay CLOSED, and no milestone changes state.**
+**Signed 3 December 2026 — see §11.** Each document's status block now carries the approval, its
+deferrals and §6's review position. All four gates stay CLOSED and no milestone changes state.
+
+---
+
+## 11. Approval record
+
+**Granted by the project owner, 3 December 2026, relayed in session and not quoted.**
+**Approved under D-26: no independent human review.**
+
+**Granted:** §9 **P-1 to P-11**, and the §3 recommended decisions for **AD-4 Part 2** (v0.3), **AD-2**,
+**AD-10** (v0.3), **AD-11**, **AD-3**, **AD-7**, **AD-8** as a whole, **AD-6 Part 2**, **AD-9**,
+**AD-12 Part B** and **AD-13**, in that dependency order, together with scope **§2.4**'s three
+remaining `[PROPOSED]` blocks. **AD2-D3 is approved at the lower AD-8 §6.2 envelope** (§2).
+
+### 11.1 The three conditions of approval
+
+| # | Condition | Where it binds |
+|---|---|---|
+| **1** | **Provider retention conflicts require separate approval, and replay guarantees are never silently weakened.** §9.1's precedence is the *analysis*, not a standing authority: where a provider's terms conflict with the AD2-D2 / **R-9** 24 h replay floor, that source needs **its own owner approval under Gate 3**, and any reduction of R-9 is **recorded explicitly against that source**. A reduced guarantee may never be implied, inherited from §9.1, or left unstated | **§9.1**; **AD2-D2**, **R-9**; **AD11-D6**, **AD11-D12**; **D-7** (AD5-Q6); **Gate 3** |
+| **2** | **Manual observations remain disabled under D-26.** No `manual` source is registered and none may be. A waiver is an exemption and is **never independent confirmation**, never recorded or reported as one. **`confirmed: false` is a design requirement, not an implemented control** — nothing in the codebase implements it, and it must not be described as implemented, verified or in effect | **AD10-D19**; **AD11-D9**; **AD-12 Part B**; **§9 P-2**; **E-14** |
+| **3** | **All deferrals, unmet evidence and unresolved independent reviews are preserved.** §4 (D-1 to D-10), §5 (E-1 to E-14) and §6 stand exactly as written. **No unimplemented control and no unverified criterion is marked complete** | **§4**, **§5**, **§6**; every document status block |
+
+### 11.2 What each approval is, exactly
+
+- An approved **document** is an approved **architecture decision record**. It authorizes **no code, no
+  migration, no privilege change, no role, no schema, no trigger, no network change and no deployment.**
+- **AD-6 Part 2 is approved as a design decision only.** **AD-6 is not enforced on either half** — the
+  database half needs **E-12** and **E-13**, the network half **E-2**.
+- **AD-11's approval preserves AD-11 Part A unchanged.** **P-7 and P-8 are not moved or re-homed**, the
+  in-effect privilege controls and the **E-1** column grant stand, and the new schema, roles and
+  triggers are **proposals** (**E-12**).
+- **AD-8's approval records the latency budget.** **Official exit criterion 9 stays unmet**: no load
+  test exists (**E-4**), and every render-endpoint target stays unmeasured (**E-3**).
+- **P-3 narrows one content item.** Dev authentication is removed from the **OIDC-only pilot deployment
+  path** and retained **only for isolated Phase 2 and D-24 regression tests**. The dev-auth code is
+  **not deleted** (D28-3 requires it kept) and the in-process `?? "dev"` harness default **remains**.
+  **Milestone 3.2 is content-ready on this narrowing; it has not exited.**
+- **No gate passes.** **Gates 1 to 4 remain CLOSED.** The **external security review (E-8)** stays a
+  genuine Gate 4 precondition that solo approval cannot satisfy (D-26 §1.1).**

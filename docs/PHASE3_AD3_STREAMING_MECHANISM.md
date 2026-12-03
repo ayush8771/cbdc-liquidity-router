@@ -1,5 +1,10 @@
 # AD-3: Streaming Mechanism Decision Record
 
+**APPROVAL RECORDED — project owner, 3 December 2026.** **APPROVED as a document**, after AD-2, as in §3.5 of the package. Granted under **D-26: no independent human review**, through `docs/PHASE3_3_1_APPROVAL_PACKAGE.md` §11, **subject to its §11.1 conditions 1 to 3**. Its `[OPEN]` items close as AD-2-derived. **X-1** is settled by AD2-D3's lower envelope, **X-2** by AD8-Q7's two separate guarantees, **X-3** by AD-5 §8.2's per-path split. **X-4's requirement** is settled by AD2-D2 but **its mechanism stays DEFERRED (D-2)**, and **X-5 / B-4 stays OPEN (E-2)**. **AD5-Q7 is chosen here as at-least-once**, retiring its provisional status.
+
+**The status line below is kept verbatim as the record of this document's review state.** Per §11.1 condition 3 it is **not** amended: Dev B's technical review was approve-with-conditions and those conditions stay tracked; no further independent review is supplied (**E-1**). **It authorizes no code, migration, privilege change, role, schema, trigger, network change, deployment, PR or merge; it closes no deferral and meets no evidence requirement.** **All four capability gates remain CLOSED.**
+
+
 **Status:** **DRAFT v0.3 for review. Not approved.** 26 November 2026. v0.3 answers Dev B's technical review of PR #31 at `d96aabe` (approve with conditions): event identity versus semantic deduplication (§5.1 H-2), the extended alternatives comparison (§5), the corrected spike citation, and a table separating drafts from approved documents (§1.1). v0.2 records Dev B's provisional AD-2 and AD-11 proposals (relayed), the backend-mediated PostgreSQL candidate, durable-handoff requirements, and the conflicts found in review of PR #30 (§10). **Lead:** Dev D. **Reviewer:** Dev B (the PostgreSQL option). **Approver:** project owner.
 **Inputs:** AD-2 (unwritten), F-6. **Feeds:** AD-11; milestone 3.4. **Scope source:** `docs/PHASE3_SCOPE.md` §3 Workstream B, §6, §7.3; `docs/PHASE3_MILESTONE_3_1_PLAN.md` §3.
 

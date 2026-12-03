@@ -1,5 +1,8 @@
 # AD-11 Part A: `Session` (P-8) and `SecurityEvent` (P-7)
 
+**NOTE — project owner, 3 December 2026 (`docs/PHASE3_3_1_APPROVAL_PACKAGE.md` §11.2).** AD-11 was approved as a whole document on this date. **That approval PRESERVES this document unchanged.** **P-7 and P-8 are not moved, renamed or re-homed**; the §4 role subset and its evidence stay in effect as the **only database enforcement that exists**; the §4.1 column-scoped **E-1** grant and the `Session` `UPDATE`/`DELETE` behaviour stand. **AD11-D1** covers the P-2 to P-6, P-9 and P-10 families only, and **AD11-D2**'s append-only triggers are a **future, additive** control for those families: the P-7 privilege half is already in effect here. **The separate schema, `cbdc_obs_writer`, `cbdc_retention`, the definer functions of AD11-D10 and D15, and every new grant are PROPOSALS — no migration or privilege change is authorized (E-5, E-12).** The **`cbdc_security_log` role** and running the backend integration suite on `cbdc_app` stay **DEFERRED** (deferral **D-9**).
+
+
 **Status:** **APPROVED by the project owner, 2 December 2026**, for milestone 3.2 only.
 **Approved under D-26: no independent human review.** Authorized by `docs/PHASE3_D27_AD10_32_AUTHORIZATION.md`.
 
