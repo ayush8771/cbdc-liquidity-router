@@ -49,6 +49,13 @@ const THIRD_MANUAL_EDITS_START = "-- AD-11 Part A §3:";
 
 // What the fourth migration added to schema.prisma (Phase 3.4-S1). THIRD_ADDITIONS
 // runs to the end of the file, so it already strips this block as well.
+const FIFTH_ADDITIONS = [
+  /\n  \/\/ Phase 3\.4-S4 Part B[\s\S]*?provenanceClass String               @default\("synthetic"\)/,
+  /\n  @@index\(\[provenanceClass, commitXid, seq\], map: "ObservationEvent_provenance_replay_idx"\)/,
+  /\n\n\/\/ Phase 3\.4-S4 Part A[\s\S]*?\nmodel ObservationHandoffCursor \{[\s\S]*?\n\}/,
+];
+const FIFTH_MANUAL_EDITS_START = "-- Manual edit (AD-4 §3.2)";
+
 const FOURTH_ADDITIONS = [/\n\/\/ ---- Phase 3\.4-S1: durable observation events[\s\S]*$/];
 
 const migrationDirs = readdirSync(migrationsDir, { withFileTypes: true })
@@ -89,6 +96,11 @@ function thirdSchemaFile(): string {
   return schemaWithout("schema.third.prisma", FOURTH_ADDITIONS);
 }
 
+/** The schema as it was after the fourth migration and before the fifth. */
+function fourthSchemaFile(): string {
+  return schemaWithout("schema.fourth.prisma", FIFTH_ADDITIONS);
+}
+
 function migrateDiff(from: string[], to: string[]): string {
   const result = spawnSync(
     process.execPath,
@@ -106,12 +118,13 @@ function migrateDiff(from: string[], to: string[]): string {
 }
 
 describe("prisma migrations", () => {
-  it("has init, then failureCode/feeCostUsd, then the Phase 3.2 tables, then Phase 3.4-S1, in order", () => {
-    assert.equal(migrationDirs.length, 4);
+  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, then Phase 3.4-S4, in order", () => {
+    assert.equal(migrationDirs.length, 5);
     assert.match(migrationDirs[0]!, /^\d{14}_init$/);
     assert.match(migrationDirs[1]!, /^\d{14}_failure_code_fee_cost_usd$/);
     assert.match(migrationDirs[2]!, /^\d{14}_phase32_session_security_event$/);
     assert.match(migrationDirs[3]!, /^\d{14}_phase34s1_observation_replay$/);
+    assert.match(migrationDirs[4]!, /^\d{14}_phase34s4_handoff_cursor_provenance$/);
   });
 
   it("locks the provider to postgresql", () => {
@@ -159,9 +172,46 @@ describe("prisma migrations", () => {
     assert.ok(committed.startsWith("-- Phase 3.4-S1, the bounded P-2 migration"), "the authorization header is missing");
     const generated = migrateDiff(
       ["--from-schema-datamodel", thirdSchemaFile()],
-      ["--to-schema-datamodel", "prisma/schema.prisma"],
+      ["--to-schema-datamodel", fourthSchemaFile()],
     );
     assert.equal(committed.trimEnd().endsWith(generated.trimEnd()), true, "the SQL differs from Prisma's output");
+  });
+
+  it("the fifth migration matches Prisma's generated SQL, followed by its one CHECK constraint", () => {
+    const committed = migrationSql(migrationDirs[4]!);
+    assert.ok(committed.startsWith("-- Phase 3.4-S4 Parts A and B"), "the proposal header is missing");
+    const start = committed.indexOf(FIFTH_MANUAL_EDITS_START);
+    assert.ok(start > 0, "the provenance CHECK constraint is missing");
+    const generated = migrateDiff(
+      ["--from-schema-datamodel", fourthSchemaFile()],
+      ["--to-schema-datamodel", "prisma/schema.prisma"],
+    );
+    const header = committed.indexOf("-- AlterTable");
+    assert.equal(committed.slice(header, start).trimEnd(), generated.trimEnd());
+  });
+
+  it("the fifth migration only adds, and touches no Phase 2, Phase 3.2 or role object", () => {
+    const sql = migrationSql(migrationDirs[4]!)
+      .split("\n")
+      .filter((line) => !line.startsWith("--"))
+      .join("\n");
+    // Word boundaries, because "updatedAt" contains "update".
+    assert.doesNotMatch(sql, /(DROP|DELETE|TRUNCATE|RENAME)/i);
+    assert.doesNotMatch(sql, /UPDATE\s+"/i, "no row is rewritten");
+    // Exactly one new table, and the only ALTERs are on the observation table:
+    // Part C of the proposal (views, a role, REVOKE/GRANT) is NOT applied, so
+    // AD-11 Part A's privileges are untouched.
+    assert.deepEqual(
+      [...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]),
+      ["ObservationHandoffCursor"],
+    );
+    assert.deepEqual(
+      [...new Set([...sql.matchAll(/ALTER TABLE "(\w+)"/g)].map((m) => m[1]))],
+      ["ObservationEvent"],
+    );
+    assert.doesNotMatch(sql, /CREATE (ROLE|VIEW|FUNCTION|TRIGGER|SCHEMA)|GRANT|REVOKE/i);
+    // The new column is additive with a default, so no row is rewritten.
+    assert.match(sql, /ADD COLUMN\s+"provenanceClass" TEXT NOT NULL DEFAULT 'synthetic'/);
   });
 
   it("the fourth migration only adds, and touches no Phase 2 or Phase 3.2 table", () => {

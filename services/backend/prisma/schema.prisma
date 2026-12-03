@@ -293,13 +293,27 @@ model ObservationEvent {
   sourceTimestamp DateTime?            @db.Timestamptz(3)
   insertedAt      DateTime             @default(now()) @db.Timestamptz(3)
   envelope        Json
+  // Phase 3.4-S4 Part B: AD-4 §3.2's class, taken from the validated envelope
+  // at write time, so an observed-only window is selected in SQL (AD-2 R-14).
+  provenanceClass String               @default("synthetic")
 
   @@index([commitXid, seq], map: "ObservationEvent_replay_idx")
   @@index([insertedAt])
+  @@index([provenanceClass, commitXid, seq], map: "ObservationEvent_provenance_replay_idx")
 }
 
 model ObservationConsumerPosition {
   consumerId  String              @id
   positionXid Unsupported("xid8")
   updatedAt   DateTime            @default(now()) @db.Timestamptz(3)
+}
+
+// Phase 3.4-S4 Part A: the durable handoff cursor. The position is the
+// producer's opaque spool offset, written only after the events up to it are
+// committed in P-2 (AD-3 H-5), by compare-and-set on the previous value.
+model ObservationHandoffCursor {
+  sourceId   String   @id
+  position   BigInt
+  instanceId String
+  updatedAt  DateTime @default(now()) @db.Timestamptz(3)
 }

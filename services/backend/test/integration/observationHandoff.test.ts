@@ -17,9 +17,10 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { PrismaClient } from "@prisma/client";
 import { createAcceptor, type AcceptResult, type Acceptor } from "../../src/observations/acceptance.js";
+import { e2eGate } from "../helpers/e2eGate.js";
 import { createHandoffClient } from "../../src/observations/handoffClient.js";
 import { createPublisher, createSubscribingConsumer } from "../../src/observations/publisher.js";
-import { createReplayReader, type RawSql, type TxRunner } from "../../src/observations/replayStore.js";
+import { createHandoffCursor, createReplayReader, type RawSql, type TxRunner } from "../../src/observations/replayStore.js";
 
 const DATABASE_URL = process.env.DATABASE_URL;
 const INGESTION_DIR = fileURLToPath(new URL("../../../ingestion/", import.meta.url));
@@ -30,12 +31,13 @@ function pythonAvailable(): boolean {
   return probe.status === 0;
 }
 
-const skip =
+const skip = e2eGate(
   DATABASE_URL === undefined
-    ? "DATABASE_URL unset"
+    ? "DATABASE_URL is unset"
     : !pythonAvailable()
       ? "the ingestion component cannot be imported with this python"
-      : false;
+      : false,
+);
 
 interface Ingestion {
   url: string;
@@ -126,6 +128,7 @@ describe("Phase 3.4-S3 end-to-end durable handoff", { skip }, () => {
     await prisma.$connect();
     await prisma.$executeRawUnsafe(`DELETE FROM "ObservationEvent"`);
     await prisma.$executeRawUnsafe(`DELETE FROM "ObservationConsumerPosition"`);
+    await prisma.$executeRawUnsafe(`DELETE FROM "ObservationHandoffCursor"`);
     spoolDir = mkdtempSync(path.join(tmpdir(), "cbdc-spool-"));
     // A port in the ephemeral range, fixed per run so a restart rebinds it.
     ingestion = await startIngestion(18300 + (process.pid % 300), spoolDir);
@@ -141,7 +144,11 @@ describe("Phase 3.4-S3 end-to-end durable handoff", { skip }, () => {
 
   it("C7: synthetic ingestion → spool → handoff → acceptance → replay → subscriber", async () => {
     const acceptor = createAcceptor(db);
-    const client = createHandoffClient({ url: ingestion.url, acceptor, limit: 50 });
+    const client = createHandoffClient({
+      url: ingestion.url, acceptor, limit: 50,
+      cursor: createHandoffCursor(db, "synthetic.fx"),
+    });
+    await client.start();
     const consumer = createSubscribingConsumer("c7");
     const publisher = createPublisher(db, { consumerId: "c7", subscribers: [consumer] });
     await publisher.reader.register();
@@ -189,8 +196,9 @@ describe("Phase 3.4-S3 end-to-end durable handoff", { skip }, () => {
     const beforeRows = await rowCount(prisma);
     const accepted = client.counters().accepted;
 
-    // The restart: a new client with no memory of its position, which is this
-    // slice's documented behaviour, and a new in-process consumer.
+    // The restart: a new client with no stored cursor of its own, so it starts
+    // from the beginning of what the spool still holds and the repeats are
+    // absorbed. (The durable-cursor path is covered in observationCursor.test.ts.)
     const restarted = createHandoffClient({ url: ingestion.url, acceptor, limit: 20 });
     await restarted.runOnce();
     const counters = restarted.counters();

@@ -34,6 +34,12 @@ export interface NewObservationEvent {
   payloadHash: string;
   sourceTimestamp: Date | null;
   envelope: unknown;
+  /**
+   * AD-4 §3.2's class, stored in its own column since 3.4-S4 Part B so an
+   * observed-only window is selected in SQL (AD-2 R-14). Defaults to
+   * "synthetic", which is the only class the validator accepts today.
+   */
+  provenanceClass?: string;
 }
 
 export interface StoredObservationEvent extends NewObservationEvent {
@@ -67,8 +73,8 @@ export async function persistEvent(
 ): Promise<PersistResult> {
   const inserted = await sql.$queryRawUnsafe<{ seq: bigint }>(
     `INSERT INTO "ObservationEvent"
-       ("eventId", "subject", "sourceId", "payloadHash", "sourceTimestamp", "envelope")
-     VALUES ($1::uuid, $2, $3, $4, $5::timestamptz, $6::jsonb)
+       ("eventId", "subject", "sourceId", "payloadHash", "sourceTimestamp", "envelope", "provenanceClass")
+     VALUES ($1::uuid, $2, $3, $4, $5::timestamptz, $6::jsonb, $7)
      ON CONFLICT ("eventId") DO NOTHING
      RETURNING "seq"`,
     event.eventId,
@@ -77,6 +83,7 @@ export async function persistEvent(
     event.payloadHash,
     event.sourceTimestamp,
     JSON.stringify(event.envelope),
+    event.provenanceClass ?? "synthetic",
   );
   const row = inserted[0];
   if (row !== undefined) return { kind: "stored", seq: row.seq };
@@ -108,6 +115,12 @@ export interface ReplayCounters {
 
 export interface ReplayReaderOptions {
   consumerId: string;
+  /**
+   * The provenance classes this reader's window may contain. Omitted reads
+   * every class. Applied in SQL, on the ("provenanceClass", "commitXid", "seq")
+   * index — not filtered after the rows are read (AD-2 R-14; 3.4-S4 Part B).
+   */
+  provenance?: readonly string[];
   /** Injected clock, for the window boundary only. Never a source of an envelope timestamp. */
   now?: () => number;
   windowMs?: number;
@@ -131,6 +144,10 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
   const { consumerId } = options;
   const now = options.now ?? (() => Date.now());
   const windowMs = options.windowMs ?? REPLAY_WINDOW_MS;
+  const provenance = options.provenance;
+  // The same predicate is used for the oldest-undelivered probe and the row
+  // scan, or a withheld class would look like an expired window.
+  const classFilter = provenance === undefined ? "" : ` AND "provenanceClass" = ANY($2)`;
   const counters: ReplayCounters = {
     passes: 0,
     delivered: 0,
@@ -180,8 +197,8 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
             const [oldestRow] = await tx.$queryRawUnsafe<{ oldest: Date | null }>(
               `SELECT min("insertedAt") AS oldest
                  FROM "ObservationEvent"
-                WHERE "commitXid" >= $1::xid8`,
-              position,
+                WHERE "commitXid" >= $1::xid8${classFilter}`,
+              ...(provenance === undefined ? [position] : [position, provenance]),
             );
             const safeXid = watermark!.safeXid;
             const oldest = oldestRow!.oldest;
@@ -197,12 +214,12 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
 
             const rows = await tx.$queryRawUnsafe<StoredObservationEvent & { commitXid: string }>(
               `SELECT "seq", "commitXid"::text AS "commitXid", "eventId", "subject", "sourceId",
-                      "payloadHash", "sourceTimestamp", "insertedAt", "envelope"
+                      "payloadHash", "sourceTimestamp", "insertedAt", "envelope", "provenanceClass"
                  FROM "ObservationEvent"
-                WHERE "commitXid" >= $1::xid8 AND "commitXid" < $2::xid8
+                WHERE "commitXid" >= $1::xid8 AND "commitXid" < $2::xid8${
+                  provenance === undefined ? "" : ` AND "provenanceClass" = ANY($3)`}
                 ORDER BY "subject", "commitXid", "seq"`,
-              position,
-              safeXid,
+              ...(provenance === undefined ? [position, safeXid] : [position, safeXid, provenance]),
             );
             if (rows.length === 0) {
               if (oldest !== null) {
@@ -247,6 +264,73 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
 
     counters() {
       return { ...counters };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3.4-S4 Part A: the durable handoff cursor.
+//
+// The producer's opaque spool position, persisted **after** the events up to it
+// are committed in P-2 and **only** then (AD-3 H-5), by compare-and-set on the
+// previous value. A crash between the commit and the cursor write redelivers
+// that page, which `event_id` idempotency absorbs; a cursor that moved first
+// would skip events, which is the loss this slice refuses.
+
+export interface HandoffCursorState {
+  position: number;
+  instanceId: string;
+}
+
+export interface HandoffCursor {
+  /** The stored position, or 0 with no row yet. */
+  load(): Promise<HandoffCursorState>;
+  /**
+   * Advances by compare-and-set. `false` means the stored value is no longer
+   * `expected`: another worker moved it, and the caller must not force it.
+   */
+  commit(expected: number, next: number, instanceId: string): Promise<boolean>;
+}
+
+export function createHandoffCursor(sql: RawSql, sourceId: string): HandoffCursor {
+  return {
+    async load(): Promise<HandoffCursorState> {
+      const rows = await sql.$queryRawUnsafe<{ position: bigint; instanceId: string }>(
+        `SELECT "position", "instanceId" FROM "ObservationHandoffCursor" WHERE "sourceId" = $1`,
+        sourceId,
+      );
+      const row = rows[0];
+      return row === undefined
+        ? { position: 0, instanceId: "" }
+        : { position: Number(row.position), instanceId: row.instanceId };
+    },
+
+    async commit(expected: number, next: number, instanceId: string): Promise<boolean> {
+      if (expected === 0) {
+        // First write for this source. ON CONFLICT DO UPDATE keeps the
+        // compare-and-set semantics when two workers start together.
+        const inserted = await sql.$executeRawUnsafe(
+          `INSERT INTO "ObservationHandoffCursor" ("sourceId", "position", "instanceId")
+           VALUES ($1, $2, $3)
+           ON CONFLICT ("sourceId") DO UPDATE
+              SET "position" = $2, "instanceId" = $3, "updatedAt" = CURRENT_TIMESTAMP
+            WHERE "ObservationHandoffCursor"."position" = 0`,
+          sourceId,
+          next,
+          instanceId,
+        );
+        return inserted === 1;
+      }
+      const updated = await sql.$executeRawUnsafe(
+        `UPDATE "ObservationHandoffCursor"
+            SET "position" = $2, "instanceId" = $3, "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "sourceId" = $1 AND "position" = $4`,
+        sourceId,
+        next,
+        instanceId,
+        expected,
+      );
+      return updated === 1;
     },
   };
 }

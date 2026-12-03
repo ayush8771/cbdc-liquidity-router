@@ -21,6 +21,7 @@ import { PrismaClient } from "@prisma/client";
 import { createApp } from "../../src/app.js";
 import type { DevUser } from "../../src/config/devTokens.js";
 import { createInferenceClient, type InferenceRequest, type JsonObject } from "../../src/inferenceClient/client.js";
+import { e2eGate } from "../helpers/e2eGate.js";
 import { newToken, sha256Hex } from "../helpers/devTokens.js";
 import { silentLogger, startServer } from "../helpers/server.js";
 import {
@@ -44,7 +45,7 @@ function event(subject: string, hash = "h1"): NewObservationEvent {
   };
 }
 
-describe("Phase 3.4-S1 gap-safe replay", { skip: DATABASE_URL === undefined ? "DATABASE_URL unset" : false }, () => {
+describe("Phase 3.4-S1 gap-safe replay", { skip: e2eGate(DATABASE_URL === undefined ? "DATABASE_URL is unset" : false) }, () => {
   let prisma: PrismaClient;
   let db: TxRunner;
 
@@ -345,7 +346,7 @@ describe("Phase 3.4-S1 gap-safe replay", { skip: DATABASE_URL === undefined ? "D
 // T-1/T-2 are tested in test/unit/observationIsolation.test.ts; replay load is
 // a different load, so it gets its own check.
 describe("A7: replay load does not affect routing or Phase 2 records (AD-6 T-1, T-2)", {
-  skip: DATABASE_URL === undefined ? "DATABASE_URL unset" : false,
+  skip: e2eGate(DATABASE_URL === undefined ? "DATABASE_URL is unset" : false),
 }, () => {
   const token = newToken();
   const users: DevUser[] = [

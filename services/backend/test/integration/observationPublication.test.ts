@@ -10,6 +10,7 @@ import { createApp } from "../../src/app.js";
 import type { DevUser } from "../../src/config/devTokens.js";
 import { createInferenceClient, type InferenceRequest, type JsonObject } from "../../src/inferenceClient/client.js";
 import { createAcceptor, LATE_HORIZON_MS } from "../../src/observations/acceptance.js";
+import { e2eGate } from "../helpers/e2eGate.js";
 import { createPublisher, createSubscribingConsumer } from "../../src/observations/publisher.js";
 import { persistEvent, type StoredObservationEvent, type TxRunner } from "../../src/observations/replayStore.js";
 import { newToken, sha256Hex } from "../helpers/devTokens.js";
@@ -20,7 +21,7 @@ const DATABASE_URL = process.env.DATABASE_URL;
 const T0 = Date.parse("2026-11-24T10:00:00.000Z");
 
 describe("Phase 3.4-S2 acceptance, late events and publication", {
-  skip: DATABASE_URL === undefined ? "DATABASE_URL unset" : false,
+  skip: e2eGate(DATABASE_URL === undefined ? "DATABASE_URL is unset" : false),
 }, () => {
   let prisma: PrismaClient;
   let db: TxRunner;

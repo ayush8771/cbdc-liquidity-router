@@ -1,4 +1,5 @@
 import type { Acceptor, AcceptResult } from "./acceptance.js";
+import type { HandoffCursor } from "./replayStore.js";
 
 // Phase 3.4-S3: the backend half of AD-3 H-1's durable handoff, decided by the
 // owner on 3 December 2026. Authorized by docs/PHASE3_34S3_AUTHORIZATION.md §3
@@ -16,11 +17,19 @@ import type { Acceptor, AcceptResult } from "./acceptance.js";
 // page size are all checked before any event is accepted. A refused page
 // advances nothing.
 //
-// AD-6 B-3: this module imports nothing from routing, mappers, the inference
-// client, the database layer or config. The acceptor and `fetch` come in by
-// injection.
+// The position is **durable** since 3.4-S4 Part A: it is loaded from
+// `ObservationHandoffCursor` at construction and written by compare-and-set
+// after the page's events are committed, never before. A crash between the two
+// redelivers that page; a cursor written first would skip it.
 //
-// shortcut: after a backend restart the client resumes from position 0 and lets event_id idempotency absorb the repeats, because a durable cursor needs a column this slice may not add; store the position once the §6 migration is authorized.
+// Missing offsets are detected, not assumed away: the producer returns a
+// `positions` array beside `events`, and a page whose positions are not
+// contiguous from `after` is **refused** and counted rather than accepted as a
+// whole sequence.
+//
+// AD-6 B-3: this module imports nothing from routing, mappers, the inference
+// client, the database layer or config. The acceptor, the cursor and `fetch`
+// come in by injection.
 
 export const HANDOFF_PATH = "/v2/events";
 export const SUPPORTED_PROTOCOL_MAJOR = 2;
@@ -43,6 +52,7 @@ export type HandoffRefusal =
   | "body_shape"
   | "protocol_version"
   | "position"
+  | "position_gap"
   | "page_too_large"
   | "not_json";
 
@@ -64,6 +74,10 @@ export interface HandoffCounters {
   unavailable: number;
   /** The position acknowledged so far: the consumer's durable frontier. */
   position: number;
+  /** Pages refused because a spool offset was missing (AD-3 §6 gap counters). */
+  positionGaps: number;
+  /** Cursor advances refused by compare-and-set: another worker moved it. */
+  cursorConflicts: number;
   /** How far the last page's `next` ran ahead of the acknowledged position. */
   lag: number;
 }
@@ -72,12 +86,19 @@ export interface HandoffClientOptions {
   /** Ingestion's base URL. A fixed value from configuration, never from a request. */
   url: string;
   acceptor: Acceptor;
+  /**
+   * The durable cursor. Omitted keeps the position in memory only, which is
+   * for tests that have no database; the service path always passes one.
+   */
+  cursor?: HandoffCursor;
   limit?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
 
 export interface HandoffClient {
+  /** Loads the durable position. Call once before the first pass. */
+  start(): Promise<void>;
   /** One page: fetch, accept, then acknowledge if every event was accepted. */
   runOnce(): Promise<HandoffOutcome>;
   counters(): HandoffCounters;
@@ -114,8 +135,11 @@ export function createHandoffClient(options: HandoffClientOptions): HandoffClien
     refusedPages: {},
     unavailable: 0,
     position: 0,
+    positionGaps: 0,
+    cursorConflicts: 0,
     lag: 0,
   };
+  let instanceId = "";
 
   const refuse = (reason: HandoffRefusal): HandoffOutcome => {
     counters.refusedPages[reason] = (counters.refusedPages[reason] ?? 0) + 1;
@@ -147,6 +171,13 @@ export function createHandoffClient(options: HandoffClientOptions): HandoffClien
 
   return {
     position: () => position,
+
+    async start(): Promise<void> {
+      if (options.cursor === undefined) return;
+      const stored = await options.cursor.load();
+      position = stored.position;
+      counters.position = stored.position;
+    },
 
     async runOnce(): Promise<HandoffOutcome> {
       counters.passes += 1;
@@ -190,6 +221,21 @@ export function createHandoffClient(options: HandoffClientOptions): HandoffClien
       // The server must answer the position asked for, and may never move it
       // backwards or past a page it did not send.
       if (after !== position || next < position || body.events.length > limit) return refuse("position");
+      // Each event's spool offset, so a hole is visible instead of assumed away.
+      const positions = body.positions;
+      if (!Array.isArray(positions) || positions.length !== body.events.length
+          || !positions.every(isWholeNumber)) {
+        return refuse("body_shape");
+      }
+      for (let i = 0; i < positions.length; i += 1) {
+        const expected = (i === 0 ? after : (positions[i - 1] as number)) + 1;
+        if (positions[i] !== expected) {
+          counters.positionGaps += 1;
+          return refuse("position_gap");
+        }
+      }
+      if (positions.length > 0 && positions[positions.length - 1] !== next) return refuse("position");
+      if (typeof body.instance_id === "string") instanceId = body.instance_id;
 
       counters.pages += 1;
       counters.lag = next - position;
@@ -216,8 +262,17 @@ export function createHandoffClient(options: HandoffClientOptions): HandoffClien
         counters.unacknowledged += 1;
         return { kind: "delivered", received: body.events.length, accepted: 0, position: { after, next }, acknowledged: false };
       }
-      // Durably accepted, so the position may advance: the next request's
-      // `after` is the acknowledgement (AD-3 H-5).
+      // Durably accepted, so the position may advance: the cursor is written
+      // only now, and the next request's `after` is the acknowledgement to the
+      // producer (AD-3 H-5).
+      if (options.cursor !== undefined) {
+        const advanced = await options.cursor.commit(position, next, instanceId);
+        if (!advanced) {
+          counters.cursorConflicts += 1;
+          counters.unacknowledged += 1;
+          return { kind: "delivered", received: body.events.length, accepted: body.events.length, position: { after, next }, acknowledged: false };
+        }
+      }
       position = next;
       counters.position = next;
       counters.lag = 0;

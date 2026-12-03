@@ -287,6 +287,86 @@ jobs:
           (cd services/backend && node --import tsx ../../infra/testing/observations/dump_frames.ts "$RUNNER_TEMP/frames.json")
           python infra/scripts/check_event_contracts.py --frames "$RUNNER_TEMP/frames.json"
 
+  phase34-handoff-e2e:
+    name: Phase 3.4 durable handoff end to end (ingestion -> backend -> replay -> subscriber)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # MANDATORY, never skipped: CBDC_REQUIRE_E2E=1 makes a missing DATABASE_URL or a
+    # missing Python ingestion component FAIL the suites instead of skipping them
+    # (services/backend/test/helpers/e2eGate.ts), and the JUnit no-skip check runs too.
+    services:
+      postgres:
+        image: postgres:18.6-bookworm
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test
+      CBDC_REQUIRE_E2E: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: services/backend/package-lock.json
+
+      # The ingestion component is standard library only: nothing to install.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10.11"
+
+      - name: Install (lockfile only)
+        working-directory: services/backend
+        run: npm ci
+
+      - name: The ingestion component must be importable (no skip)
+        working-directory: services/ingestion
+        run: python -c "import cbdc_ingestion; print(cbdc_ingestion.SOURCE_ID)"
+
+      - name: Type check
+        working-directory: services/backend
+        run: npm run typecheck
+
+      - name: Apply migrations
+        working-directory: services/backend
+        run: npx prisma migrate deploy
+
+      # The schema and the database must agree: a migration that drifts fails here.
+      - name: No schema drift
+        working-directory: services/backend
+        run: npx prisma migrate diff --from-schema-datamodel prisma/schema.prisma --to-url "$DATABASE_URL" --exit-code
+
+      # Serially, because these files share one database (scripts/run-tests.mjs does the same).
+      - name: Durable handoff, replay, publication and cursor suites
+        working-directory: services/backend
+        env:
+          PYTHON: python
+        run: |
+          node --import tsx --test --test-concurrency=1             --test-reporter=spec --test-reporter-destination=stdout             --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/p34-e2e.xml"             test/integration/observationReplay.test.ts             test/integration/observationPublication.test.ts             test/integration/observationCursor.test.ts             test/integration/observationHandoff.test.ts
+
+      - name: No skipped test
+        run: python infra/scripts/assert_junit_no_skips.py "$RUNNER_TEMP/p34-e2e.xml"
+
+      - name: The spool volume survives the container being replaced (real Docker)
+        env:
+          CBDC_REQUIRE_DOCKER: "1"
+        run: |
+          python -m pytest -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/p34-volume.xml"             infra/scripts/tests/test_spool_volume_recovery.py
+
+      - name: No skipped test (volume recovery)
+        run: python infra/scripts/assert_junit_no_skips.py "$RUNNER_TEMP/p34-volume.xml"
+
   web-observations:
     name: web observation panel (lint, types, tests, build)
     runs-on: ubuntu-24.04

@@ -29,7 +29,9 @@ def run_text(job):
 def test_jobs_and_runner(wf):
     assert wf["name"] == "phase3-observations"
     assert set(wf["jobs"]) == {"contracts", "ingestion-unit", "compose-invariants", "backend-observations", "web-observations",
-                                "nginx-sse", "runtime", "guards", "regression-gate", "acceptance-stack", "acceptance-browser"}
+                                "nginx-sse", "runtime", "guards", "regression-gate", "acceptance-stack", "acceptance-browser",
+                                # Phase 3.4: the mandatory durable-handoff end-to-end job.
+                                "phase34-handoff-e2e"}
     for name, job in wf["jobs"].items():
         assert job["runs-on"] == "ubuntu-24.04", name
         assert job["timeout-minutes"] <= (90 if name.startswith(("acceptance", "regression")) else 20), name
@@ -340,3 +342,25 @@ def test_phase3_browser_spec_is_outside_the_phase2_playwright_discovery(wf):
     assert '"-c", "playwright.p3.config.ts"' in runner and "e2e/p3/observations.spec.ts" in runner
     assert "observations.spec" not in (ROOT / ".github" / "workflows" / "phase2-stack.yml").read_text(encoding="utf-8"), "Phase 2 workflows are untouched"
     assert "e2e/p3/observations.spec.ts" in run_text(wf["jobs"]["acceptance-browser"]) + TEXT
+
+
+def test_the_phase34_e2e_job_cannot_skip_its_prerequisites(wf):
+    """Item 2 of the 3 December 2026 instruction: missing dependencies must FAIL.
+
+    The gate is three things together, so none of them can quietly go away: the
+    job sets CBDC_REQUIRE_E2E=1 (which makes the suites throw instead of
+    skipping), it runs a real PostgreSQL service and a real Python import check,
+    and it asserts the JUnit report contains no skipped test.
+    """
+    job = wf["jobs"]["phase34-handoff-e2e"]
+    assert job["env"]["CBDC_REQUIRE_E2E"] == "1"
+    assert job["env"]["DATABASE_URL"].startswith("postgresql://")
+    assert job["services"]["postgres"]["image"].startswith("postgres:18.6")
+    steps = chr(10).join(str(step.get("run", "")) for step in job["steps"])
+    assert "import cbdc_ingestion" in steps, "the component must be imported, not assumed"
+    assert "prisma migrate deploy" in steps and "--exit-code" in steps, "migrations and drift"
+    assert steps.count("assert_junit_no_skips.py") == 2, "both reports are checked for skips"
+    for suite in ("observationReplay", "observationPublication", "observationCursor", "observationHandoff"):
+        assert f"test/integration/{suite}.test.ts" in steps, suite
+    assert "test_spool_volume_recovery.py" in steps, "the real-container volume check runs"
+    assert 'CBDC_REQUIRE_DOCKER: "1"' in open(WORKFLOW, encoding="utf-8").read()

@@ -53,6 +53,9 @@ export function normalizeEvent(raw: unknown): NormalizeResult {
       sourceTimestamp: new Date(sourceTimestamp),
       envelope: event,
       provenance: event.provenance_class,
+      // The stored column (3.4-S4 Part B) takes the same value, from the
+      // validated envelope and never inferred.
+      provenanceClass: event.provenance_class,
       supersedes: event.supersedes,
       // validateEnvelope has already checked this is a real instant.
       sourceMs: timestampMs(sourceTimestamp) as number,

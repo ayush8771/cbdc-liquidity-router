@@ -15,9 +15,11 @@ import { createReplayReader, type ReplayReader, type StoredObservationEvent, typ
 // subscribers.
 //
 // Provenance separation (AD-2 R-14, AD-4 §3.2): a subscriber declares the
-// classes it accepts and never sees another. No migration is authorized, so the
-// class is read from the stored envelope and filtered here rather than in SQL.
-// shortcut: provenance filtered in the publisher, not in SQL, because no column may be added; add an indexed provenance column when a migration is authorized.
+// classes it accepts and never sees another. Since 3.4-S4 Part B the class is a
+// stored column, so the reader's window is narrowed **in SQL** to the union of
+// the subscribers' classes, on the ("provenanceClass", "commitXid", "seq")
+// index. The per-subscriber filter below still applies, because a publisher with
+// subscribers of different classes reads the union and then splits it.
 
 export type ProvenanceClass = FxEnvelope["provenance_class"];
 
@@ -66,10 +68,16 @@ export interface PublisherOptions {
 }
 
 export function createPublisher(db: TxRunner, options: PublisherOptions): Publisher {
+  // The union of what any subscriber accepts. Undefined when any subscriber
+  // takes every class, which is the only case that must read all of them.
+  const accepted = options.subscribers.some((s) => s.accepts === undefined)
+    ? undefined
+    : [...new Set(options.subscribers.flatMap((s) => [...(s.accepts ?? [])]))];
   const reader = createReplayReader(db, {
     consumerId: options.consumerId,
     now: options.now,
     windowMs: options.windowMs,
+    provenance: accepted,
   });
   const counters: PublishCounters = {
     passes: 0,

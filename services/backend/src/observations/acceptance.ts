@@ -75,6 +75,8 @@ export function createAcceptor(sql: RawSql, options: AcceptorOptions = {}): Acce
       return { kind: "late_outside_retention", eventId: event.eventId, lagMs };
     }
 
+    // `event` already carries `provenanceClass` through NormalizedEvent, so the
+    // stored column and the envelope can never disagree.
     const stored = await persistEvent(sql, event, conflictRule);
     if (stored.kind !== "stored") {
       count(stored.kind);
