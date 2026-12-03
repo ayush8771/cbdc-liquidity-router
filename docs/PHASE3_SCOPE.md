@@ -1,9 +1,9 @@
 # Major Phase 3 — Real-Time Streaming & Production: Scope
 
 **Document type:** Phase 3 scope and decision record. Not an implementation specification.
-**Status:** v1.4, 25 November 2026. **Accepted.** The project owner accepted v0.3 as the milestone 3.0 decision record on 24 November 2026. v1.4 records the D-24 implementation authorization: the owner's approval of the AD-1 component view v0.5, AD-4 v0.2 and AD-6 v0.2 for the D-24 slice, and D-25, the D-24-only inference-network isolation exception. v1.3 records D-24, the synthetic demo slice. v1.2 records that AD-4 and AD-6 are drafted, not approved. v1.1 adds D-22 (an approved AD-1 component view is required before any code milestone) and D-23 (the AD-2, AD-5 and AD-12 reviewers are confirmed). v1.0 added the decisions made with the acceptance: the first milestone 3.1 decisions F-1 to F-6 (§2.3), and the approved gate reviewers, second-reviewer rule and deliverable leads (D-19 to D-21).
-**Milestone state:** 3.0 is **complete**. 3.1 (architecture documents) has **begun**: its first decisions are recorded. The **AD-1 component view v0.5, AD-4 v0.2 and AD-6 v0.2 are approved for the D-24 slice only** (25 November 2026, §2.2.3); the other deliverables are not written yet. 3.2–3.7 are **not started** and **not authorized**: §4 of the component view (the placement of later components) is not confirmed, so D-22 is not satisfied for them.
-**Authorization:** **The D-24 slice is authorized for implementation** as of 25 November 2026: its three document preconditions are met (§2.2.2, §2.2.3). No other application code is authorized. Under F-1, as tightened by D-22, a code milestone (3.2–3.7) may begin once the **AD-1 component view** and its own required 3.1 deliverables are approved, subject to its dependencies, and each gated capability also needs its gate. **No gate has passed.**
+**Status:** v1.5, 3 December 2026. **Accepted.** The project owner accepted v0.3 as the milestone 3.0 decision record on 24 November 2026. v1.5 records **D-26** and **D-27** — which the earlier versions did not mention — and reviews milestone 3.2 against its approved content (§2.2.6). v1.4 records the D-24 implementation authorization: the owner's approval of the AD-1 component view v0.5, AD-4 v0.2 and AD-6 v0.2 for the D-24 slice, and D-25, the D-24-only inference-network isolation exception. v1.3 records D-24, the synthetic demo slice. v1.2 records that AD-4 and AD-6 are drafted, not approved. v1.1 adds D-22 (an approved AD-1 component view is required before any code milestone) and D-23 (the AD-2, AD-5 and AD-12 reviewers are confirmed). v1.0 added the decisions made with the acceptance: the first milestone 3.1 decisions F-1 to F-6 (§2.3), and the approved gate reviewers, second-reviewer rule and deliverable leads (D-19 to D-21).
+**Milestone state:** 3.0 is **complete**. 3.1 (architecture documents) has **begun**: its first decisions are recorded. The **AD-1 component view v0.5, AD-4 v0.2 and AD-6 v0.2 are approved for the D-24 slice only** (25 November 2026, §2.2.3); the other deliverables are not written yet. **Milestone 3.2's security foundation is authorized (D-27, 2 December 2026) and implemented, but 3.2 is NOT complete**: its approved content includes "dev mode removed", and D-27 §3 deliberately preserved `AUTH_MODE=dev` (§2.2.6). **3.3-L, 3.4, 3.5, 3.6 and 3.7 are not started and not authorized**, as is the 3.3-S exit.
+**Authorization:** **The D-24 slice is authorized for implementation** as of 25 November 2026: its three document preconditions are met (§2.2.2, §2.2.3). **Milestone 3.2's security foundation is additionally authorized by D-27** as of 2 December 2026 (§2.2.6), and the bounded 3.3-A and 3.3-S Target A work by §2.2.4 and §2.2.5. No other application code is authorized. Under F-1, as tightened by D-22, a code milestone (3.2–3.7) may begin once the **AD-1 component view** and its own required 3.1 deliverables are approved, subject to its dependencies, and each gated capability also needs its gate. **No gate has passed.**
 **Derived from:** `docs/FUTURE_PHASES_ROADMAP.md` §4 (Phase 3), §5 (technology status), §6 "Architecture decisions that remain open" and §7 (principles); `docs/PHASE2_ARCHITECTURE.md`; `docs/PHASE2_API_CONTRACT.md` v0.4; `docs/PHASE2_STATUS.md`.
 **Phase 3 implementation status:** **not started.** No live feeds, no streaming, no production inference.
 **Phase 2 status:** **integration sign-off recorded** (D-14, §2.2). This is not a production-readiness statement and not formal OpenAPI approval.
@@ -19,6 +19,7 @@
 
 ### Revision history
 
+- **v1.5 (3 December 2026).** Records **D-26** (solo development mode) and **D-27** (the narrow AD-10 authorization for the rest of milestone 3.2: authentication, sessions, secrets, request guards and CSP enforcement), neither of which appeared in v1.4, together with the two bounded exceptions E-1 and E-2 of 3 December 2026. Reviews milestone **3.2 against its approved §7.1 content** and records that it is **not complete**: "dev mode removed" is outstanding because D-27 §3 deliberately preserved `AUTH_MODE=dev`. Classifies the exit criteria 3.2 touches as satisfied, deferred or blocked, and names the next actionable Target B work (§2.2.6). **No gate passes, no exit criterion is lowered, and no milestone beyond 3.2's authorized security foundation is started or authorized.**
 - **v1.4 (25 November 2026).** Records the **D-24 implementation authorization** (§2.2.3): the project owner's approval of the AD-1 component view **v0.5**, AD-4 **v0.2** and AD-6 **v0.2**, for the D-24 slice only; the reviewer verdicts behind them (Dev B, Dev C and Dev D approvals of AD-1 v0.5, and Dev A's technical approval of the ingestion contract, the four FX pairs, the ordering and quarantine rules and the shared hash fixtures); and **D-25**, the D-24-only inference outbound-network isolation exception. **AD-6 B-4 stays unresolved** and is closed by AD-10; T-5 is claimed for the ingestion side only. No milestone 3.2–3.7 is authorized, no exit criterion, gate or milestone dependency changed, and **no gate has passed.**
 - **v1.3 (24 November 2026).** Records D-24 (§2.2.2): the owner approves a local-only synthetic FX demo slice, as a narrow exception to F-1. D-22 applies to it in full. The AD-1 component view is drafted, not approved. No gate has passed, and no exit criterion, gate or milestone dependency changed.
 - **v1.2 (24 November 2026).** Records that AD-4 and AD-6 are drafted, not approved, and that the owner decided eight of their questions: AD4-Q2, Q3, Q4 and Q8 (AD-4 §11.1) and AD6-Q1 to Q4 (AD-6 §9.1). §3.D's proposed fallback is noted as not applying to observation outages (AD6-Q2). No gate has passed, and no exit criterion, milestone dependency or gate changed.
@@ -124,6 +125,7 @@ Status documents and the UI use this description. They do not describe Phase 3 r
 | D-24 | **Synthetic demo slice:** one local-only, synthetic FX streaming slice (Python generator → Express SSE → React dashboard) may be built as a narrow exception to F-1, under the conditions in §2.2.2. D-22 stays mandatory. | §2.2.2 |
 | D-25 | **Inference outbound-network isolation exception, D-24 only.** For the D-24 slice the owner waives enforcement of AD-6 **B-4** on the **inference** side: the slice delivers only the ingestion side. **B-4 stays unresolved**, is closed by **AD-10**, whose exposure plan must state how inference egress is controlled, and the exception extends to no later milestone or component. It is **not Gate 4 evidence, and no gate has passed** (D-6, D-18). | §2.2.3; AD-1 component view §5 item 1 |
 | D-26 | **Solo development mode.** The project owner is the sole reviewer and approver; **D-20's second-reviewer rule is not satisfiable and is not claimed**, and D-23's reviewer assignments are superseded for future reviews and kept as history. Documents approved this way state that **no independent human review** exists. Also records the **narrow AD-10 authorization for the Phase 3.2-S1 security-header slice only**; AD-10 stays DRAFT v0.2 and milestone 3.2 as a whole stays unauthorized. **No gate passes.** | `docs/PHASE3_D26_SOLO_GOVERNANCE.md` |
+| D-27 | **Narrow AD-10 authorization for the rest of Phase 3.2** — authentication, sessions, secrets, request guards and CSP enforcement — with corrections C1 to C4 and remedies R1 to R9; approves `PHASE3_AD11_PART_A.md` (P-7, P-8) and `PHASE2_API_CONTRACT_V05.md` as prerequisites. **AD-10 stays DRAFT v0.2 as a document.** Milestone 3.2 is thereby authorized and implemented, but **not complete**: "dev mode removed" is outstanding (§2.2.6). Two bounded exceptions, **E-1** and **E-2**, were approved on 3 December 2026. **No gate passes; the external security review Gate 4 needs is not obtained.** | `docs/PHASE3_D27_AD10_32_AUTHORIZATION.md`; §2.2.6 |
 
 #### 2.2.1 Evidence for D-14
 
@@ -219,9 +221,9 @@ Each approval is **version-specific**. A later revision of any of the three need
 | 5 | **AD-8 PARTIALLY approved — the synthetic rows only** | `PHASE3_AD8_BUDGETS.md` **v0.8, partial** | §3.5's `synthetic` column, §4.2's `synthetic` row with §4.3, §4.4's synthetic plausibility bounds. **Decides AD8-Q6**; **Q1 to Q5 and Q7 to Q10 stay open**, and **Q4 and Q8 must be settled before milestone 3.4**. The §8.2 service-level 10 s budget is **not** approved. **AD-8 as a whole is NOT approved, so F-5's targets stay provisional and official exit criterion 9 stays unmet** |
 | 6 | **The bounded 3.3-A scope, exclusions and acceptance criteria approved** | `PHASE3_33A_AUTHORIZATION.md` **v1.0** | §7's scope as **complete and exclusive**, §8's **twelve exclusions**, §9's **nineteen** criteria — **except criterion 8's third clause**, "one active generator configuration per `source_id`", which was **`[PENDING: AD4P2-Q2]`** and **not authorized** on this record. *(Dated pointer, added 27 November 2026: that clause is **authorized for 3.3-A only** by the owner's grant of **AD4P2-Q2** of 27 November 2026 — §2.2.5 and `PHASE3_33A_AUTHORIZATION.md` **v1.1** §13.3. This row's 26 November record is otherwise unchanged.)* Criterion 10a stays **deferred**; **A-4 is not exercised, so the 3.3-S exit is not reached** |
 
-**What these six decisions do not do.** **No gate passes: all four capability gates remain CLOSED** (D-6, D-18). **No provider, site, checkpoint or knowledge write is approved.** **The D-24 slice is unchanged**, and its approved values, contracts and behaviour stand exactly as recorded in §2.2.2 and §2.2.3. **Milestones 3.2, 3.3-L, 3.4, 3.5, 3.6 and 3.7 are not authorized**, nor is the **3.3-S exit**. **`ppoProjected` stays disabled and the OpenAPI files stay DRAFT.** Nothing is reachable outside the private development environment (D-16). **No implementation has been authorized to begin** on this record.
+**What these six decisions do not do.** **No gate passes: all four capability gates remain CLOSED** (D-6, D-18). **No provider, site, checkpoint or knowledge write is approved.** **The D-24 slice is unchanged**, and its approved values, contracts and behaviour stand exactly as recorded in §2.2.2 and §2.2.3. **Milestones 3.2, 3.3-L, 3.4, 3.5, 3.6 and 3.7 are not authorized**, nor is the **3.3-S exit**. *(Dated pointer, 3 December 2026: **milestone 3.2's security foundation was subsequently authorized by D-27** on 2 December 2026, §2.2.6. This paragraph is unchanged as the record of what the 26 November decisions did; the other milestones and the 3.3-S exit are still unauthorized.)* **`ppoProjected` stays disabled and the OpenAPI files stay DRAFT.** Nothing is reachable outside the private development environment (D-16). **No implementation has been authorized to begin** on this record.
 
-**Still not approved, for the avoidance of doubt:** **AD-4 Part 2** (a DRAFT with no technical review; **AD4P2-Q1 and Q3 to Q7 undecided** — **Q2 is granted for Phase 3.3-A only**, §2.2.5, which approves no part of the document), **AD-2 v0.2**, **AD-3 v0.3**, **AD-6 Part 2 v0.2**, **AD-7**, **AD-9**, **AD-10 v0.2**, **AD-11 v0.3**, **AD-13 v0.3**, and **AD-8 as a whole**. **AD-6 B-4 stays unresolved** under **D-25**, and **AD-6 must not be described as fully enforced**.
+**Still not approved, for the avoidance of doubt:** **AD-4 Part 2** (a DRAFT with no technical review; **AD4P2-Q1 and Q3 to Q7 undecided** — **Q2 is granted for Phase 3.3-A only**, §2.2.5, which approves no part of the document), **AD-2 v0.2**, **AD-3 v0.3**, **AD-6 Part 2 v0.2**, **AD-7**, **AD-9**, **AD-10 v0.2**, **AD-11 v0.3**, **AD-13 v0.3**, and **AD-8 as a whole**. *(Dated pointer, 3 December 2026: **AD-11 Part A** — P-7 `SecurityEvent` and P-8 `Session` only — **was approved under D-27** on 2 December 2026, with the bounded E-1 exception added on 3 December. AD-11 as a document, and **AD-10 v0.2**, remain DRAFT and unapproved.)* **AD-6 B-4 stays unresolved** under **D-25**, and **AD-6 must not be described as fully enforced**.
 
 **Technical sign-offs behind these decisions**, all relayed from PR #38 (merged at `4a4a7c4`) and **not quoted**: **Dev A** — AD-1 Part 2 D-22 placement, and AD-12's D-23 Stage 1E requirements including the three-way cap rule; **Dev B (Anvesh)** — AD-1 Part 2 D-22, AD-12 D-23, AD-5 v0.7b at `bfecb46` covering §8.2b and AD5-Q8, AD-8 §8.2; **Dev C (Varshini)** — AD-1 Part 2 within the Dev C scope, and AD-8's synthetic freshness profile; **Dev D (Nisarga)** — AD-1 Part 2 §7.3 and §7.3.1, AD-8, AD-12's harness items and AD-5's registry, posture and CI areas.
 
@@ -234,6 +236,92 @@ Each approval is **version-specific**. A later revision of any of the three need
 | **AD4P2-Q2 granted — one active generator configuration per `source_id`**, adopted as a **registry configuration rule** on the **registry-selected synthetic adapter path**, which authorizes **acceptance criterion 8's third clause** | `PHASE3_33A_AUTHORIZATION.md` **v1.1** §6.1, §9 criterion 8, §13.3 | **Phase 3.3-A only.** **AD-4 Part 2 is NOT approved as a document** and stays a DRAFT with no technical review; **AD4P2-Q1 and Q3 to Q7 stay undecided**. **No derivation, envelope field, schema, contract or threshold changes**, and the approved **C-1 `event_id` derivation is unchanged**, its **residual risk still open**. **The D-24 slice is unchanged** and its generator keeps its exemption. **No milestone beyond 3.3-A is authorized**, nor the **3.3-S exit** |
 
 **What this decision does not do.** It **passes no gate: all four capability gates remain CLOSED** (D-6, D-18). It **approves no provider, site, checkpoint or knowledge write**, **extends no other document's approval**, and **authorizes no implementation to begin** — the owner has directed that none begin on the 3.3-A record. The decisions of §2.2.4, and of §2.2.3 before it, stand exactly as recorded.
+
+### 2.2.6 D-26 and D-27, and the Phase 3.2 status review (project owner, 2–3 December 2026)
+
+**[APPROVED]** Two records the earlier versions of this document do not mention, and the status review
+of what they produced. `docs/PHASE3_D26_SOLO_GOVERNANCE.md` and
+`docs/PHASE3_D27_AD10_32_AUTHORIZATION.md` hold the authoritative text.
+
+| # | Decision | Record | Bound |
+|---|---|---|---|
+| 1 | **D-26 — solo development mode** | `PHASE3_D26_SOLO_GOVERNANCE.md` | The owner is sole reviewer and approver. **D-20's second-reviewer rule is not satisfiable and is not claimed.** Every document approved this way states that no independent human review exists. Also records the **narrow AD-10 authorization for the 3.2-S1 security-header slice only** |
+| 2 | **D-27 — narrow AD-10 authorization for the rest of Phase 3.2**: authentication, sessions, secrets, request guards and CSP enforcement | `PHASE3_D27_AD10_32_AUTHORIZATION.md`, approved 2 December 2026 | Authorizes **implementation of milestone 3.2's security foundation**, with corrections C1 to C4 and remedies R1 to R9, plus `PHASE3_AD11_PART_A.md` (P-7, P-8 only) and `PHASE2_API_CONTRACT_V05.md` as prerequisites. **AD-10 stays DRAFT v0.2 as a document**; the record approves the listed decisions and nothing else |
+| 3 | **Two bounded exceptions**, 3 December 2026 | D-27 §7.5 | **E-1:** column-scoped `UPDATE` of `engineResponse` on three tables, for the existing verbatim-preservation transaction only (AD-11 Part A §4.1). **E-2:** the authentication throttle revised to **60 r/m, burst 20**, retaining Keycloak brute-force protection, with the NAT limitation documented (AD-10 §5.3.1) |
+
+**This supersedes the blanket statement that milestone 3.2 is unauthorized.** Earlier text in §2.2.3
+item "It authorizes no milestone", §2.2.4's closing paragraph and §12's summary were written before
+D-27 and are kept as the record of what those earlier decisions did. From 2 December 2026, **milestone
+3.2's security foundation is authorized and implemented**; milestones **3.3-L, 3.4, 3.5, 3.6 and 3.7
+remain unauthorized**, as does the **3.3-S exit**.
+
+#### Milestone 3.2 against its approved content (§7.1)
+
+§7.1 defines 3.2 as "Identity provider, dev mode removed, httpOnly cookies, strict CSP, secrets
+management, authorization and rate limits", and Gate 4's evidence list (§8, Gate 4) repeats it.
+Measured against the evidence in D-27 §7.1, §7.4, §7.6 and §7.7:
+
+| Content item | State | Evidence |
+|---|---|---|
+| Identity provider integrated | **Satisfied** | Keycloak 26.4.7 behind the web service, no published port; a real end-to-end login, and O-1, O-2, O-5, O-6 against the live provider. In CI each run: `phase3-oidc-smoke`, 35/35 |
+| **Dev mode removed** | **NOT satisfied — deliberately** | **D-27 §3 preserves "contract v0.4 behaviour for every endpoint in `AUTH_MODE=dev`".** The cookie-session path is selected by `AUTH_MODE` / `VITE_AUTH_MODE`, and `dev` is what the shipped defaults choose: `infra/env/backend.env.example` sets `AUTH_MODE=dev` and `services/web/Dockerfile` defaults `ARG VITE_AUTH_MODE=dev`, so the plain `infra/compose.yaml` stack runs in dev mode and only the `compose.oidc.yaml` overlay selects `oidc`. (`config.ts` itself takes no implicit default — it **requires** `AUTH_MODE` to be `dev` or `oidc` — so what is outstanding is the removal of the mode, not of a fallback.) Removing it, or making a pilot build refuse it, is **outside D-27's grant** and needs a further decision |
+| HttpOnly cookies | **Satisfied** | `cbdc_session` and `cbdc_login` are `HttpOnly`, `SameSite=Lax`; no credential exists in JavaScript under `oidc`. Asserted live and in the web suite |
+| Strict CSP | **Satisfied** | Enforced, not report-only, as the §5.2 directive set with `form-action 'self'`; asserted by `nginxSecurityHeaders.test.ts` and observed live |
+| Secrets management, nothing in source control | **Satisfied** | Compose secrets are files outside the checkout; X-1 passes in CI (no secret value in `docker inspect`), after the two defects in D-27 §7.2 item 7 and §7.7 item 2 were fixed |
+| Authorization | **Satisfied** | Roles come only from the seeded `User` row, never an IdP claim (R8, AD10-D18); the AD-11 Part A privilege split is **in effect** — the backend connects as `cbdc_app` and `db:roles:verify` reports 25/25 in CI |
+| Rate limits | **Satisfied as a control; not load-tested** | Per-user limit and edge zones, revised under E-2; `run_rate_checks.py` 8/8 in CI. Gate 4's "authorization and rate limits **tested**" also wants load, which is not run |
+
+**Milestone 3.2 is therefore NOT complete**, on one item, and that item is outstanding because the
+authorizing record deliberately kept it. Its §7.1 Exit column also reads "3.2 complete; **Gate 4
+evidence assembled with 3.7's private-env items**", and 3.7 has not started — so the milestone's exit
+cannot be reached yet even once dev mode goes. **No gate passes on this record; all four capability
+gates remain CLOSED**, and the **external security review that Gate 4 requires is not obtained and is
+not substituted by solo approval** (D-26 §1.1).
+
+#### Official exit criteria (§8.1, §8.2) touched by 3.2
+
+| Criterion | State |
+|---|---|
+| 5 — security, auditing, monitoring and deployment tested and documented | **Partially advanced, not met.** Security and auditing are implemented and documented for the private environment; **monitoring and deployment are milestone 3.7**, not started. Encryption in transit is absent (AD10-D8) |
+| 9 — latency budget recorded, load tests measure against it | **Unmet and unchanged.** AD-8 is approved for synthetic rows only, so F-5's targets stay provisional; no load test exists |
+| 10 — each gate has a written decision record | **Not yet applicable.** No gate has been decided, so there is nothing to record. D-26 and D-27 are authorization records, not gate decisions |
+| 12 — the pilot boundary holds | **Holds.** No funds, no settlement, no real ledger, nothing reachable outside the private environment (D-16) |
+| 1, 2, 3, 4, 6, 7, 8, 11 | **Untouched by 3.2.** They concern live sources, streaming, inference and provenance labelling |
+
+#### Deferred, and genuinely blocked
+
+| Item | Classification | Why |
+|---|---|---|
+| Dev-mode removal / a pilot build that refuses `AUTH_MODE=dev` | **Deferred by decision** | D-27 §3 preserved it. Needs a successor authorization; it is the last 3.2 content item |
+| TLS on the published port | **Deferred (AD10-D8 unapproved)** | Now known to be a **precondition** for any non-loopback use, not hardening: Keycloak marks its auth cookies `Secure`, and only loopback is a trustworthy origin over plain http (D-27 §7.4) |
+| Load and soak test of the limits | **Blocked on AD-8** | Criterion 9 needs an approved budget to measure against. Functional checks exist; load does not |
+| External security review | **Genuinely blocked** | A Gate 4 precondition that solo approval cannot satisfy (D-26 §1.1). Needs a person who is not the owner |
+| Existing CI coverage of this branch | **Deferred** | `tests`, `phase2-docker`, `phase2-integration`, `phase2-stack`, `phase3-observations` and `phase3-acceptance-gate` restrict `push` to `main`, `feature/phase2-platform` and `feature/phase3-platform`, and their other trigger is `pull_request`. Only `phase3-oidc-smoke` runs here (D-27 §7.6) |
+| `cbdc_security_log` role, and the backend integration suite on `cbdc_app` | **Deferred** | AD-11 Part A §4 and §5.1; reopening belongs to AD10-D14 / AD11-D10 |
+
+#### The next actionable Target B milestone
+
+**No new code milestone is actionable.** 3.4, 3.5 and 3.6 are blocked on unapproved 3.1 deliverables
+(AD-2, AD-3 for 3.4; AD-6 Part 2 to AD-9 for 3.5; AD-12 Part B for 3.6), 3.3-L needs a Gate 3-approved
+provider and Gate 3 is CLOSED, and 3.7 depends on 3.2 being complete.
+
+The next actionable work is therefore, in order:
+
+1. **Finish milestone 3.2** — the dev-mode item. Needs a successor to D-27 authorizing it, because
+   D-27 §3 preserved dev mode. Smallest honest unit of remaining 3.2 work.
+2. **Milestone 3.1 deliverables** (documents, no gate required, always actionable under F-1):
+   **AD-8 and AD-11** are the two that §7.3 names as feeding 3.7 (**AD-13** supplies the per-gate
+   evidence templates, which Gate 4 needs rather than 3.7 itself), **AD-2 and AD-3** unblock 3.4, and approving **AD-10** and
+   **AD-11** as documents would retire the "approved decisions inside a DRAFT" position that D-26 and
+   D-27 created.
+3. **Milestone 3.7** becomes startable only once 3.2 is complete **and** its own 3.1 deliverables —
+   **AD-8** and **AD-11**, per §7.3's Feeds column — are approved; **AD-8 is also what criterion 9's
+   load tests must measure against**. Its own exit needs official criterion 5 for the exposed pilot,
+   which Gate 4 governs.
+
+Dependencies, stated plainly: 3.2 → 3.7 → Gate 4 evidence; AD-8 → criterion 9; an external reviewer →
+Gate 4. Nothing in this section passes a gate, starts a milestone or changes an exit criterion.
+
 
 ### 2.3 Milestone 3.1 first decisions (approved by the project owner, 24 November 2026)
 
@@ -523,7 +611,7 @@ Milestone 3.0 (complete) and the Phase 2 integration sign-off (D-14) are already
 |---|---|---|---|---|---|
 | **3.0 — Scope approval and gate register** | Owner accepts the scope. Records the pilot framing, the gate definitions, the gate approver, the §4.2 restrictions and the private-environment boundary. | — | Documents only | — | **Complete.** v0.3 accepted on 24 November 2026 as the decision record. |
 | **3.1 — Architecture and requirements** | The 3.1 architecture deliverables (§7.3). | 3.0 | Documents only | — | AD-1 to AD-13 approved or explicitly deferred; mechanism recorded as a roadmap §6 decision. **Begun:** F-1 to F-6 decided; the AD-1 component view v0.5, AD-4 v0.2 and AD-6 v0.2 are approved for the D-24 slice only (§2.2.3). **On 26 November 2026** the §4 placement was **confirmed** (AD-1 Part 2 v0.7) and **AD-4's extension to 3.3, AD-5, AD-12 and AD-8's synthetic rows** were approved (§2.2.4), so **D-22's component-view condition is satisfied** and **F-1's three documents for milestone 3.3 are approved**. **On 27 November 2026 AD4P2-Q2 was granted for 3.3-A only** (§2.2.5), closing the 3.3-A record's last open clause. **Still open for 3.1's exit:** AD-2, AD-3, AD-4 Part 2, AD-6 Part 2, AD-7, AD-9, AD-10, AD-11, AD-13 and **AD-8 as a whole** (§12 items 4 to 6). |
-| **3.2 — Security baseline** | Identity provider, dev mode removed, httpOnly cookies, strict CSP, secrets management, authorization and rate limits. | 3.1 (AD-10), Phase 2 sign-off (D-14) | All of it | None: it **produces** Gate 4 evidence | 3.2 complete; Gate 4 evidence assembled with 3.7's private-env items |
+| **3.2 — Security baseline** | Identity provider, dev mode removed, httpOnly cookies, strict CSP, secrets management, authorization and rate limits. | 3.1 (AD-10), Phase 2 sign-off (D-14) | All of it | None: it **produces** Gate 4 evidence | 3.2 complete; Gate 4 evidence assembled with 3.7's private-env items. **Authorized and implemented under D-27** (2 December 2026); **NOT complete** — six of seven content items are satisfied and **"dev mode removed" is outstanding**, because D-27 §3 preserved `AUTH_MODE=dev`. The exit also needs **3.7's private-env items**, and 3.7 has not started. Evidence and classification: §2.2.6 |
 | **3.3 — First live adapter** | Adapter contract implemented; synthetic adapter; then one approved provider end to end with the full envelope, outage and stale handling. Polling is labelled as polling. | 3.1 (AD-4, AD-5, AD-12), D-14 | Contract, synthetic adapter, outage and stale handling | That provider's ingestion — Gate 3 | **S:** synthetic adapter feeding the envelope, faults handled. **L:** one Gate 3-approved source live and labelled, outages handled, bridge state still simulated |
 | **3.4 — Event distribution** | Workstream B on the approved mechanism: validation, normalization, duplicates, late events, idempotency, replay, downstream publication. | 3.1 (AD-2, AD-3), 3.3-S | All of it | None of its own. Real events flow only from a source that has passed 3.3-L. | **S:** replay and fault handling shown with synthetic events, observed and simulated state kept distinct. **L:** the same with 3.3-L traffic |
 | **3.5 — Real-time inference and dashboard** | Real-time path on the Phase 2 engine pool, with routing kept simulation-based (D-15); stale-data behaviour; fallback; push updates; per-value provenance labels. | 3.4-S, 3.1 (AD-6 to AD-9) | Baselines, push channel, labels, fallback | `ppo_projected` activation — Gate 1. Exposure — Gate 4. | **S:** latency budget met and fallback exercised on synthetic events, with every displayed value labelled. **L:** the same on 3.4-L, plus `ppo_projected` if Gate 1 has passed |
@@ -721,7 +809,16 @@ Rationale:
 
 - **AD4P2-Q2 granted for Phase 3.3-A only** (§2.2.5; `PHASE3_33A_AUTHORIZATION.md` **v1.1**), which authorizes **criterion 8's third clause** within that scope. **AD-4 Part 2 is not approved as a document**, **AD4P2-Q1 and Q3 to Q7 stay undecided**, the **C-1 derivation is unchanged**, and the decision extends to **no later milestone**.
 
-Full text and bounds: **§2.2.4**. **No gate passes, all four capability gates remain CLOSED, the D-24 slice is unchanged, no milestone 3.2–3.7 is authorized, and no implementation has been authorized to begin.**
+Full text and bounds: **§2.2.4**. **No gate passes, all four capability gates remain CLOSED, the D-24 slice is unchanged, no milestone 3.2–3.7 is authorized, and no implementation has been authorized to begin.** *(Dated pointer, 3 December 2026: **D-27 authorized milestone 3.2's security foundation** on 2 December 2026 and it is implemented though **not complete**, §2.2.6. The rest of this statement stands.)*
+
+**Recorded (project owner, 2–3 December 2026):**
+
+- **D-26** solo development mode, and the narrow AD-10 authorization for the **3.2-S1** security-header slice;
+- **D-27**, the narrow AD-10 authorization for the **rest of milestone 3.2** — authentication, sessions, secrets, request guards and CSP enforcement — with corrections **C1 to C4** and remedies **R1 to R9**;
+- **`PHASE3_AD11_PART_A.md`** (P-7 and P-8 only) and **`PHASE2_API_CONTRACT_V05.md`**, as prerequisites of that implementation;
+- the two bounded exceptions **E-1** (column-scoped `engineResponse` UPDATE) and **E-2** (the 60 r/m, burst 20 authentication throttle), 3 December 2026.
+
+**AD-10 stays DRAFT v0.2 and AD-11 stays DRAFT as documents.** Milestone 3.2 is authorized and implemented but **not complete** (§2.2.6). **No gate passes; all four capability gates remain CLOSED**, and the **external security review Gate 4 requires is not obtained and cannot be self-approved** (D-26 §1.1).
 
 **Remaining during milestone 3.1:**
 
@@ -732,6 +829,8 @@ Full text and bounds: **§2.2.4**. **No gate passes, all four capability gates r
 5. **Approve AD-8 as a whole**, or defer it: only the synthetic rows are approved, so **F-5's targets stay provisional and official exit criterion 9 is unmet**. **AD8-Q4 and Q8 must be settled before milestone 3.4.** **Still open.**
 6. Approve the remaining AD-1 to AD-13 as they are delivered — **AD-2, AD-3, AD-6 Part 2, AD-7, AD-9, AD-10, AD-11 and AD-13 are still unapproved or unwritten**. These include the streaming mechanism (AD-3), the WebSocket or SSE choice (AD-7), and the final budgets and measurement points (AD-8). **The final AD-1 is a wave-4 deliverable and is not written** (AD-1 Part 2 §13).
 7. Confirm or reject the items still [PROPOSED] (§2.4).
+8. **Decide the last milestone 3.2 content item: dev-mode removal**, or a pilot build that refuses `AUTH_MODE=dev`. D-27 §3 deliberately preserved dev mode, so **3.2 cannot be called complete** until this is decided and done, and **3.7 depends on 3.2** (§2.2.6). This is the next actionable Target B item.
+9. **Approve AD-8 as a whole and AD-11**, or defer them: per §7.3's Feeds column these are the 3.1 deliverables that **milestone 3.7** needs, and 3.7 is the only milestone whose other dependency (3.2) is close to met. **AD-13** is separate: it supplies the per-gate evidence templates required by exit criterion 10 (§5), not a 3.7 dependency.
 
 **Later, at each gate** (the project owner approves; none has passed):
 
