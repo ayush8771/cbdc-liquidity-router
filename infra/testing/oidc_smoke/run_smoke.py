@@ -236,6 +236,10 @@ def main() -> int:
     parser.add_argument("--admin-password-file", required=True)
     parser.add_argument("--user-id", default="u-analyst-1", help="must equal an existing User.id (R8)")
     parser.add_argument("--unmapped-user-id", default="u-smoke-unmapped", help="an IdP user with no User row")
+    # Not used by this script. It is created here so that run_rate_checks.py, which needs a SECOND
+    # mapped user to show the per-user limit is keyed on the user, can run with --skip-user-setup and
+    # make no admin call of its own (every admin call spends the edge budget it measures).
+    parser.add_argument("--second-user-id", default="u-viewer-1", help="a second mapped user, for the rate checks")
     parser.add_argument("--password", default="SmokeOnly-Pw-123")
     parser.add_argument("--wait-seconds", type=float, default=180)
     args = parser.parse_args()
@@ -251,6 +255,7 @@ def main() -> int:
     token = admin_token(origin, args.admin_user, admin_password)
     ensure_realm_user(origin, args.realm, token, args.user_id, args.password)
     ensure_realm_user(origin, args.realm, token, args.unmapped_user_id, args.password)
+    ensure_realm_user(origin, args.realm, token, args.second_user_id, args.password)
 
     # ---- the happy path, end to end -------------------------------------------------
     client = Client()

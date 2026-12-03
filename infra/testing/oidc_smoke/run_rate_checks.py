@@ -187,15 +187,22 @@ def main() -> int:
     )
 
     # C1: the limit is keyed on the user, so a second user is unaffected by the first's 429.
-    second = full_login(origin, args.second_user_id, args.password)
-    status, _headers, _payload = second.request(
-        "POST", f"{origin}/api/v1/transactions", data=b"{}", headers=headers
-    )
-    record(
-        "G-4 a second user still gets through",
-        status != 429,
-        f"HTTP {status} while the first user is refused",
-    )
+    # A failure to log the second user in is RECORDED, not raised: an uncaught exit here would
+    # discard every result above it, which is how a missing realm user once hid seven passing checks.
+    time.sleep(login_gap_seconds)
+    try:
+        second = full_login(origin, args.second_user_id, args.password)
+    except SystemExit as error:
+        record("G-4 a second user still gets through", False, f"{args.second_user_id}: {error}")
+    else:
+        status, _headers, _payload = second.request(
+            "POST", f"{origin}/api/v1/transactions", data=b"{}", headers=headers
+        )
+        record(
+            "G-4 a second user still gets through",
+            status != 429,
+            f"HTTP {status} while the first user is refused",
+        )
 
     # The edge zone must still cap a flood. It has to be CONCURRENT: the zone is a rate per second,
     # so 120 sequential requests at roughly one per second stay inside it and prove nothing. 240
