@@ -163,3 +163,82 @@ in-effect role text and needs its own decision, not just an E-12 exception. The 
 
 **Until this is approved**, the 3.4-S2 behaviour stands and is correct but not selective, and the
 `shortcut:` comment in `publisher.ts` records it.
+
+---
+
+## 7. Implementation record (3 December 2026)
+
+**Implemented on `feature/phase3-target-b` and complete for this sub-slice.**
+
+| What | Where |
+|---|---|
+| The durable spool | `services/ingestion/cbdc_ingestion/spool.py` |
+| `GET /v2/events`, spool-gated | `services/ingestion/cbdc_ingestion/http_api.py` |
+| Setting, wiring, entry point | `settings.py` (`CBDC_INGESTION_SPOOL_DIR`), `service.py`, `__main__.py` |
+| The backend handoff client | `services/backend/src/observations/handoffClient.ts` |
+| C1 to C6 | `services/ingestion/tests/test_handoff_spool.py` |
+| C7 to C12 and §5 recovery | `services/backend/test/integration/observationHandoff.test.ts` |
+| Boundary controls amended, not removed | `services/ingestion/tests/test_boundary.py` |
+| AD-6 B-3 inventory extended | `services/backend/test/unit/observationIsolation.test.ts` |
+
+**No broader architectural change was necessary.** The narrow §2 amendment was enough: the
+component still holds **no credential, no database route, no published port, no `env_file` and no
+capability**, its root filesystem claim is unchanged, and the only writable location is the
+configured spool directory. `GET /v1/latest`, the generator, the store, the D-24 poller, the SSE
+stream, `replayStore.ts` and every Phase 2 file are untouched. **No migration and no privilege
+change was made.**
+
+**Two security controls were narrowed rather than weakened**, both in the ingestion boundary
+suite:
+
+1. **"The component writes no file"** now exempts **one file name**, `spool.py`, and a **new**
+   test asserts that every path that module opens for writing, replaces or creates is built from
+   its own `self.directory`, and that no other module in the package even names the spool file.
+2. **The ban on the whole `urllib` package** — the control that proves this component holds no
+   HTTP client — is **unchanged**. The query string is parsed by hand instead, and only two
+   plain decimal integers are accepted.
+
+**Measured.**
+
+| Suite | Command | Result |
+|---|---|---|
+| Ingestion | `cd services\ingestion ; python -m pytest -q` | **1504 passed** |
+| Backend | `npm test` in `services\backend`, `DATABASE_URL` set | **2138 unit + 26 integration passed, 0 failed** |
+| Typecheck | `npx tsc -p tsconfig.json --noEmit` | clean |
+
+The backend integration suite ran against **PostgreSQL 18.6** in a throwaway container database,
+created for the run and removed afterwards; the project's dev stack was not used. The end-to-end
+test starts the **real** ingestion component as a child process on host loopback with a temporary
+spool directory, and skips when `DATABASE_URL` is unset or the component cannot be imported.
+
+**F-1 to F-4, each with its own test and counter** (C8 to C11): a consumer restart redelivers and
+stores nothing twice; an acceptance failure acknowledges nothing and the entries are still there
+afterwards; committed events survive a store restart and the position is durable; and a lost
+acknowledgement makes the next page a counted no-op. **R-17's counters** are reported from four
+places in one report (C12) — the handoff, acceptance, publication and the consumer — with spool
+occupancy, expiry and exhaustion losses evidenced in the ingestion suite (C3, C4). Coalescing and
+stream closes stay with the D-24 SSE path, where they are already counted.
+
+**Still not claimed.** Delivery is **at-least-once with an idempotent effect**, never
+exactly-once. **The backend's handoff position is not durable**: after a backend restart the
+client resumes from 0 and relies on `event_id` idempotency, which is correct but re-reads the
+spool. Nothing is wired into the running service: the D-24 generator and `/v1/latest` remain the
+default, the spool is off unless `CBDC_INGESTION_SPOOL_DIR` is set, and no route, stream or
+service composes the handoff client. **No gate passes.**
+
+### 7.1 Remaining 3.4-S exit blockers
+
+| # | Blocker |
+|---|---|
+| 1 | **The 3.4-S exit record and the owner's grant.** Not written, not requested |
+| 2 | **SQL-level provenance isolation** (§6): reported, unauthorized, so R-14 is enforced in application code only |
+| 3 | **A durable backend handoff position**, which needs the same migration decision |
+| 4 | **The Compose overlay volume** for the spool, if the overlay is to run this path; the amendment permits it and this slice did not make it |
+| 5 | **AD-2 R-1 to R-3, R-11 to R-13 capacity and latency**: no load test exists, **T6 is not instrumented**, so **exit criterion 9 stays unmet** and AD-8 §6.2.1's escalation is untouched |
+| 6 | **Live-transport faults**: TLS, DNS, socket reset, redirect following, A-9 T-5 egress. A-4's faults remain in-process and simulated |
+| 7 | **AD-5's semantic deduplication keys** (X-3) and AD5-Q10; **AD5-Q7** stays provisional off the synthetic paths |
+| 8 | **AD-3's browser-side streaming mechanism**, still open; this slice decided H-1 only |
+| 9 | **B-4's inference side**, AD10-D8 TLS, AD-12 §3.3 load modes, E-1 to E-14, and the unresolved independent reviews (P-10, D-26) |
+
+**3.4-S is therefore NOT complete and is not claimed.** This slice closes the handoff half of
+`docs/PHASE3_SCOPE.md` §7.1 and nothing beyond it.
