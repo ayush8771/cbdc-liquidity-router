@@ -110,7 +110,7 @@ in AD-10 is now decided by **D-27** or **D-28**, explicitly deferred, or one of 
 | ID | Proposed decision | Depends on / consequence |
 |---|---|---|
 | **AD10-D14** | **(c) definer function**, decided **jointly with AD11-D10** so the two documents cannot diverge | **Costs nothing in 3.2:** D-27 established AD-10 §6 case (a) is **empty** while **R8** and **AD10-D18** hold. A forward decision for 3.5–3.7, and what governs reopening **`cbdc_security_log`** (**D-9**, **E-5**) |
-| **AD10-D19** *(new)* | **Answers the AD5-Q5 hand-off:** a `manual` observation may be entered only by a holder of the reviewer role **at the time of the action**, and **a second person's confirmation is required**, waivable only by a recorded owner waiver — the same rule as **AD11-D9**. **No `manual` source is registered by this** | AD-5 §15 Q5 defers here explicitly; **AD11-D9**; **AD-12 Part B**; §9 **P-2** |
+| **AD10-D19** *(new)* | **Answers the AD5-Q5 hand-off:** a `manual` observation may be entered only by a holder of the reviewer role **at the time of the action**, and **a second person's confirmation is required**. **There is no automatic self-review and no self-confirmation:** an attempt by the entering identity to confirm its own entry is **refused and logged**, with no waiver path in code. **An owner waiver does not supply the confirmation** — it only permits the entry to exist, recorded as **`confirmed: false`**, which must be surfaced wherever the value is, and never presented as independently confirmed. Under **D-26** no second person exists, so **no `manual` source is registered and none may be, until one does** | AD-5 §15 Q5 defers here explicitly; **AD11-D9**; **AD-12 Part B**; §9 **P-2** |
 | **AD10-D1, D1a, D2** | **Explicitly DEFERRED, not resolved** (**D-3**). **B-4 stays OPEN**; D-25's D-24-only waiver stands; **T-5 stays ingestion-side only** | Closes only with **E-2**. **AD-6 must not be described as fully enforced** |
 | **AD10-D8** | **Explicitly DEFERRED** (**D-4**). Now understood as a **precondition for any non-loopback use**, not hardening | **E-7**; milestone 3.7; §9 **P-9** |
 | D-3 to D-7, D-9 to D-13, D-15 to D-18 | **Already decided** by **D-27** (C1–C5, R1–R9) and **D-28** (D28-1 to D28-6). Recorded, not re-decided | Approving the document does not reopen them |
@@ -122,15 +122,15 @@ in AD-10 is now decided by **D-27** or **D-28**, explicitly deferred, or one of 
 
 | ID | Proposed decision |
 |---|---|
-| **AD11-D1** | Separate schema in the same PostgreSQL |
-| **AD11-D2** | Append-only by **privileges + triggers** |
+| **AD11-D1** | Separate schema in the same PostgreSQL, **for the P-2 to P-6, P-9 and P-10 families only**. **P-7 and P-8 stay exactly where Part A put them**, in the existing schema, and are **not moved, renamed or re-homed by this decision**. Moving them would need its own migration and its own authorization, and neither is proposed |
+| **AD11-D2** | Append-only by **privileges first, triggers additively**. The privilege half is **already in effect for P-7** through Part A §4 — `UPDATE` and `DELETE` on `SecurityEvent` as `cbdc_app` fail, `INSERT` succeeds, and `db:roles:verify` reports 25/25. **This decision adds nothing to P-7 and weakens nothing**: the triggers are a **future, additive** control for the new families, requiring a migration that is **not authorized here** (**E-12**). Part A's column-scoped **E-1** grant and the `Session` (P-8) `UPDATE`/`DELETE` behaviour it depends on are **preserved unchanged** |
 | **AD11-D3** | **Opaque mapped ID** as the reviewer reference — also AD-12 Part B's identity-mapping answer |
 | **AD11-D4** | Refusals recorded as a **new record**, never an edited status |
 | **AD11-D5** | Synthetic/observed separation by **table or schema + roles** |
 | **AD11-D6** | **§8's values**, under owner authority and **bounded above by each provider's Gate 3 terms**, with AD2-D2's 24 h as the P-2 floor. **Flagged: §9 P-6** |
 | **AD11-D7** | As AD-10 §6 and §4 — already in effect through Part A |
 | **AD11-D8** | **Finalize** the `action`/`outcome` values with the Phase 3 additions in one approved change |
-| **AD11-D9** | **Required, waivable only by a recorded owner waiver.** Under **D-26** the waiver **is** in force and must be recorded as such, never as compliance. **Flagged: §9 P-2** |
+| **AD11-D9** | **Required, waivable only by a recorded owner waiver — and the waiver is an exemption, never a substitute.** A self-review attempt is **refused and logged**; the refusal has **no waiver path in code**, so no mechanism can grant a reviewer independent confirmation of their own submission. A waived item is stored and displayed as **unconfirmed**, and **a waiver is never recorded, counted or reported as independent confirmation**. Under **D-26** the waiver is in force; that is a stated gap, not compliance. **Flagged: §9 P-2** |
 | **AD11-D10** | **(c) definer function**, jointly with **AD10-D14** |
 | **AD11-D11** | **(c) distinct `cbdc_obs_writer` with its own connection pool, pool size, `statement_timeout` and `lock_timeout`.** The only option under which AD-3 **H-7 case (a)** is testable, and it matches **G4-2**. A complete PostgreSQL outage is **outside** the claimed boundary and is not claimed |
 | **AD11-D12** | **(b) non-payload digest in P-5**; observed P-2 deletable by `cbdc_retention` per source. **No deletion may leave a P-5 row pointing at evidence it claims still exists** |
@@ -192,7 +192,8 @@ Approvable **only after AD-7 and AD-11**.
 
 | ID | Proposed decision |
 |---|---|
-| **AD6-Q5** | **Database-role half: closed** by AD11-D10, AD11-D11 and §9.3. **Network half: stays OPEN with B-4** → **E-2**. **AD-6 must not be described as fully enforced** |
+| **AD6-Q5** | **Database-role half: answered on paper only.** AD11-D10, AD11-D11 and §9.3 say *how* roles will be separated, but **none of it is enforced**: `cbdc_obs_writer` **does not exist**, the definer function **does not exist**, and no migration is authorized (**E-5**, **E-12**, **E-13**). The only database enforcement actually in effect is **Part A's 3.2 role subset**. **Network half: stays OPEN with B-4** → **E-2** |
+| **Enforcement status** | **AD-6 must not be described as enforced, on either half.** Approving AD-6 Part 2 records a **design decision**, not a control. Its database half becomes a control only with **E-13**, its network half only with **E-2** |
 | **AD6-Q6** | **Closed:** capture by **AD7-D4**'s separate endpoint; storage and retention by **AD-11** (D1, D6, D12). AD-6 §6.1's invariants hold — a separate record, never in an engine request |
 | **AD6-Q3** | The slice exemption **expires at milestone 3.5**, where **T-9 becomes required** |
 | §8 | Feeding an observation to the engine stays **neither planned nor authorized**. Recorded: **condition 2 cannot be met with existing data** (all data ends 2025-09-30, the holdouts share the test period) and **condition 1 has no candidate field** |
@@ -219,8 +220,8 @@ Unblocked by AD-10 and AD-11 above. The **§3.3 load modes stay DEFERRED and uns
 | Reviewer reference format | **AD11-D3**: opaque mapped ID |
 | Review-queue persistence, retention, synthetic/observed separation | **AD11-D1, D5, D6, D12** |
 | Refusal recording | **AD11-D4**: a new record |
-| Who may review; may a reviewer review what they submitted | **AD11-D9** with **AD10-D19**: the reviewer role held at the time of the action; a self-review attempt is refused and logged |
-| **Second reviewer for some categories** | **Answered by nobody.** Under **D-26** it is **not satisfiable**. Record it as **covered by AD11-D9's owner waiver, in force and recorded — not as met**. **Flagged: §9 P-2** |
+| Who may review; may a reviewer review what they submitted | **AD11-D9** with **AD10-D19**: the reviewer role held at the time of the action; a self-review attempt is **refused and logged**, with no waiver path in code and **no automatic self-review anywhere** |
+| **Second reviewer for some categories** | **Answered by nobody, and not answerable here.** Under **D-26** it is **not satisfiable**. A waived item is recorded **unconfirmed**; **the waiver is not independent confirmation and is never reported as one**. **Flagged: §9 P-2** |
 | **Release of quarantined FX observations** `[OPEN]` | **Owner-only release, recorded as a P-5 outcome.** **Flagged: §9 P-7** |
 
 ### 3.11 AD-13 → approve last
@@ -263,6 +264,8 @@ needs, not what milestone 3.7 needs.
 | **E-8** | **External security review (Gate 4)** | **Genuinely blocked** | A person who is not the owner. **D-26 §1.1: solo approval cannot substitute** |
 | **E-9** | **Rate limits "tested" in Gate 4's sense** | Functional only — `run_rate_checks.py` 8/8 in CI | Load testing, which needs **E-4** |
 | **E-10** | **CSP evidence breadth** | **Chromium only**; the violation watch is per-page, so a popup is unwatched; the `@on` streaming-stability test ran a **60 s** soak, not 300 s | Another engine, and a full-length soak |
+| **E-12** | **AD-11's new schema, roles and triggers** (AD11-D1, D2, D5, D11, D15) | **None of it exists.** The separate schema, `cbdc_obs_writer`, `cbdc_retention`, the definer functions and the append-only triggers are **proposals**. The only database controls in effect are **Part A's 3.2 subset**, which this package preserves unchanged | A migration and privilege change, **not authorized here**, then `db:roles:verify` extended and passing over the new families |
+| **E-13** | **AD-6's database-isolation half as an enforced control** | **Decided on paper only** once §3.8 is signed. Nothing enforces it | **E-12** in effect, plus AD-11 §11 items 10 and 11 and **AD-13 G4-2**: as `cbdc_obs_writer` every read or write on P-1 fails; as `cbdc_app` every write on P-2 to P-4 fails. **Until then AD-6 is not enforced on either half** |
 | **E-11** | **CI coverage of this branch** | Deferred: `tests`, `phase2-docker`, `phase2-integration`, `phase2-stack`, `phase3-observations` and `phase3-acceptance-gate` restrict `push` to `main`, `feature/phase2-platform` and `feature/phase3-platform` | A workflow change, not requested here |
 
 ---
@@ -296,7 +299,7 @@ demonstrations are **verified locally only**, since no workflow runs them.
 
 Neither milestone is closed by this package, and they are blocked on different things.
 
-**Milestone 3.2 — authorized, implemented, NOT complete.** Six of its seven §7.1 content items are
+**Milestone 3.2 — authorized, implemented, NOT content-ready and NOT exited.** Six of its seven §7.1 content items are
 satisfied with evidence: identity provider integrated, HttpOnly cookies, strict CSP (enforced), secrets
 management, authorization (the AD-11 Part A privilege split in effect), and rate limits **as a control**
 but not load-tested. **One item is not satisfied: "dev mode removed"** — deliberately, because D-27 §3
@@ -306,20 +309,32 @@ explicit `ALLOW_DEV_AUTH=true` opt-in, so **no deployment path can reach dev aut
 keeps `options.auth?.mode ?? "dev"` for the in-process Phase 2 test harness, which is exactly why
 **D-28 §4 does not claim the criterion is met.** That residual is the whole of §9 **P-3**.
 
-**Milestone 3.2's exit is not reachable even once P-3 is signed.** Its §7.1 Exit column reads "3.2
-complete; **Gate 4 evidence assembled with 3.7's private-env items**", and 3.7 has not started.
+**Two different things are being called "3.2 complete", and conflating them produces a false deadlock.**
 
-**Milestone 3.7 — not started, and not startable yet.** It needs all of:
+| | **Content readiness** | **Formal exit** |
+|---|---|---|
+| What it means | All seven §7.1 content items are satisfied | The §7.1 **Exit** column is met: "3.2 complete; **Gate 4 evidence assembled with 3.7's private-env items**" |
+| What it needs | **P-3** signed, and nothing else | Content readiness **plus** 3.7's private-env items **plus** assembled Gate 4 evidence |
+| State | **One item short** — the dev-mode item | **Not reachable yet, and not reachable by 3.2's own work** |
 
-1. **3.2 complete** — i.e. **P-3** signed;
+**3.7 depends on 3.2's content readiness, not on its formal exit.** This is the correction: 3.2's exit
+requires 3.7's private-env items, and 3.7 requires 3.2 — so reading the dependency as exit-to-exit
+makes the two milestones block each other forever. They do not. **3.7 becomes startable on 3.2's
+content readiness**, and 3.2's formal exit is then reached **through** 3.7's output, not before it.
+
+**Milestone 3.7 — not started, and not startable yet.** It needs:
+
+1. **3.2 content readiness** — i.e. **P-3** signed. Not 3.2's formal exit;
 2. its own 3.1 deliverables approved — **AD-8** and **AD-11**, per scope §7.3's Feeds column, both of
    which this package proposes (§3.4, §3.7);
 3. its own exit needs **official criterion 5** for the exposed pilot, which **Gate 4** governs.
 
-**So the dependency is a chain, not a mutual block:** `P-3 → 3.2 complete`; `3.2 complete + AD-8 +
-AD-11 → 3.7 startable`; `3.7 + E-8 external review → Gate 4 evidence`. **AD-13** supplies the per-gate
-evidence templates Gate 4 needs, not 3.7 itself. Signing this package discharges item 2 only.
-**Neither milestone is complete, and this document closes neither.**
+**The chain, stated once:** `P-3 → 3.2 content readiness`; `3.2 content readiness + AD-8 + AD-11 → 3.7
+startable`; `3.7 private-env items → 3.2 formal exit`; `that evidence + E-8 external review → Gate 4`.
+**AD-13** supplies the per-gate evidence templates **Gate 4** needs, not what 3.7 needs.
+
+Signing this package discharges item 2 only. **Neither milestone is complete; this document closes
+neither, and content readiness is not an exit.**
 
 **No other code milestone becomes actionable.** 3.3-L needs a **Gate 3-approved provider** and Gate 3
 is CLOSED; **3.4** needs AD-2 and AD-3; **3.5** needs AD-6 Part 2 to AD-9; **3.6** needs AD-12 Part B.
@@ -348,39 +363,93 @@ until signed.**
 
 | # | Policy decision | Proposed default |
 |---|---|---|
-| **P-1** | **AD11-D13 — reviewer-identity erasure.** Whether a reviewer's (`iss`, `sub`) in P-10 may ever be redacted, under whose policy, requested and approved by whom. Recorded as "open, no recommendation", and it blocks AD-11 as a document | **Never erase in the pilot; no erasure privilege is created.** Reopen if a real subject-rights obligation appears. Until decided, **no P-10 row is erased and no erasure privilege exists** |
-| **P-2** | **Separation of duties under solo mode** — **AD11-D9**, **AD10-D19** and **AD-12 Part B's second-reviewer question**. One person cannot be both submitter and independent reviewer | **Record AD11-D9's owner waiver as in force and recorded — explicitly not as compliance.** The second-reviewer requirement is **not satisfiable** under D-26 and must not be shown as met |
-| **P-3** | **Does D-28 satisfy §7.1's "dev mode removed"?** (D-28 §6 item 1.) A literal reading is unmet — `src/app.ts` keeps an in-process `?? "dev"` for the Phase 2 harness. A "no deployment path can reach dev auth" reading is met and verified | **Approve the second reading explicitly as a narrowing, naming the residual.** Do not restate the content item as satisfied without that narrowing on the record |
+| **P-1** | **AD11-D13 — reviewer-identity erasure.** Whether a reviewer's (`iss`, `sub`) in P-10 may ever be redacted, under whose policy, requested and approved by whom. Recorded as "open, no recommendation", and it blocks AD-11 as a document. **It is a privacy decision about personal data held indefinitely** — see **§9.1** | **Never erase in the pilot; no erasure privilege is created**, on the basis that P-10 holds only an **opaque mapped ID** (AD11-D3), not a name or an IdP subject in the clear. **Reopen the moment a real subject-rights obligation appears** — the default is an acceptance of risk under D-16, not a finding that none exists. Until decided, **no P-10 row is erased and no erasure privilege exists** |
+| **P-2** | **Separation of duties under solo mode** — **AD11-D9**, **AD10-D19** and **AD-12 Part B's second-reviewer question**. One person cannot be both submitter and independent reviewer | **Record the waiver as an exemption in force, explicitly not as compliance and explicitly not as confirmation.** No automatic self-review exists anywhere; a self-review attempt is refused and logged with **no waiver path in code**; a waived item is stored and shown **unconfirmed**; and **no waiver is ever counted or reported as independent confirmation**. The second-reviewer requirement is **not satisfiable** under D-26 and must not be shown as met |
+| **P-3** | **Does D-28 satisfy §7.1's "dev mode removed"?** (D-28 §6 item 1.) A literal reading is unmet — `src/app.ts` keeps an in-process `?? "dev"` for the Phase 2 harness | **Narrow the content item explicitly, in these words: dev authentication is removed from the OIDC-only pilot deployment path, and retained only for isolated Phase 2 and D-24 regression tests.** What that asserts and what it does not: the pilot overlay runs `AUTH_MODE=oidc` and blanks `ALLOW_DEV_AUTH`, and `AUTH_MODE=dev` fails closed at startup without an explicit opt-in, so **no deployment path reaches dev auth** (verified). It does **not** assert that the dev-auth code is deleted — D28-3 requires it kept — nor that the in-process `?? "dev"` harness default is gone. **Record the narrowing and the residual together; do not restate the item as plainly satisfied** |
 | **P-4** | **AD5-Q11(b)** — now due, because AD-7 opens AD-1 §3.4. Narrow the general payload-hash conflict rule to the slice's `event_id`-inequality rule, or widen the slice's | **Neither: keep both rules, per path**, as Q11(a) resolved. **AD-1 §3.4 is not reopened** and no approved text changes |
 | **P-5** | **AD8-Q3** — accepting the §6.1 availability targets as research-pilot objectives on a single host with **no redundancy and no observation recovery-point objective** | **Accept, stated as limitations rather than implied**, consistent with exit criterion 8 |
-| **P-6** | **AD11-D6 — retention values**, and whether any observed source may retain **less** than 24 h, which would reduce AD-2 **R-9** for that source | **Adopt §8's values** under owner authority, **bounded above by each provider's Gate 3 terms**, with AD2-D2's 24 h as the P-2 floor. **No source retains less than 24 h without a recorded per-source decision** |
+| **P-6** | **AD11-D6 — retention values**, and whether any observed source may retain **less** than 24 h, which would reduce AD-2 **R-9** for that source. **Three obligations can conflict here** — see **§9.1** | **Adopt §8's values** under owner authority, **bounded above by each provider's Gate 3 terms**, with AD2-D2's 24 h as the P-2 floor. **No source retains less than 24 h without a recorded per-source decision**, and where a provider's terms forbid 24 h, **the provider's terms win and that source's R-9 is reduced on the record** |
 | **P-7** | **AD-12 Part B — release of quarantined FX observations**, currently `[OPEN]` | **Owner-only release, recorded as a P-5 outcome** |
 | **P-8** | **AD1P2-Q7 — CODEOWNERS.** Recommended by the 3.1 plan, deferred 26 Nov; under **D-26** there is no second owner to name | **Keep deferred, and record that D-26 is why.** Revisit if the project stops being solo |
 | **P-9** | **AD10-D8 — TLS timing.** Decide the direction now, satisfied at 3.7, or leave it undecided | **Decide the direction now and record satisfaction as 3.7 work**, since it is a **precondition for any non-loopback use**, not hardening |
 | **P-10** | **Whether to approve AD-10, AD-11, AD-2, AD-4 Part 2 and AD-7 as documents at all under solo review**, given the changes-requested rounds their reviewers never re-reviewed (§6) | **Approve, with §6's table reproduced in each document's status block**, so the weakness travels with the approval instead of disappearing into it. **Do not record the un-re-reviewed rounds as resolved** |
 | **P-11** | **Authorizing one AD-4 minor revision (v0.3)** for **AD4P2-Q5**'s three rejection codes and **AD8-Q2**'s no-`stale_after_ms` announcement case, which touches **AD-4 §7** — approved text the 26 Nov extension did not authorize changing | **Authorize one AD-4 minor revision covering both**, so the rejection catalogue and the staleness rule stay in a single approved file |
 
+### 9.1 Privacy, and retention obligations that pull in opposite directions
+
+Three obligations meet in AD-11 and can contradict each other. This package does **not** resolve them;
+it states the precedence it proposes so that the contradiction is visible before sign-off.
+
+| Obligation | Where it comes from | Direction |
+|---|---|---|
+| **Audit permanence** | AD11-D12, §8: P-5 decision outcomes and P-10 reviewer references are **indefinite** | Keep |
+| **Provider terms** | **Gate 3**, per provider; **AD5-Q6** (**D-7**); AD11-D6's upper bound | **May require deletion**, and may forbid 24 h retention outright |
+| **Replay floor** | **AD2-D2 / R-9**: consumers replay 24 h of P-2 | Keep for at least 24 h |
+| **Subject rights over personal data** | Not currently obligated under **D-16**; **P-1** | May require erasure |
+
+**Proposed precedence, in order:** a provider's terms override the replay floor; audit permanence
+overrides payload retention; and a subject-rights obligation, if one ever attaches, overrides the
+indefinite reviewer reference.
+
+**Why that is executable rather than a contradiction:**
+
+- **AD11-D12(b)** is what reconciles the first two: P-5 keeps a **non-payload digest**, so evidence can
+  be deleted on a provider's terms while the decision record survives. **No deletion may leave a P-5
+  row pointing at evidence it claims still exists** — the row must say the evidence is gone.
+- **Where a provider forbids 24 h retention**, that source's **R-9 is reduced for that source**, on the
+  record, and the reduction is a Gate 3 condition — not a quiet exception to AD-2.
+- **Personal data held:** P-10 holds an **opaque mapped ID** (AD11-D3), not a name or a clear IdP
+  subject; P-7 `SecurityEvent` and P-8 `Session` hold authentication-related data under Part A, which
+  this package does not change. The IdP holds the identities. **That is what makes P-1's "never erase"
+  defensible today** — and it stops being defensible the moment a clear identifier is stored or a real
+  obligation attaches, which is why P-1 is written as an **acceptance of risk, not a finding**.
+- **Nothing here authorizes a deletion, an erasure privilege or a retention job.** AD11-D6's values and
+  the `cbdc_retention` role are proposals; **no erasure privilege exists** until P-1 is decided.
+
 ---
 
-## 10. Sign-off
+## 10. Final owner sign-off checklist
 
-**Unsigned. Nothing below is recorded as given.**
+**Unsigned. Nothing below is recorded as given.** Sign in order; each block assumes the one above it.
 
-- [ ] **Project owner** — §9 **P-1 to P-11**, the policy decisions
-- [ ] **Project owner** — §3.1 **AD-4 Part 2** as a document (v0.3): AD4P2-Q1 to Q7
-- [ ] **Project owner** — §3.2 **AD-2** as a document: AD2-D1 to D7, **D8 deferred (D-2)**
-- [ ] **Project owner** — §3.3 **AD-10** as a document (v0.3): **AD10-D14**, **AD10-D19**, with **D-3** and **D-4** deferred
-- [ ] **Project owner** — §3.4 **AD-11** as a document: AD11-D1 to D13 and D15, **D14 deferred (D-2)**
-- [ ] **Project owner** — §3.5 **AD-3** as a document, after AD-2
-- [ ] **Project owner** — §3.6 **AD-7** as a document: AD7-D1 to D8
-- [ ] **Project owner** — §3.7 **AD-8** as a whole document: AD8-Q1 to Q5 and Q7 to Q10
-- [ ] **Project owner** — §3.8 **AD-6 Part 2** as a document, after AD-7 and AD-11
-- [ ] **Project owner** — §3.9 **AD-9** as a document, after AD-8 and AD-10
-- [ ] **Project owner** — §3.10 **AD-12 Part B**, with the §3.3 load modes **still deferred (D-5)**
-- [ ] **Project owner** — §3.11 **AD-13** as a document, last
-- [ ] **Project owner** — scope **§2.4**'s three remaining `[PROPOSED]` blocks: the §3 workstream options, the §11 non-goals not covered by D-1 or D-9, and §9.2's no-retraining and no-in-place-v0.4-change rules
-- [ ] **Not satisfiable, not claimed** — **E-1**, independent review of the eight documents above (D-26)
-- [ ] **Genuinely blocked** — **E-8**, the external security review that Gate 4 requires
+**A — Policy decisions first (§9), because eleven document rows depend on them**
+
+- [ ] **P-1** reviewer-identity erasure — *never erase in the pilot, as an accepted risk under D-16, not a finding* (§9.1)
+- [ ] **P-2** separation of duties — *waiver is an exemption, never confirmation; no automatic self-review; waived items recorded unconfirmed*
+- [ ] **P-3** dev-auth removal — *narrowed to: removed from the OIDC-only pilot deployment path, retained only for isolated Phase 2 and D-24 regression tests; residual named*
+- [ ] **P-4** AD5-Q11(b) — *keep both rules per path; AD-1 §3.4 not reopened*
+- [ ] **P-5** AD8-Q3 availability targets — *accepted as pilot objectives, stated as limitations*
+- [ ] **P-6** AD11-D6 retention values — *Gate 3 terms win over the 24 h floor, per source, on the record* (§9.1)
+- [ ] **P-7** quarantine release — *owner-only, recorded as a P-5 outcome*
+- [ ] **P-8** CODEOWNERS — *keep deferred; D-26 is the reason*
+- [ ] **P-9** AD10-D8 TLS — *direction decided now, satisfaction at 3.7*
+- [ ] **P-10** approving five documents under solo review — *approve only with §6's review table reproduced in each status block*
+- [ ] **P-11** one AD-4 minor revision (v0.3) for AD4P2-Q5 and AD8-Q2
+
+**B — Documents, in dependency order (§3)**
+
+- [ ] **AD-4 Part 2** (v0.3) — AD4P2-Q1 to Q7
+- [ ] **AD-2** — AD2-D1 to D7; **AD2-D8 deferred (D-2)**
+- [ ] **AD-10** (v0.3) — **AD10-D14**, **AD10-D19**; **D-3 (B-4)** and **D-4 (TLS)** deferred
+- [ ] **AD-11** — AD11-D1 to D13, D15; **AD11-D14 deferred (D-2)**; **Part A preserved unchanged, P-7 and P-8 not re-homed**
+- [ ] **AD-3** — after AD-2
+- [ ] **AD-7** — AD7-D1 to D8
+- [ ] **AD-8** as a whole — AD8-Q1 to Q5, Q7 to Q10
+- [ ] **AD-6 Part 2** — after AD-7 and AD-11; **as a design decision only, not as an enforced control**
+- [ ] **AD-9** — after AD-8 and AD-10
+- [ ] **AD-12 Part B** — §3.3 load modes **still deferred (D-5)**
+- [ ] **AD-13** — last
+- [ ] **Scope §2.4**'s three remaining `[PROPOSED]` blocks
+
+**C — What signature does not do. Confirm each is understood as still open.**
+
+- [ ] **E-1** independent review of eight documents — *not satisfiable under D-26, not claimed*
+- [ ] **E-2** B-4, inference egress — *OPEN; T-5 ingestion-side only; T-13 not run*
+- [ ] **E-3** T6 instrumentation — *absent; N-1 and N-4 blocked*
+- [ ] **E-4** criterion 9 load tests — *AD-8 records the number, does not meet the criterion*
+- [ ] **E-5**, **E-12**, **E-13** AD-11's schema, roles, triggers and AD-6's database enforcement — *proposals; no migration authorized; only Part A's controls are in effect*
+- [ ] **E-7** TLS; **E-8** external security review — *E-8 genuinely blocked, needs a non-owner*
+- [ ] **Gates 1 to 4 remain CLOSED**; **3.2 is not content-ready until P-3 and does not exit without 3.7**; **3.7 is not startable**; **no code milestone is authorized**
 
 **On signature, each document's own status block is updated to record its approval, its deferrals and
 §6's review position. This file then becomes history, not authority. Until then every row is a
