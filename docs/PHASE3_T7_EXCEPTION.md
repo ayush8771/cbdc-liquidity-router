@@ -65,3 +65,26 @@ owner reads D-27 more narrowly, the correction is to move those path declaration
 It does not authorize any new change to a protected path, does not alter AD-6, does not pass a
 gate, and does not touch Phase 3.4's own work — no Phase 3.4 commit changed a protected file, which
 is why none appears above.
+
+## 5. The regression gate's precondition — owner approval, 3 December 2026
+
+Once §2 made the `guards` job pass, the dependent job **`regression-gate`** ("AD-6 T-7 Phase 1 and
+2 suites passed on this commit") ran for the first time on this branch and failed its
+**precondition**, not its check: `a required workflow never started for this commit: tests: not
+found yet; phase2-docker: not found yet`. `tests.yml` and `phase2-docker.yml` triggered on push
+only for `main`, `feature/phase2-platform` and `feature/phase3-platform`, and `tests.yml` has no
+`workflow_dispatch`, so the Phase 1 and Phase 2 suites could not run on a commit of this branch at
+all.
+
+**The owner approved Option (a) on 3 December 2026:** add **`feature/phase3-target-b`** to the
+**push triggers** of `tests.yml` and `phase2-docker.yml`, **and nothing else**.
+
+| | |
+|---|---|
+| Changed | One `branches:` list in each of the two workflows, plus a comment naming this authorization |
+| **Not** changed | Every job, step, matrix, timeout, requirement file, lockfile and command in both workflows; the `pull_request` triggers; `phase2-docker.yml`'s `workflow_dispatch` and its `scope` input; the three branches already listed; the gate's own logic, its required-workflow list, its timeout and its grace period; `infra/scripts/wait_for_workflows.py`; AD-6; the T-7 baseline `28da68f`; the protected-path list |
+| Direction | **Additive and strengthening**: it makes the Phase 1 and Phase 2 suites actually run on this branch's commits, which is the evidence the gate exists to require. No check is relaxed, skipped or waived |
+
+This is a trigger change, not a change to what is tested. **P-10**'s "`phase2-*` workflows and
+their checks are not modified" is read as it is written — the **checks** are untouched — and the
+owner's approval covers the trigger line itself. No gate passes and no exit criterion moves.
