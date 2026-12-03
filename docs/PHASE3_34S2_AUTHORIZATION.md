@@ -165,3 +165,55 @@ path; the counters of **R-17** shown to move on each; and an evidence record wit
 grant. Live-transport faults stay out of it — A-4's faults are in-process and simulated, as
 `docs/PHASE3_33S_EXIT.md` records — so the exit, if granted, is a **synthetic** exit and passes
 no gate.
+
+---
+
+## 7. Implementation record (3 December 2026)
+
+**Implemented on `feature/phase3-target-b` and complete for this sub-slice.**
+
+| What | Where |
+|---|---|
+| Normalization | `services/backend/src/observations/normalize.ts` |
+| Acceptance: late buckets, the horizon refusal, corrections | `services/backend/src/observations/acceptance.ts` |
+| In-process publication and the reference subscribing consumer | `services/backend/src/observations/publisher.ts` |
+| B1, B2 | `services/backend/test/unit/observationNormalize.test.ts` |
+| B3 to B10 | `services/backend/test/integration/observationPublication.test.ts` |
+| AD-6 B-3 inventory extended | `services/backend/test/unit/observationIsolation.test.ts` |
+
+**No migration, no schema change, no role, grant, trigger or function.** `replayStore.ts` is
+unchanged, and so is every Phase 2 and D-24 file apart from the test inventory and the test
+runner.
+
+**Measured.** `npm test` in `services/backend`, Node 20, against **PostgreSQL 18.6** in a
+throwaway container database created for the run and removed afterwards (the project's dev stack
+was not used): **2138 unit tests and 19 integration tests pass, 0 failed**. With `DATABASE_URL`
+unset the unit pass alone passes and the integration pass is skipped, as before.
+`npx tsc -p tsconfig.json --noEmit` is clean. No Python suite was run: no Python changed.
+
+**One infrastructure fix was needed.** The integration files share one database and truncate each
+other's observation tables when the runner executes them in parallel, which made 3.4-S1's A8
+ordering assertion fail intermittently once a second database-backed suite existed. `scripts/
+run-tests.mjs` now runs `test/integration/` in a second **serial** pass. This is a test-harness
+change; no product behaviour depends on it.
+
+**Three claims that the implementation settled, rather than the design:**
+
+1. **The horizon refusal must precede the write**, not follow it, or a refused event is stored and
+   then disowned. `accept()` classifies before calling `persistEvent`, so `late_outside_retention`
+   leaves the store untouched (B4 asserts the row count).
+2. **A superseded event loses current status immediately**, even when the correction that
+   supersedes it is itself older than the current value and therefore late. Deferring that to
+   "the correction becomes current" would leave a corrected value live (B5).
+3. **Provenance separation could not be tested through normalization.** `envelope.ts` accepts
+   only `provenance_class: "synthetic"` in this slice, so B9 stores an observed-labelled row
+   directly and exercises the publisher's filter, which is where the separation actually lives.
+   The test says so in a comment rather than implying a path that does not exist.
+
+**Not wired in.** The D-24 observation path remains in-memory and unchanged, the generator stays
+the service default, no registry record selects anything, no route, stream or service composes
+these modules, and `ppoProjected` stays disabled. They are exercised only by their tests.
+**Nothing here passes a gate.**
+
+**3.4-S is NOT claimed.** §6's end-to-end run, the §7 **F-1 to F-4** fault cases against that
+path, the **R-17** counter evidence and an owner-granted exit record are all outstanding.
