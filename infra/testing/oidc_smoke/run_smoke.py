@@ -39,6 +39,9 @@ from http.cookiejar import CookieJar, DefaultCookiePolicy
 # Every check records its own outcome, so one failure does not hide the rest.
 RESULTS: list[tuple[str, bool, str]] = []
 
+# Kept above Keycloak's quickLoginCheckMilliSeconds (1 s by default); see the note at its first use.
+LOGIN_GAP_SECONDS = 1.5
+
 
 def record(name: str, ok: bool, detail: str = "") -> None:
     RESULTS.append((name, ok, detail))
@@ -111,6 +114,13 @@ class Client:
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):  # noqa: ANN002, ANN003
         return None
+
+
+def _visible_text(payload: bytes) -> str:
+    """The human-readable text of an HTML page, for diagnosing a refusal."""
+    text = payload.decode("utf-8", "replace")
+    text = re.sub(r"<(script|style|head)[^>]*>.*?</\1>", " ", text, flags=re.S | re.I)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
 
 
 def wait_for(url: str, timeout: float) -> bool:
@@ -193,7 +203,10 @@ def submit_credentials(client: Client, auth_url: str, username: str, password: s
     _status, _headers, page = client.request("GET", auth_url)
     match = re.search(r'action="([^"]+)"', page.decode("utf-8", "replace"))
     if not match:
-        raise SystemExit("the provider's login page carried no form action")
+        raise SystemExit(
+            "the provider's login page carried no form action; "
+            f"page said: {_visible_text(page)[:300]!r}"
+        )
     action = html.unescape(match.group(1))
     body = urllib.parse.urlencode({"username": username, "password": password}).encode()
     status, headers, _payload = client.request(
@@ -204,7 +217,14 @@ def submit_credentials(client: Client, auth_url: str, username: str, password: s
     )
     location = headers.get("Location", "")
     if status != 302 or "/api/v1/auth/callback" not in location:
-        raise SystemExit(f"the provider did not return a code: HTTP {status} -> {location[:120]}")
+        # The provider answers a refusal with a re-rendered page, so the status alone says nothing
+        # about the cause. Surface its own visible text: "Invalid username or password" is a
+        # credential or a brute-force lockout, "Restart login cookie not found" is a cookie problem,
+        # and an nginx body means the edge limit refused it.
+        raise SystemExit(
+            f"the provider did not return a code: HTTP {status} -> {location[:120]}; "
+            f"page said: {_visible_text(_payload)[:300]!r}"
+        )
     return location
 
 
@@ -267,6 +287,13 @@ def main() -> int:
     record("the session is gone after logout (401)", status == 401, f"HTTP {status}")
 
     # ---- O-5: replaying a consumed callback ----------------------------------------
+    # Keycloak's quick-login detector treats the same account authenticating again within
+    # quickLoginCheckMilliSeconds (1 s by default) as suspicious and temporarily disables it, which
+    # would make the next flow fail with a generic "Invalid username or password" and would also
+    # leave the account locked for whatever runs after this script. Each further flow therefore
+    # waits. This is the brute-force protection the approved throttle retains; it is respected, not
+    # disabled.
+    time.sleep(LOGIN_GAP_SECONDS)
     replay = Client()
     replay_callback = submit_credentials(replay, start_login(replay, origin), args.user_id, args.password)
     first, _headers, _payload = replay.request("GET", replay_callback)
@@ -275,6 +302,7 @@ def main() -> int:
     record("O-5 the replay is refused", again == 403, f"HTTP {again}")
 
     # ---- O-2: a tampered state ------------------------------------------------------
+    time.sleep(LOGIN_GAP_SECONDS)
     tampered_client = Client()
     tampered_target = submit_credentials(
         tampered_client, start_login(tampered_client, origin), args.user_id, args.password
@@ -287,6 +315,7 @@ def main() -> int:
     record("O-2 a tampered state is refused", status == 403, f"HTTP {status}")
 
     # ---- O-6: an IdP subject with no User row --------------------------------------
+    time.sleep(LOGIN_GAP_SECONDS)
     unmapped = Client()
     unmapped_callback = submit_credentials(
         unmapped, start_login(unmapped, origin), args.unmapped_user_id, args.password

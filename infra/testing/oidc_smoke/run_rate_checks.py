@@ -108,10 +108,20 @@ def main() -> int:
     # and because the per-IP bucket is shared behind NAT the approved configuration does not promise
     # to serve them from one address; asserting that it does would be asserting something the design
     # does not claim.
+    # Spaced, not back to back. Keycloak's brute-force protection -- which the approved throttle
+    # RETAINS and depends on -- includes a quick-login detector: the same account authenticating
+    # again within quickLoginCheckMilliSeconds (1 s by default) is treated as suspicious and
+    # temporarily disabled, after which the provider answers the login form with a generic
+    # "Invalid username or password". Logins a few hundred milliseconds apart are not ordinary use
+    # by any human measure, and firing them would be testing the edge limit by tripping the
+    # brute-force control instead. 1.5 s stays clear of it and is still far faster than a person.
+    login_gap_seconds = 1.5
     attempted_logins = 3
     logins = 0
     client = None
-    for _ in range(attempted_logins):
+    for attempt in range(attempted_logins):
+        if attempt:
+            time.sleep(login_gap_seconds)
         try:
             client = full_login(origin, args.user_id, args.password)
         except SystemExit as error:  # submit_credentials raises on a non-302
