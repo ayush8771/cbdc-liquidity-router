@@ -330,3 +330,38 @@ unimplemented (**E-14**).
 **No exit record exists and 3.6-S is not complete.** Milestones 3.7, 3.3-L, 3.4-L, 3.5-L and 3.6-L
 stay unauthorized. The work stays on `feature/phase3-target-b`: **no PR, no `main` merge, no
 deployment.**
+
+### 9.7 CI evidence at commit `a7ea17d`
+
+All four workflows **green** on `feature/phase3-target-b`: **20 check runs, 18 success, 2 skipped,
+0 failures.**
+
+| Workflow | Attempt | Result |
+|---|---|---|
+| `tests` | 1 | success |
+| `phase2-docker` | 1 | success |
+| `phase3-oidc-smoke` | 1 | success |
+| `phase3-observations` | **2** | success, **12/12 jobs** |
+
+**`phase3-observations` failed on attempt 1 and passed on the rerun, and the cause is recorded
+here rather than glossed.** The one failing job was `phase34-handoff-e2e`, on the pre-existing
+assertion **`A1b: delivers a row whose seq is lower but whose commitXid is higher`** in the Phase
+3.4-S1 gap-safe replay suite. That test depends on two concurrent transactions producing a
+particular `xid8`/`seq` interleaving, so it is **inherently racy**, and it exercises the observation
+replay path, which this slice does not touch: the three new tables carry no relation, foreign key
+or trigger to `ObservationEvent`, and no file under `src/observations/` was modified. **The same
+job failed on attempt 1 and passed on attempt 2 at commit `ae8dd95`**, as `docs/PHASE3_35S_EXIT.md`
+§4 records, so this is that known flake and not a regression from 3.6-S.
+
+Two PostgreSQL `ERROR` lines in that job's log are **expected negative tests**, not faults: a
+`provenanceClass` CHECK refusing `'invented'`, and a `FOR UPDATE NOWAIT` lock probe.
+
+**`phase3-oidc-smoke` passing is the CI half of the D-4 evidence**: that workflow runs
+`npm run db:roles:verify` as `cbdc_app` against the live Compose database, so the 20 new privilege
+checks are exercised per run in CI as well as locally, with no workflow change required.
+
+### 9.8 Not updated, deliberately
+
+`docs/PHASE3_SCOPE.md` §7.1's 3.6 row and the root `CLAUDE.md` phase-status paragraph are **left
+unchanged**. Both record milestone *exits*, and **3.6-S has not exited**: there is no exit record,
+no exit was granted, and editing either would imply a milestone state that does not exist.
