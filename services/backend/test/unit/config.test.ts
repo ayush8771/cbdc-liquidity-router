@@ -369,3 +369,38 @@ describe("loadConfig: OBSERVABILITY (Phase 3.7-S, S1)", () => {
     assert.equal(config.observations, undefined);
   });
 });
+
+describe("the Phase 3 flags accept the Compose secret-file form of DATABASE_URL (AD10-D9)", () => {
+  // Found by the Phase 3.7-S S5 run: the OIDC pilot stack blanks DATABASE_URL and passes
+  // DATABASE_URL_FILE, so no credential reaches `docker inspect`. The three flags below checked
+  // the RAW variable, so each of them refused to start on exactly the stack that holds the
+  // secret properly — the backend exited 1 with "REVIEW_QUEUE=on requires DATABASE_URL". They
+  // now check the RESOLVED value. This only widens what is accepted; a flag with no database in
+  // either form is still refused, which the second test asserts.
+  // One trailing newline, as a written secret file always has: readSecret strips it.
+  const secretFile = (): string => makeTempDir().write("database_url", "postgresql://cbdc:pw@postgres:5432/cbdc\n");
+
+  for (const flag of ["OBSERVATIONS_HANDOFF", "CONTEXT_CLAIMS", "REVIEW_QUEUE"] as const) {
+    it(`${flag}=on starts with DATABASE_URL_FILE and no inline DATABASE_URL`, () => {
+      const env = validEnv({
+        [flag]: "on",
+        DATABASE_URL: "",
+        DATABASE_URL_FILE: secretFile(),
+        ...(flag === "OBSERVATIONS_HANDOFF" ? { OBSERVATIONS_URL: "http://ingestion:8300" } : {}),
+      });
+      // loadConfig throws on any problem, so reaching the assertions IS the check that the
+      // flag no longer refuses this form.
+      const config = loadConfig(env);
+      assert.equal(config.databaseUrl, "postgresql://cbdc:pw@postgres:5432/cbdc");
+      const effect = { OBSERVATIONS_HANDOFF: config.observations?.handoff, CONTEXT_CLAIMS: config.contextClaims, REVIEW_QUEUE: config.reviewQueue };
+      assert.equal(effect[flag], true, `${flag} is not on`);
+    });
+
+    it(`${flag}=on is still refused with no database in either form`, () => {
+      const problems = problemsFor(
+        validEnv({ [flag]: "on", DATABASE_URL: undefined, OBSERVATIONS_URL: "http://ingestion:8300" }),
+      );
+      assert.ok(problems.some((p) => p.includes(`${flag}=on requires DATABASE_URL`)), problems.join("; "));
+    });
+  }
+});

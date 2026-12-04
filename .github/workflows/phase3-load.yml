@@ -39,9 +39,9 @@ on:
         required: false
         default: "3"
       drills:
-        description: "AD-8 §8.3 drills to run, comma-separated, or blank for R-1 to R-6 (R-7 runs after each)"
+        description: "AD-8 §8.3 drills to run, comma-separated; leave empty for R-1 to R-6 (R-7 runs after each)"
         required: false
-        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -54,6 +54,12 @@ jobs:
   load:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The dispatch inputs are read ONCE here, at the job boundary, and the steps below use the
+    # environment. One less expression inside a shell line, and the values are quoted once.
+    env:
+      SOAK_SECONDS: ${{ inputs.seconds }}
+      BURST_SECONDS: ${{ inputs.burst_seconds }}
+      STREAMS: ${{ inputs.streams }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,8 +97,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 e2e/p3_load.py --mode sustained \
-            --seconds "${{ inputs.seconds }}" \
-            --streams "${{ inputs.streams }}" \
+            --seconds "$SOAK_SECONDS" \
+            --streams "$STREAMS" \
             --root "$RUNNER_TEMP/cbdc-load" \
             --out "$RUNNER_TEMP/cbdc-load/report-sustained.json"
 
@@ -101,8 +107,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 e2e/p3_load.py --mode peak_a \
-            --seconds "${{ inputs.burst_seconds }}" \
-            --streams "${{ inputs.streams }}" \
+            --seconds "$BURST_SECONDS" \
+            --streams "$STREAMS" \
             --root "$RUNNER_TEMP/cbdc-load" \
             --out "$RUNNER_TEMP/cbdc-load/report-peak-a.json"
 
@@ -142,6 +148,8 @@ jobs:
   drills:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      ONLY_DRILLS: ${{ inputs.drills }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,7 +173,13 @@ jobs:
         timeout-minutes: 45
         run: |
           set -euo pipefail
-          python3 e2e/p3_drills.py             ${{ inputs.drills && format('--only {0}', inputs.drills) || '' }}             --root "$RUNNER_TEMP/cbdc-drills"             --out "$RUNNER_TEMP/cbdc-drills/report-drills.json"
+          # ONLY_DRILLS comes from the job's env, so no expression sits inside this shell line.
+          # A deliberate word split below: either no argument at all, or exactly two.
+          args=""
+          if [ -n "${ONLY_DRILLS:-}" ]; then args="--only $ONLY_DRILLS"; fi
+          python3 e2e/p3_drills.py $args \
+            --root "$RUNNER_TEMP/cbdc-drills" \
+            --out "$RUNNER_TEMP/cbdc-drills/report-drills.json"
 
       - name: Drill report
         if: always()

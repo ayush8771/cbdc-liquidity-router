@@ -239,7 +239,11 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
   if (handoff && observationsUrl === undefined) {
     problems.push("OBSERVATIONS_HANDOFF=on requires OBSERVATIONS_URL");
   }
-  if (handoff && read("DATABASE_URL") === undefined) {
+  // `databaseUrl`, not read("DATABASE_URL"): DATABASE_URL_FILE is the form the OIDC pilot stack
+  // uses, where the inline variable is deliberately blanked so no credential reaches
+  // `docker inspect` (AD10-D9). Checking the raw variable refused to start with the handoff,
+  // context claims or the review queue on exactly the stack that holds the secret properly.
+  if (handoff && databaseUrl === undefined) {
     problems.push("OBSERVATIONS_HANDOFF=on requires DATABASE_URL: a page is acknowledged only once it is committed");
   }
 
@@ -261,7 +265,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push('CONTEXT_CLAIMS must be "on" or "off"');
   }
   const contextClaims = contextClaimsRaw === "on";
-  if (contextClaims && read("DATABASE_URL") === undefined) {
+  if (contextClaims && databaseUrl === undefined) {
     problems.push("CONTEXT_CLAIMS=on requires DATABASE_URL: a claim is stored, so there is nowhere to put it");
   }
 
@@ -272,7 +276,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push('REVIEW_QUEUE must be "on" or "off"');
   }
   const reviewQueue = reviewQueueRaw === "on";
-  if (reviewQueue && read("DATABASE_URL") === undefined) {
+  if (reviewQueue && databaseUrl === undefined) {
     problems.push("REVIEW_QUEUE=on requires DATABASE_URL: a quarantined item and its review are stored");
   }
 

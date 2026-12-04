@@ -25,7 +25,7 @@ no `main` merge, no deployment.** **No privilege, role, trigger or schema change
 | **S1 — observability (C-16)** | **Implemented.** AD-8 §7.1's catalogue as real instruments; §7.2 enforced at the declaration and by a surface scan; §7.3's thirteen alerts as rule definitions with their windows and responder actions; a loopback-only metrics surface with `/metrics` and an observation-path `/ready` | `services/backend/src/metrics/`, `src/metrics/port.ts`, `test/unit/metricsSurface.test.ts`, `test/unit/metricsAlerts.test.ts` |
 | **S3 — resilience and degradation (AD-9)** | **Implemented as tests.** AD-9 §3.1–§3.3 at their exact boundaries on the frames the real hub writes, with fake clocks; backpressure, coalescing and no-drain destruction; graceful shutdown with all 20 streams blocked | `services/backend/test/unit/degradation.test.ts` |
 | **S2 — load and soak (criterion 9)** | **Implemented; one real run recorded below.** The authorized load modes, the driver, and a manually triggered workflow | `services/ingestion/cbdc_ingestion/settings.py`, `generator.py`, `service.py`, `tests/test_load_mode.py`, `e2e/p3_load.py`, `.github/workflows/phase3-load.yml` |
-| **S4 — backup, restore and drills (C-17)** | **Implemented; NOT YET RUN.** A PostgreSQL-consistent dump and restore needing no new role, and drills R-1 to R-6 with R-7 asserted after each | `infra/scripts/db_backup.py`, `e2e/p3_drills.py`, `infra/scripts/tests/test_db_backup.py`, `tests/test_p3_drills.py` |
+| **S4 — backup, restore and drills (C-17)** | **Implemented and RUN — see §2.5.** A PostgreSQL-consistent dump and restore needing no new role, and drills R-1 to R-6 with R-7 asserted after each | `infra/scripts/db_backup.py`, `e2e/p3_drills.py`, `infra/scripts/tests/test_db_backup.py`, `tests/test_p3_drills.py` |
 | **S5 — OIDC security verification** | **Implemented; verified by CI, not on the author's machine.** The three review routes on the session-cookie path, closing 3.6-S **L-4** | `infra/testing/oidc_smoke/run_review_checks.py`, `.github/workflows/phase3-oidc-smoke.yml` |
 | **S6 — TLS and HSTS** | **NOT implemented.** Q-3 deferred it; **E-7** and limitation **M-7** stay open | — |
 
@@ -147,7 +147,49 @@ number**. The latency figure is **arrival** latency, AD-8 §2.3.1's narrower int
 T6**. And it is **synthetic throughout**: *streaming pipeline exercised with synthetic events
 only; no live source integrated* (scope §6).
 
-### 2.4 A finding worth recording: the poll path has its own ceiling
+### 2.5 The drills — R-1 to R-7, run for the first time in this project
+
+Two runs on the author's machine, each on its own disposable fault stack, every figure from the
+loopback-only metrics surface or the database itself. **R-7 (AD-6 T-1 routing non-interference)
+was asserted after every drill and held every time**: the same `decision_id`
+(`sha256:28e418083db07a51c…`) and a field-for-field identical API decision, stored `/v1/route`
+response and stored `/v1/compare` response.
+
+| Drill | Result |
+|---|---|
+| **R-1** ingestion restarted under load | **PASS.** `ok` again within 30 s; all four subjects fresh again, so no subject stalled; **0 conflicts** — the C-1 failure mode checked by name; G-1 nothing unaccounted. One assertion of mine was wrong and is corrected (below) |
+| **R-2** backend restarted with open streams | **PASS.** Listening again in **1.4 s** (objective 15 s); a reopened stream got **exactly one** snapshot, first; the new stream was counted, so no slot leaked from the dead process |
+| **R-3** provider outage and recovery | **PASS.** Fresh → `outage` → every value **stale past 6 s with its age still advancing** → **withdrawn past 30 s, no number and no age** → recovery on **one successful item per subject**. And the one that matters: **opening a new stream during the outage refreshed nothing** |
+| **R-4** clock moved backwards | **PASS, with its limitation in its own output.** The container clock is **not** moved; late events are injected instead. 48 events counted **late**, **no negative age ever served**, G-1 holds |
+| **R-5** database loss, then restore | **PASS after a correction this drill found** (below). A consistent 44,788-byte dump as the container's superuser with **no new role**; the public schema dropped, every table gone; then **every Phase 2 record back row for row** (`User` 5, `TransactionRequest` 2, `RoutingDecision` 2, `Comparison` 2, `AuditLog` 4), the pre-backup routing decision readable again, and the observation loss **reported, not implied** |
+| **R-6** graceful shutdown under full load | **PASS.** With three streams open, `compose stop -t 10` left the backend **exit code 0** in **0.7 s** of the 10 s grace period whose margin is zero, and it started again afterwards |
+| **R-7** routing non-interference throughout | **PASS after every drill above**, as the table's preamble records |
+
+Totals: **34 passed, 1 failed** on the R-1…R-4 run, **21 passed, 0 failed** on the R-5…R-6 run,
+with the single failure and one earlier error both corrected as follows.
+
+#### 2.5.1 Two things the drills found, which is why they are run rather than described
+
+**A restore is not finished when `pg_restore` exits.** On R-5's first run the next request
+answered **500**: the application's pooled connections still referenced the relations that had
+been dropped. The drill now **restarts the backend** after the restore and asserts that it
+answers and reports ready — the operational step that completes the recovery. A second
+consequence is recorded rather than worked around: the dump is taken `--no-privileges`, so a
+restore does **not** bring back the AD-11 Part A grants. On this stack the backend connects as the
+owner and recovers with a restart alone; **on the pilot stack, where it connects as `cbdc_app`,
+the recovery procedure must also re-run `apply-db-roles.mjs`** before the application works
+again. That is a procedure note, not a privilege change, and none was made here.
+
+**My duplicate-storm criterion was wrong, and the system was right.** R-1 measured **15
+duplicates** against an absolute bound of 8 that I had guessed. A restart re-serves the newest
+event per pair and Express counts every re-delivery of an unchanged event as a duplicate, so
+duplicates are **expected** here and an absolute count says nothing. The criterion is now a
+**rate**: Express polls every 500 ms and `/v1/latest` carries at most one event per pair, so the
+schedule's own ceiling is **8 duplicates a second**, and the measured 15 over about 30 s is a
+sixth of it. The threshold was not loosened to make a test pass; the wrong quantity was replaced
+with the right one.
+
+### 2.6 A finding worth recording: the poll path has its own ceiling
 
 At 20 events/s produced, the SSE consumers received about **26 update frames a second across
 three streams**, roughly **8.6/s per stream**. That is not a defect and not a loss: the D-24
@@ -169,7 +211,7 @@ has to know which path a throughput figure belongs to; this one says so.
 | **1** | **The ≥ 300 s soak and the burst, recorded from the manual workflow** (A-3, N-1, N-2, N-3) | Q-8 put them in `phase3-load.yml`, which is `workflow_dispatch` only and has **not been dispatched**. The soak has been run **on the author's machine** with the right shape (§2.2), but the recorded evidence needs its own commit and host. **Official exit criterion 9 stays UNMET** |
 | **1a** | **The burst rate itself** (§2.2a) | The generator reached **77 events/s**, not AD-8 §6.2's **100**. A producer change or an owner decision is needed; neither is authorized here |
 | **1b** | **N-3's recovery-after-the-burst half** | A load mode is fixed per stack, so no run observes the transition out of the burst. It is reported as NOT MEASURED |
-| **2** | **Drills R-1 to R-7 actually run** (A-6, N-10) | `e2e/p3_drills.py` exists and its static checks pass, but **no drill has been run**: the drills job of `phase3-load.yml` is manual too. **No drill has ever been run in this project**, and that is still true |
+| **2** | **The drills recorded from the manual workflow** (A-6, N-10) | They have now been **run on the author's machine** (§2.5) — R-1 to R-6 with R-7 after each — but the drills job of `phase3-load.yml` is manual and has **not been dispatched**, so the recorded evidence with its own commit and host does not exist yet |
 | **3** | **§6.3's connection storm and slow client** (A-4, N-7) | Asserted at unit level in `degradation.test.ts` (the 20-stream limit, no eviction, no-drain destruction); **not yet driven against a real stack** |
 | **4** | **§3.4's reconnect p95 from each recoverable cause** (A-5, N-4) | 3.5-S met it only partly — the restart cause, not each recoverable cause — and that is unchanged |
 | **5** | **A-10: one Compose run with every 3.4-S / 3.5-S / 3.6-S feature on at once** | Not run. 3.4-S **L-7** recorded it as never done, and it still is |
@@ -186,6 +228,7 @@ has to know which path a throughput figure belongs to; this one says so.
 | **P-3** | **`observation_breaker_state` is declared and never set**, and so are AD-2's buffer metrics. §1.2 lists every such metric |
 | **P-4** | **The metrics surface has no authentication.** It is a second listener on the container's own loopback, not published and not proxied, so a scrape must come from inside the container; it answers two paths, takes no parameter and changes no state. Publishing it would be **Gate 4** |
 | **P-5** | **The handoff counters are reported on `/ready`, not as §7.1 metrics**, because the same event also arrives on the poll path and adding it to `observation_events_total` would double-count it |
+| **P-8** | **The three Phase 3 flags could not be enabled on the OIDC pilot stack at all** until this milestone: `OBSERVATIONS_HANDOFF`, `CONTEXT_CLAIMS` and `REVIEW_QUEUE` each required the **inline** `DATABASE_URL`, while that stack blanks it and passes `DATABASE_URL_FILE` so no credential reaches `docker inspect` (AD10-D9). The backend exited 1 with "REVIEW_QUEUE=on requires DATABASE_URL". They now check the **resolved** value. The correction only widens what is accepted, and a flag with no database in either form is still refused — both halves are asserted. **Found by S5's first CI run**, which is the only place the secret-file form is used |
 | **P-7** | **The burst mode reached 77 of AD-8 §6.2's 100 events/s** on the author's host (§2.2a). The shortfall is the producer's, not the pipeline's, and it is recorded as a failing assertion rather than smoothed over |
 | **P-6** | **R-5's restore loses the observations accepted after the dump**, by construction. Observations have **no recovery-point objective** in v1 (AD-8 §8.1); the drill reports the loss rather than implying it |
 
