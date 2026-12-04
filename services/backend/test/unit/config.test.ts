@@ -337,3 +337,35 @@ describe("loadConfig: CONTEXT_CLAIMS (Phase 3.5-S2)", () => {
     assert.ok(problems.some((p) => p.includes("CONTEXT_CLAIMS=on requires DATABASE_URL")));
   });
 });
+
+describe("loadConfig: OBSERVABILITY (Phase 3.7-S, S1)", () => {
+  it("is off when the variable is absent, which is the D-24 default", () => {
+    assert.equal(loadConfig(validEnv()).observability, undefined);
+  });
+
+  it('is off for "off" and on only for "on", with the default port', () => {
+    assert.equal(loadConfig(validEnv({ OBSERVABILITY: "off" })).observability, undefined);
+    assert.deepEqual(loadConfig(validEnv({ OBSERVABILITY: "on" })).observability, { port: 9464 });
+  });
+
+  it("takes a port, and refuses one that is not a port", () => {
+    assert.deepEqual(loadConfig(validEnv({ OBSERVABILITY: "on", OBSERVABILITY_PORT: "19464" })).observability, {
+      port: 19464,
+    });
+    for (const value of ["0", "65536", "-1", "9464.5", "abc"]) {
+      assert.ok(problemsFor(validEnv({ OBSERVABILITY_PORT: value })).some((p) => p.includes("OBSERVABILITY_PORT")), value);
+    }
+  });
+
+  it("refuses any other value rather than guessing", () => {
+    for (const value of ["true", "1", "yes", "ON"]) {
+      assert.ok(problemsFor(validEnv({ OBSERVABILITY: value })).some((p) => p.includes("OBSERVABILITY")), value);
+    }
+  });
+
+  it("needs no database, no feed and no stream: it only reads counters", () => {
+    const config = loadConfig(validEnv({ OBSERVABILITY: "on", DATABASE_URL: undefined, OBSERVATIONS_URL: undefined }));
+    assert.deepEqual(config.observability, { port: 9464 });
+    assert.equal(config.observations, undefined);
+  });
+});

@@ -1,6 +1,14 @@
 # Phase 3.7-S — implementation authorization (synthetic-only, private environment)
 
-**Status: v1.0, 4 December 2026 — PROPOSED. NOT GRANTED.** Prepared under **D-26** (solo
+**Status: v1.1, 4 December 2026 — GRANTED.** The project owner answered §7's decisions on
+**4 December 2026** (recorded verbatim in **§7.1**), which lifts **P-7** and **P-8**, the two
+outstanding prerequisites, and starts the slices in the order **S1 → S3 → S2 → S4 → S5**.
+**S6 (TLS and HSTS) is NOT granted** and stays deferred to 3.7-L behind Gate 4. Everything else in
+this document — §3's acceptance criteria, §4's exclusions, §8's non-claims and §9's limitations —
+is part of the grant unchanged. **3.7-S is NOT reached and is not claimed**: this is an
+authorization to implement, and a 3.7-S exit would need its own evidence record.
+
+**Status (v1.0, 4 December 2026, kept as the record of what was proposed): PROPOSED. NOT GRANTED.** Prepared under **D-26** (solo
 governance: no independent human review) on branch `feature/phase3-target-b`. **No implementation
 has begun and none is authorized by this document**: it is a proposal for the owner to decide, and
 the §7 decisions must be answered **before any code**.
@@ -186,6 +194,27 @@ to lift and this authorization to grant.**
 | **Q-7** | **Observability topology.** In-process metrics on a loopback-only path, or a **new Compose overlay with Prometheus and Grafana images**? AD-1 §2.2's Z6 "operations overlay" is **Proposed**, not approved, and new images are new supply chain | **In-process, loopback-only, off by default.** Every §9 criterion is a recorded percentile with its window and sample size; none needs a dashboard, and a scraper would add two images for no evidence |
 | **Q-8** | **CI.** May **S2's load and soak job** be added to this branch's workflows, given its runtime? (The **T7 exception** already covers the branch triggers for `tests.yml` and `phase2-docker.yml`.) | **Add it as its own workflow**, not inside `tests`, so a long soak cannot slow the ordinary suite. Note that **E-11** — the other workflows' `push` restrictions — stays open and untouched |
 | **Q-9** | **Retention (L-3) and the AD-10 catalogue gap (3.6-S L-8).** Confirm both stay **out of 3.7-S**: retention needs `cbdc_retention` privileges (E-12), and AD-10's §6 Events row should absorb the three case (a) action values **when AD-10 is next revised**, not here | **Confirm both out of scope** |
+
+---
+
+### 7.1 The owner's decisions, 4 December 2026
+
+| # | Decision as granted | Effect on §2 |
+|---|---|---|
+| **Q-1** | **Approved**, in the order **S1 → S3 → S2 → S4 → S5** | S6 is excluded; the other five slices are authorized, each off by default |
+| **Q-2** | **Granted**: synthetic **20/s sustained** and **100/s burst** load modes are authorized | Lifts **P-7** and **B-1** for 3.7-S only. AD-12 §3.3 stays deferred for every other milestone |
+| **Q-3** | **Deferred**: TLS and HSTS are 3.7-L work | **S6 is not implemented.** **E-7** and **M-7** stay open, and the stack stays plain HTTP on host loopback |
+| **Q-4** | **Alert rules are tested without outbound delivery** | **X-10** holds as written: rule definitions plus their tests, no pager, e-mail, webhook or external service |
+| **Q-5** | **PostgreSQL-consistent backup and restore**, **not** a live volume copy | **S4** uses the database's own consistent dump and restore, run as the **superuser inside the database container**, outside the application roles. **No application-role privilege changes**, so **B-2** is answered without the `pg_dump`-class role the blocker described: `cbdc_app`'s grants, the append-only tables and **AD-11 Part A** are untouched |
+| **Q-6** | **Granted**: an **OIDC test user mapped to the application's `reviewer` role under R8**, with **no IdP-driven role authorization** | **S5** proceeds. The realm gains a test subject only; the role comes from the seeded `User` record the subject maps to (**D-27 R8** — login never creates a user), so a claim in a token never grants a role |
+| **Q-7** | **Loopback-only observability** | **S1** is in-process instruments on a loopback-only listener. No Prometheus or Grafana image, no new Compose service, no scraper |
+| **Q-8** | A **separate, manually triggered load-test CI workflow**, **required before a 3.7-S exit** | **S2**'s job is its own `workflow_dispatch` workflow, not part of `tests`. **E-11** stays open and untouched |
+| **Q-9** | **Confirmed out of scope**: retention (**L-3**) and the AD-10 catalogue gap (3.6-S **L-8**) | **X-5** holds; the AD-10 §6 Events row absorbs the case (a) actions when AD-10 is next revised, not here |
+
+**What the grant does not move.** No gate: all four stay **CLOSED**. No D-24 default: the generator
+and `GET /v1/latest` stay the service default, and every flag this milestone adds is off in a
+default build. No privilege or schema change: Q-5 explicitly avoids one. No exposure: nothing is
+published beyond host loopback, and **official exit criterion 5 for the exposed pilot stays 3.7-L**.
 
 ---
 

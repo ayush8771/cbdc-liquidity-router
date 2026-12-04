@@ -15,7 +15,8 @@ import {
   type SourceProfile,
   type SourceStatus,
 } from "./constants.js";
-import type { FxEnvelope } from "./envelope.js";
+import { timestampMs, type FxEnvelope } from "./envelope.js";
+import { NO_INSTRUMENTS, type ObservationInstruments } from "../metrics/port.js";
 import { assertServableProfile, evaluateAll, evaluateValue, formatServerTime } from "./freshness.js";
 import { systemClock, type Clock } from "./poller.js";
 
@@ -106,6 +107,8 @@ export interface StreamHubOptions {
    */
   verifySession?: (sessionIdSha256: string) => Promise<boolean>;
   timings?: { heartbeatMs?: number; drainTimeoutMs?: number; shutdownDestroyMs?: number };
+  /** Phase 3.7-S: AD-8 §7.1 instruments. Absent records nothing. */
+  instruments?: ObservationInstruments;
 }
 
 type MessageType = "snapshot" | "update" | "heartbeat" | "route_status";
@@ -141,6 +144,7 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
   // withdrawal threshold (§3.2): fail at construction, before any stream.
   assertServableProfile(profile);
   const verifySession = options.verifySession;
+  const instruments = options.instruments ?? NO_INSTRUMENTS;
   const perUser = options.limits?.perUser ?? MAX_STREAMS_PER_USER;
   const total = options.limits?.total ?? MAX_STREAMS_TOTAL;
   const heartbeatMs = options.timings?.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
@@ -158,9 +162,15 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
   let droppedStatuses = 0;
 
   function reserve(userId: string, sessionIdSha256?: string): ReserveResult {
-    if (shuttingDown) return { ok: false, reason: "shutting_down" };
+    if (shuttingDown) {
+      instruments.streamRejected("SHUTTING_DOWN");
+      return { ok: false, reason: "shutting_down" };
+    }
     const mine = reservedByUser.get(userId) ?? 0;
-    if (reservedTotal >= total || mine >= perUser) return { ok: false, reason: "limit" };
+    if (reservedTotal >= total || mine >= perUser) {
+      instruments.streamRejected("STREAM_LIMIT");
+      return { ok: false, reason: "limit" };
+    }
     reservedByUser.set(userId, mine + 1);
     reservedTotal += 1;
     let released = false;
@@ -253,6 +263,7 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
     }
 
     start(): void {
+      instruments.streamOpened("client_connect");
       logger.info("observation stream opened", {
         connection: this.id,
         userId: this.slot.userId,
@@ -265,7 +276,16 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
     send(type: MessageType, pair?: string, status?: RouteStatusMessage): void {
       if (this.closed) return;
       if (this.blocked) {
-        if (type === "update" && pair !== undefined) this.pendingPairs.add(pair);
+        if (type === "update" && pair !== undefined) {
+          // A pair already pending means the value queued a moment ago is
+          // superseded by this one and will never be transmitted: that is the
+          // G-2 coalescing §6.3 describes, counted rather than assumed. The
+          // newest value is always the one sent, because an update is rebuilt
+          // from the pair's CURRENT event at write time, so nothing here can
+          // drop a value that was not superseded (`newestDropped` stays zero).
+          if (this.pendingPairs.has(pair)) instruments.coalesced();
+          this.pendingPairs.add(pair);
+        }
         else if (type === "heartbeat") this.pendingHeartbeat = true;
         else if (type === "route_status" && status !== undefined) this.queueStatus(status);
         return;
@@ -304,13 +324,33 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
         this.close("write_error", true);
         return;
       }
+      if (ok) this.recordDelivery(type, pair);
       if (!ok && !this.closed) {
+        instruments.backpressure();
         this.blocked = true;
         this.drainTimer = clock.setTimeout(() => {
           this.drainTimer = undefined;
+          instruments.destroyedNoDrain();
           this.close("drain_timeout", true);
         }, drainTimeoutMs);
       }
+    }
+
+    /**
+     * AD-8 §3.1 as far as this process can see it: `retrieved_at` (T1) to the
+     * moment the frame was handed to the socket (T5), on one clock. T5 to T6
+     * is the browser's and is measured by the harness-only T6 probe; the two
+     * are never added together, and this figure is never reported as an
+     * end-to-end T1-to-T6 number.
+     */
+    private recordDelivery(type: MessageType, pair?: string): void {
+      if (type !== "update" || pair === undefined) return;
+      const [base, quote] = pair.split("/") as [string, string];
+      const retrieved = lookup(base, quote)?.timestamps.retrieved_at;
+      if (retrieved === undefined) return;
+      const t1 = timestampMs(retrieved);
+      if (t1 === undefined) return;
+      instruments.delivery(Math.max(0, clock.now() - t1), "fx_rate");
     }
 
     private onDrain(): void {

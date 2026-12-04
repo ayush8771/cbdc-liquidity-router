@@ -93,6 +93,14 @@ export interface Config {
    * no egress and no stream. Synthetic items only.
    */
   reviewQueue: boolean;
+  /**
+   * Phase 3.7-S (S1): the AD-8 §7.1 metrics surface. OFF unless
+   * OBSERVABILITY=on, so a D-24 default build creates no instrument and opens
+   * no second listener. Owner decision Q-7: in-process and LOOPBACK-ONLY, so
+   * the host is not configurable and the port is only checked here; exposing
+   * it beyond this host would be Gate 4, which is CLOSED.
+   */
+  observability: { port: number } | undefined;
 }
 
 export const DEFAULTS = {
@@ -268,6 +276,23 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push("REVIEW_QUEUE=on requires DATABASE_URL: a quarantined item and its review are stored");
   }
 
+  // Phase 3.7-S: the metrics surface, off by default. It needs nothing else:
+  // no database, no feed and no stream, because it only reads counters that
+  // already exist. With OBSERVATIONS_URL unset its gauges have no source and
+  // the exposition carries the declared metrics with no samples.
+  const observabilityRaw = read("OBSERVABILITY");
+  if (observabilityRaw !== undefined && !["on", "off"].includes(observabilityRaw)) {
+    problems.push('OBSERVABILITY must be "on" or "off"');
+  }
+  const observabilityPortRaw = read("OBSERVABILITY_PORT");
+  const observabilityPort = observabilityPortRaw === undefined ? 9464 : Number(observabilityPortRaw);
+  if (
+    observabilityPortRaw !== undefined &&
+    !(/^\d+$/.test(observabilityPortRaw) && Number.isSafeInteger(observabilityPort) && observabilityPort > 0 && observabilityPort < 65536)
+  ) {
+    problems.push("OBSERVABILITY_PORT must be a port number between 1 and 65535");
+  }
+
   // Exactly one mode's settings are read and validated: `dev` never needs an
   // issuer, and `oidc` never reads the token file (contract v0.5 §1).
   let auth: DevAuthConfig | OidcAuthConfig;
@@ -344,6 +369,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
       observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin, handoff, routeStatus },
     contextClaims,
     reviewQueue,
+    observability: observabilityRaw === "on" ? { port: observabilityPort } : undefined,
   });
 }
 

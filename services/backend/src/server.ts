@@ -22,6 +22,10 @@ import { createHandoffRunner } from "./observations/handoffRunner.js";
 import { createHandoffCursor, type RawSql } from "./observations/replayStore.js";
 import { createRouteStatusPort } from "./routeStatus/port.js";
 import { createObservationService } from "./observations/service.js";
+import { createCollector, createInstruments } from "./metrics/instruments.js";
+import { createSurface } from "./metrics/surface.js";
+import { PAIRS, PROFILE, SOURCE_ID, pairKey } from "./observations/constants.js";
+import { evaluateValue } from "./observations/freshness.js";
 
 const PORT = 4000;
 
@@ -63,12 +67,19 @@ const inference = createInferenceHealthProbe(inferenceClient, logger);
 // The session backstop is set below, once the session code exists, and is read
 // through this indirection so neither side has to be built first.
 let sessionBackstop: ((sessionIdSha256: string) => Promise<boolean>) | undefined;
+// Phase 3.7-S (S1): the AD-8 §7.1 instruments, only with OBSERVABILITY=on.
+// Without it nothing here exists, no metric is recorded and no second listener
+// is opened, which is the D-24 default. This module is the composer (AD-6 B-3):
+// the observation module receives a plain port, and the metrics module
+// receives plain strings and numbers.
+const metrics = config.observability === undefined ? undefined : createInstruments(SOURCE_ID);
 const observations =
   config.observations === undefined
     ? undefined
     : createObservationService({
         url: config.observations.url,
         logger,
+        instruments: metrics?.instruments,
         verifySession: (sessionIdSha256) =>
           sessionBackstop === undefined ? Promise.resolve(true) : sessionBackstop(sessionIdSha256),
       });
@@ -142,6 +153,8 @@ if (config.auth.mode === "oidc") {
 }
 
 // No listen() callback: Express 5 would also route startup errors into it.
+let metricsSurface: { listen: () => Promise<unknown>; close: () => Promise<void> } | undefined;
+
 const server = createApp({
   logger,
   users: config.auth.mode === "dev" ? config.auth.users : undefined,
@@ -174,6 +187,38 @@ server.once("listening", () => {
   // aren't needed here.
   void database.check();
   void inference.check();
+  // The metrics surface, on host loopback only (Q-7), after the API listens
+  // so a scrape can never precede readiness. A failure to open it is logged
+  // and nothing more: monitoring must not be able to stop the service.
+  if (metrics !== undefined && config.observability !== undefined) {
+    const collect = createCollector(metrics.registry, {
+      sourceId: SOURCE_ID,
+      status: () => observations?.poller.status() ?? "starting",
+      connections: () => observations?.hub.stats().total ?? 0,
+      values: () =>
+        observations === undefined
+          ? []
+          : PAIRS.map(([base, quote]) => {
+              const value = evaluateValue(base, quote, observations.store.current(base, quote), Date.now(), PROFILE);
+              return { subject: pairKey(base, quote), ageMs: value.age_ms, freshness: value.freshness };
+            }),
+    });
+    metricsSurface = createSurface({
+      registry: metrics.registry,
+      logger,
+      port: config.observability.port,
+      collect,
+      // Readiness of the OBSERVATION path only: the API's own readiness stays
+      // `GET /api/v1/health`, unchanged, and never depends on this (AD-1 §3.5).
+      ready: () => {
+        const status = observations?.poller.status() ?? "starting";
+        return { ready: observations === undefined || status === "ok", detail: { source: SOURCE_ID, status } };
+      },
+    });
+    void metricsSurface.listen().catch((error: Error) => {
+      logger.error("metrics surface failed to listen", { reason: error.name });
+    });
+  }
   // Polling starts after the server listens; readiness never depends on it.
   if (observations !== undefined) {
     console.log("Observations: synthetic feed enabled (display only; does not affect routing)");
@@ -203,7 +248,9 @@ const shutdown = createShutdown({
   logger,
   exit: (code) => process.exit(code),
   beforeClose:
-    observations === undefined && handoff === undefined
+    // `metrics` (not metricsSurface) decides, because the surface itself is
+    // created later, when the API starts listening, while this hook is built now.
+    observations === undefined && handoff === undefined && metrics === undefined
       ? undefined
       : async () => {
           handoff?.stop();
