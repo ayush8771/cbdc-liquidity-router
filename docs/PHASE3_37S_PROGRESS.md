@@ -26,7 +26,7 @@ no `main` merge, no deployment.** **No privilege, role, trigger or schema change
 | **S3 — resilience and degradation (AD-9)** | **Implemented as tests.** AD-9 §3.1–§3.3 at their exact boundaries on the frames the real hub writes, with fake clocks; backpressure, coalescing and no-drain destruction; graceful shutdown with all 20 streams blocked | `services/backend/test/unit/degradation.test.ts` |
 | **S2 — load and soak (criterion 9)** | **Implemented; one real run recorded below.** The authorized load modes, the driver, and a manually triggered workflow | `services/ingestion/cbdc_ingestion/settings.py`, `generator.py`, `service.py`, `tests/test_load_mode.py`, `e2e/p3_load.py`, `.github/workflows/phase3-load.yml` |
 | **S4 — backup, restore and drills (C-17)** | **Implemented and RUN — see §2.5.** A PostgreSQL-consistent dump and restore needing no new role, and drills R-1 to R-6 with R-7 asserted after each | `infra/scripts/db_backup.py`, `e2e/p3_drills.py`, `infra/scripts/tests/test_db_backup.py`, `tests/test_p3_drills.py` |
-| **S5 — OIDC security verification** | **Implemented; verified by CI, not on the author's machine.** The three review routes on the session-cookie path, closing 3.6-S **L-4** | `infra/testing/oidc_smoke/run_review_checks.py`, `.github/workflows/phase3-oidc-smoke.yml` |
+| **S5 — OIDC security verification** | **Implemented and VERIFIED IN CI: 33 of 33 checks passed** (§2.6). The three review routes on the session-cookie path, closing 3.6-S **L-4** | `infra/testing/oidc_smoke/run_review_checks.py`, `.github/workflows/phase3-oidc-smoke.yml` |
 | **S6 — TLS and HSTS** | **NOT implemented.** Q-3 deferred it; **E-7** and limitation **M-7** stay open | — |
 
 ### 1.1 How the instruments reach the observation module
@@ -58,6 +58,11 @@ added together, and no figure here is presented as an end-to-end T1-to-T6 number
 ## 2. Measured so far
 
 ### 2.1 Test counts, on this machine
+
+Commit ****, branch . CI on that commit: **17 success, 3 skipped,
+0 failures** across , ,  and  — A-11's
+CI condition, on this commit, for the workflows that run on a push. The manual 
+workflow is **not** among them and has never been dispatched.
 
 | Suite | Command | Result |
 |---|---|---|
@@ -122,7 +127,7 @@ every 500 ms. The driver now applies it to the sustained mode only and, for a bu
 of the burst's end — is NOT MEASURED**, and the driver now says so in its own output: a load mode
 is fixed for the life of a stack, so this driver never observes the transition out of the burst.
 
-### 2.3 The first load run — a 40-second sustained window
+### 2.4 The first load run — a 40-second sustained window, kept as the earlier record
 
 Run on the author's Windows machine, Docker Engine as installed there, commit at the time of the
 run, seed `20261125` (the `CBDC_INGESTION_SEED` default), one disposable stack:
@@ -189,7 +194,46 @@ schedule's own ceiling is **8 duplicates a second**, and the measured 15 over ab
 sixth of it. The threshold was not loosened to make a test pass; the wrong quantity was replaced
 with the right one.
 
-### 2.6 A finding worth recording: the poll path has its own ceiling
+### 2.6 S5 on the OIDC session-cookie path — 33 of 33, and 3.6-S L-4 closed
+
+Commit **`597eed9`** of `feature/phase3-target-b`, CI run **47398928513**
+(`phase3-oidc-smoke`), against a disposable `AUTH_MODE=oidc` stack with the backend connected as
+**`cbdc_app`** and `REVIEW_QUEUE=on`:
+
+| What it shows | Result |
+|---|---|
+| **Q-6 / R8** — the role comes from the **seeded `User` row**, never from an IdP claim | `GET /auth/me` returned `reviewer` for `u-reviewer-1`; the realm user carries no role, group or claim of authority |
+| Contract v0.5 §4, live on a cookie path for the first time | an intake with **no `X-Requested-With` is 403**; a **cross-origin** intake is 403 |
+| **D-2** — a reviewer may never be the submitter | the reviewer's own intake is **403**, structurally, with no waiver path |
+| The flow | submitter intake **201**, redelivery **409**, submitter refused the queue **403**, reviewer queue **200** with the generated item, decision by a non-reviewer **403**, decision with no cited reason **422**, approval **201**, second decision **409**, item gone from the queue |
+| **P-10** | the reviewer reference is an **opaque** id that carries no user identifier; the decision stores the same one |
+| Gate 2 | the approval's effect is `display_only; no knowledge-layer write (Gate 2 is closed)` |
+| The session is the only authority | after logout the queue is **401** |
+
+**33 of 33 checks passed, so 3.6-S limitation L-4 is closed.** CI on that commit: **17 success,
+3 skipped, 0 failures** across `tests`, `phase2-docker`, `phase3-oidc-smoke` and
+`phase3-observations`.
+
+#### 2.6.1 What it took, and what that says
+
+The first three CI attempts failed, each on something real:
+
+1. **`REVIEW_QUEUE=on` could not be enabled on that stack at all** — limitation **P-8**, a defect
+   in approved 3.4-S to 3.6-S code that no earlier run could have exposed.
+2. **The reviewer had no seeded `User` row**, so the callback refused the login with
+   `login_refused_unmapped_subject`. That is the **Q-6 property working**: the authority comes
+   from the row, and without it there is no login, whatever the IdP says.
+3. **The shared edge rate limiter refused the setup calls with 429**, because the step before this
+   one deliberately floods the `cbdc_auth` zone. It is **waited out**, never raised or bypassed.
+
+One unrelated flake is recorded rather than passed over: on commit `b672e14` the browser
+acceptance test "leaving the dashboard closes the stream, and returning opens exactly one" failed
+its **5-second** poll for the old stream's slot to be released, on a runner also executing a
+300-second soak. It passed on the commit before and the commit after, with no change to the hub
+between them, so it reads as load-dependent timing in the test rather than a regression — stated
+here as an observation, not a diagnosis.
+
+### 2.7 A finding worth recording: the poll path has its own ceiling
 
 At 20 events/s produced, the SSE consumers received about **26 update frames a second across
 three streams**, roughly **8.6/s per stream**. That is not a defect and not a loss: the D-24
@@ -216,7 +260,7 @@ has to know which path a throughput figure belongs to; this one says so.
 | **4** | **§3.4's reconnect p95 from each recoverable cause** (A-5, N-4) | 3.5-S met it only partly — the restart cause, not each recoverable cause — and that is unchanged |
 | **5** | **A-10: one Compose run with every 3.4-S / 3.5-S / 3.6-S feature on at once** | Not run. 3.4-S **L-7** recorded it as never done, and it still is |
 | **6** | **A-2's alert firing on a live stack** (N-9) | The rules and their negative controls are unit-tested, which is what Q-4 asks for; nothing has fired against a running stack |
-| **7** | **S5 verified in CI** | The harness is written and wired into `phase3-oidc-smoke.yml`; the run on this commit is the evidence, and it had not completed when this document was written |
+| **7** | ~~S5 verified in CI~~ | **DONE**: 33 of 33 checks on commit `597eed9`, run 47398928513 (§2.6). **3.6-S L-4 is closed** |
 | **8** | **The 3.7-S exit record itself** | A-11 needs CI green on the branch, and the exit record needs every figure with its window, sample size, rate, host and commit |
 
 ### 3.1 Limitations this work carries, in addition to the authorization's §9
