@@ -87,13 +87,18 @@ jobs:
             chmod 600 "$w/env/$n.env"
           done
           # The seed job needs the token-hash file. These tokens are never used: AUTH_MODE=oidc
-          # ignores bearer tokens entirely. Seeding is only how the two User rows are created, and
-          # a login is refused unless one already exists (D-27 R8).
-          ta="$(gen)"; tv="$(gen)"
-          echo "::add-mask::$ta"; echo "::add-mask::$tv"
+          # ignores bearer tokens entirely. Seeding is only how the User rows are created, and a
+          # login is refused unless one already exists (D-27 R8) — which is exactly why there are
+          # THREE of them from Phase 3.7-S S5 on: the reviewer's authority comes from its seeded
+          # row's role, never from an IdP claim (owner decision Q-6). Without the row, the OIDC
+          # callback refuses the login with `login_refused_unmapped_subject`, which is how the
+          # first run of the S5 step failed.
+          ta="$(gen)"; tv="$(gen)"; tr="$(gen)"
+          echo "::add-mask::$ta"; echo "::add-mask::$tv"; echo "::add-mask::$tr"
           ha="$(printf '%s' "$ta" | sha256sum | cut -d' ' -f1)"
           hv="$(printf '%s' "$tv" | sha256sum | cut -d' ' -f1)"
-          printf '{"users":[{"userId":"u-analyst-1","email":"analyst@example.test","role":"analyst","tokenSha256":"%s"},{"userId":"u-viewer-1","email":"viewer@example.test","role":"viewer","tokenSha256":"%s"}]}\n' "$ha" "$hv" > "$w/dev-tokens.json"
+          hr="$(printf '%s' "$tr" | sha256sum | cut -d' ' -f1)"
+          printf '{"users":[{"userId":"u-analyst-1","email":"analyst@example.test","role":"analyst","tokenSha256":"%s"},{"userId":"u-viewer-1","email":"viewer@example.test","role":"viewer","tokenSha256":"%s"},{"userId":"u-reviewer-1","email":"reviewer@example.test","role":"reviewer","tokenSha256":"%s"}]}\n' "$ha" "$hv" "$hr" > "$w/dev-tokens.json"
           chmod 644 "$w/dev-tokens.json"
           {
             echo "COMPOSE_PROJECT_NAME=cbdc-oidc-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -156,8 +161,11 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
+          # The COUNT is asserted, not just the line: a token file that silently lost the reviewer
+          # row would otherwise pass here and fail much later, in the S5 step, as
+          # `login_refused_unmapped_subject`.
           docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full --profile seed run --rm -T seed \
-            | grep -E "Seeded [0-9]+ development users"
+            | grep -E "Seeded 3 development users"
 
       # AD-11 Part A: the application connects as cbdc_app and holds exactly the privileges the
       # split specifies — append-only business records, INSERT-only SecurityEvent, and UPDATE on
@@ -219,7 +227,12 @@ jobs:
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          python3 infra/testing/oidc_smoke/run_review_checks.py             --origin "http://localhost:$WEB_HOST_PORT"             --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password"             --reviewer-id u-reviewer-1             --submitter-id u-analyst-1
+          python3 infra/testing/oidc_smoke/run_review_checks.py \
+            --origin "http://localhost:$WEB_HOST_PORT" \
+            --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password" \
+            --reviewer-id u-reviewer-1 \
+            --submitter-id u-analyst-1 \
+            --settle-seconds 75
 
       - name: Service logs on failure
         if: failure()
