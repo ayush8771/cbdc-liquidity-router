@@ -15,6 +15,7 @@ provider URL setting, because the component contacts nothing (AD-1 §1, D-24).
 | `CBDC_INGESTION_REGISTRY_PATH` | *(packaged)* | Override for `cbdc_ingestion/registry/sources.json`, for tests |
 | `CBDC_INGESTION_ALLOCATIONS_PATH` | *(packaged)* | Override for `cbdc_ingestion/registry/seed_allocations.json`, for tests |
 | `CBDC_INGESTION_SPOOL_DIR` | *(empty)* | Phase 3.4-S3: the durable handoff spool's directory. **Empty by default, which disables the spool and `GET /v2/events` entirely** (AD-3 H-1). A plain path, never a credential |
+| `CBDC_INGESTION_LOAD_MODE` | `off` | Phase 3.7-S (S2), owner decision **Q-2**: a synthetic load mode. `off` is the approved D-24 rate of **2 events/s** and is the default; `sustained` is AD-8 §6.2's **20 events/s** and `peak_a` its **100 events/s** burst rate. Nothing else is accepted — **`peak_b` (200/s) is NOT authorized** (AD-12 §3.3; AD-3 §10 X-1) |
 
 The prefix matches the Phase 2 services' `CBDC_` convention. An unparsable value
 is a startup failure, not a silent default: a component that quietly ran on a
@@ -37,6 +38,25 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+# Phase 3.7-S (S2): AD-12 §3.3's load modes, as the owner granted them for
+# 3.7-S only — `sustained` and `peak_a`. A mode sets ONE number, the generator's
+# per-pair interval; the rate is four pairs divided by it, so 200 ms is 20
+# events/s and 40 ms is 100 events/s. `off` is the approved D-24 2 000 ms.
+#
+# Peak B (200/s for 60 s) is deliberately absent: AD-12 §3.3 records that Peak A
+# and Peak B conflict and that neither was chosen, and the owner authorized the
+# 20/s sustained and 100/s burst modes only.
+#
+# A load mode is deterministic, like the default: the seed, the sequence and the
+# injected clock still fix every payload and every hash. It changes the SCHEDULE
+# and nothing else.
+LOAD_MODES = {
+    "off": 2000,
+    "sustained": 200,
+    "peak_a": 40,
+}
+DEFAULT_LOAD_MODE = "off"
+
 DEFAULT_SEED = 20261125
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8300
@@ -58,11 +78,28 @@ class Settings:
     # Phase 3.4-S3. Empty disables the durable spool and /v2/events, which is
     # the D-24 default (authorization §3 item 2).
     spool_dir: str = ""
+    # Phase 3.7-S (S2). "off" is the D-24 rate; a load mode is never a default.
+    load_mode: str = DEFAULT_LOAD_MODE
 
     @property
     def uses_spool(self) -> bool:
         """Whether the durable handoff spool is configured. False by default."""
         return bool(self.spool_dir)
+
+    @property
+    def pair_interval_ms(self) -> int:
+        """The generator's per-pair interval for this mode. 2 000 ms by default."""
+        return LOAD_MODES[self.load_mode]
+
+    @property
+    def events_per_second(self) -> float:
+        """The mode's total event rate, for the run's own report (AD-12 §3.3)."""
+        return 4000.0 / self.pair_interval_ms
+
+    @property
+    def uses_load_mode(self) -> bool:
+        """Whether a load mode is selected. False by default."""
+        return self.load_mode != DEFAULT_LOAD_MODE
 
     @property
     def uses_adapter_path(self) -> bool:
@@ -96,6 +133,14 @@ def from_environment(env=None) -> Settings:
     sources = tuple(s.strip() for s in raw_sources.split(",") if s.strip())
     if len(set(sources)) != len(sources):
         raise ValueError("CBDC_INGESTION_SOURCES must not name a source_id twice")
+    load_mode = (env.get("CBDC_INGESTION_LOAD_MODE") or DEFAULT_LOAD_MODE).strip().lower() or DEFAULT_LOAD_MODE
+    if load_mode not in LOAD_MODES:
+        # Named explicitly, including peak_b, so an unauthorized mode fails at
+        # start-up rather than silently running at the D-24 rate.
+        raise ValueError(
+            "CBDC_INGESTION_LOAD_MODE must be one of " + ", ".join(sorted(LOAD_MODES)) +
+            " (peak_b, 200 events/s, is not authorized: AD-12 §3.3, AD-3 §10 X-1)"
+        )
     return Settings(
         seed=seed,
         case_id=case_id,
@@ -106,4 +151,5 @@ def from_environment(env=None) -> Settings:
         registry_path=(env.get("CBDC_INGESTION_REGISTRY_PATH") or "").strip(),
         allocations_path=(env.get("CBDC_INGESTION_ALLOCATIONS_PATH") or "").strip(),
         spool_dir=(env.get("CBDC_INGESTION_SPOOL_DIR") or "").strip(),
+        load_mode=load_mode,
     )

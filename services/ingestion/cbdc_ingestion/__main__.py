@@ -25,7 +25,14 @@ def run(settings: Settings) -> int:
     logging.basicConfig(level=getattr(logging, settings.log_level, logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     service = IngestionService(settings.seed, case_id=settings.case_id,
-                               spool_dir=settings.spool_dir)
+                               spool_dir=settings.spool_dir,
+                               pair_interval_ms=settings.pair_interval_ms)
+    if settings.uses_load_mode:
+        # Phase 3.7-S (S2), owner decision Q-2. Logged at start-up, because a
+        # run's report must state its rate (AD-12 §3.3 "Reporting"), and because
+        # a process running at ten times the approved rate must say so.
+        logger.warning("load mode %s: %.1f events/s over 4 pairs (synthetic only; D-24 default is 2/s)",
+                       settings.load_mode, settings.events_per_second)
     server = make_server(service, host=settings.host, port=settings.port)
     stopping = threading.Event()
 

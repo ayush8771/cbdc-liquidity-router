@@ -57,6 +57,21 @@ logger = logging.getLogger(__name__)
 # stagger is honoured, long enough that an idle process is not a busy loop.
 LOOP_TICK_S = 0.05
 
+
+def loop_tick_s(pair_interval_ms: int) -> float:
+    """The loop's sleep for a generator interval, in seconds.
+
+    `due()` emits at most one event per pair per call by design, so the loop has
+    to run at least as often as the stagger or the rate is silently capped and
+    the skipped ticks counted. At the D-24 interval this returns the approved
+    0.05 s unchanged; a load mode shortens it (Phase 3.7-S, S2).
+    """
+    from .generator import PAIR_INTERVAL_MS
+
+    if pair_interval_ms >= PAIR_INTERVAL_MS:
+        return LOOP_TICK_S
+    return max(0.002, pair_interval_ms / 4 / 1000)
+
 # One log line at most per this many seconds, per reason (AD-1 §3.4's
 # "rate-limited logs"). A fault that repeats every tick must not fill a disk.
 LOG_INTERVAL_MS = 10_000
@@ -71,11 +86,20 @@ class IngestionService:
                  start_ms: Optional[int] = None,
                  sources: Sequence[str] = (),
                  registry_path=None, allocations_path=None,
-                 spool_dir: str = "") -> None:
+                 spool_dir: str = "",
+                 pair_interval_ms: Optional[int] = None) -> None:
         self.clock: Clock = clock or SystemClock()
         self.instance_id = str(uuid.uuid4())
         self.store = LatestStore()
-        self.generator = FxGenerator(seed, self.clock, start_ms=start_ms, case_id=case_id)
+        # Phase 3.7-S (S2): `pair_interval_ms` is None in every existing caller,
+        # which keeps the approved D-24 interval and loop sleep exactly as they
+        # were. A load mode passes its own interval (settings.LOAD_MODES).
+        from .generator import PAIR_INTERVAL_MS as _D24_INTERVAL_MS
+
+        interval = _D24_INTERVAL_MS if pair_interval_ms is None else int(pair_interval_ms)
+        self.generator = FxGenerator(seed, self.clock, start_ms=start_ms, case_id=case_id,
+                                     pair_interval_ms=interval)
+        self.loop_tick_s = loop_tick_s(interval)
         # Phase 3.3-A. Empty by default, so the three lines below do nothing and
         # the registry is never read: the D-24 path is exactly as it was.
         self.sources = tuple(sources)
@@ -182,7 +206,7 @@ class IngestionService:
                 # No payload and no envelope is logged: only the traceback of a defect
                 # in this component, which has no external input to leak.
                 logger.exception("generator tick failed; continuing")
-            self._stop.wait(LOOP_TICK_S)
+            self._stop.wait(self.loop_tick_s)
 
     def tick(self, now_ms: Optional[int] = None) -> int:
         """Applies every event due now. Returns how many became current.

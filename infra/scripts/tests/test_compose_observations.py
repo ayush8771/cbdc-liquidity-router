@@ -80,6 +80,9 @@ def test_the_spool_volume_is_private_named_and_the_only_writable_path(overlay):
     # Off by default: the setting is an unset-defaulting interpolation, so the
     # overlay alone leaves the spool and /v2/events disabled (D-24 unchanged).
     assert s["environment"]["CBDC_INGESTION_SPOOL_DIR"] == "${CBDC_INGESTION_SPOOL_DIR-}"
+    # Phase 3.7-S (S2): the load mode is a pass-through and is empty by default, so a
+    # default stack runs at the approved D-24 rate of 2 events/s.
+    assert s["environment"]["CBDC_INGESTION_LOAD_MODE"] == "${CBDC_INGESTION_LOAD_MODE-}"
     # The image creates the mount point owned by the runtime user.
     assert "install -d -o 10001 -g 10001" in DOCKERFILE.read_text(encoding="utf-8")
 
@@ -259,6 +262,7 @@ def test_merged_ingestion_is_isolated(merged):
     assert s["user"] == "10001:10001" and s["pids_limit"] > 0 and int(s["mem_limit"]) > 0
     assert s["image"] == "cbdc-ingestion:local" and s["profiles"] == ["observations"]
     assert s["environment"]["CBDC_INGESTION_HOST"] == "0.0.0.0" and s["environment"]["CBDC_INGESTION_PORT"] == PORT
+    assert s["environment"]["CBDC_INGESTION_LOAD_MODE"] == "", "a load mode is never a default (Phase 3.7-S S2)"
 
 
 def test_merged_backend_and_web_keep_their_phase2_settings(merged, default_cfg):
@@ -270,7 +274,9 @@ def test_merged_backend_and_web_keep_their_phase2_settings(merged, default_cfg):
     assert be["OBSERVATIONS_URL"] == f"http://ingestion:{PORT}"
     # Phase 3.4-S adds one empty variable, so the handoff stays off by default.
     assert be["OBSERVATIONS_HANDOFF"] == ""
-    added = {"OBSERVATIONS_URL", "OBSERVATIONS_HANDOFF"}
+    # Phase 3.7-S (S1) adds one more empty variable: the metrics surface is off by default.
+    assert be["OBSERVABILITY"] == ""
+    added = {"OBSERVATIONS_URL", "OBSERVATIONS_HANDOFF", "OBSERVABILITY"}
     assert {k: v for k, v in be.items() if k not in added} == default_cfg["services"]["backend"]["environment"]
     assert merged["services"]["web"]["build"]["args"] == {"VITE_OBSERVATIONS": "on"}
     assert "ingestion" not in (merged["services"]["backend"].get("depends_on") or {})

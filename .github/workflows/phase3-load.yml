@@ -1,0 +1,196 @@
+name: phase3-load
+
+# Phase 3.7-S slice S2: the synthetic load and soak run (AD-8 §6.2, §9 N-1, N-2, N-3, N-13;
+# official exit criterion 9). Owner decisions of 4 December 2026:
+#
+#   Q-2  the synthetic 20 events/s sustained and 100 events/s burst load modes are authorized
+#        for Phase 3.7-S only. `peak_b` (200/s) is NOT authorized and the ingestion process
+#        refuses it by name.
+#   Q-8  this is its OWN, MANUALLY TRIGGERED workflow, not part of `tests`, so a 300-second
+#        soak can never slow the ordinary suite — and it is REQUIRED BEFORE A 3.7-S EXIT.
+#
+# `workflow_dispatch` only. There is no push or pull_request trigger, deliberately: a soak on
+# every push would cost 10 minutes a commit and would still not be the recorded evidence, which
+# has to name its window, rate, host and commit (AD-8 §9 "Reporting rules"). E-11 — the other
+# workflows' push restrictions — is untouched by this file.
+#
+# Disposable and loopback only, like every other Phase 3 harness: e2e/p3_load.py builds one
+# stack under a fresh project name with generated secrets outside the checkout, publishes only
+# the web port on 127.0.0.1, and removes the stack and its volumes afterwards. Nothing is
+# pushed, deployed, cached or published, no gate is touched, and no GitHub secret is used.
+#
+# Every figure it produces is from a SINGLE HOST WITH NO COMPETING LOAD and is not a production
+# number, and every input is synthetic: "streaming pipeline exercised with synthetic events
+# only; no live source integrated" (scope §6, D-17, N-12).
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Sustained soak window in seconds (AD-8 N-1 needs at least 300)"
+        required: false
+        default: "300"
+      burst_seconds:
+        description: "peak_a burst window in seconds (AD-8 §6.2 authorizes up to 10)"
+        required: false
+        default: "10"
+      streams:
+        description: "SSE consumers during the soak (the per-user limit is 3)"
+        required: false
+        default: "3"
+      drills:
+        description: "AD-8 §8.3 drills to run, comma-separated, or blank for R-1 to R-6 (R-7 runs after each)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase3-load-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tool versions
+        run: |
+          docker version --format 'docker engine {{.Server.Version}}'
+          docker compose version
+          python3 --version
+
+      # The load modes themselves, before any stack is built: the rate arithmetic, the refusal of
+      # the unauthorized peak_b mode, and that a load mode is never a default.
+      - name: Load-mode unit tests (ingestion)
+        run: |
+          set -euo pipefail
+          cd services/ingestion
+          python3 -m pip install --quiet --upgrade pip
+          python3 -m pip install --quiet pytest
+          python3 -m pytest tests/test_load_mode.py -q --junitxml="$RUNNER_TEMP/load-mode.xml"
+
+      - name: No mandatory load-mode test was skipped
+        run: python3 infra/scripts/assert_junit_no_skips.py "$RUNNER_TEMP/load-mode.xml"
+
+      # The default stack must still be the D-24 default: both new variables are pass-throughs
+      # and both are empty unless a harness sets them.
+      - name: The load mode and the metrics surface are off by default
+        run: |
+          set -euo pipefail
+          cd infra/scripts
+          CBDC_REQUIRE_DOCKER=1 python3 -m pytest tests/test_compose_observations.py -q
+
+      - name: Sustained soak, 20 events/s (N-1, N-2, N-13)
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_load.py --mode sustained \
+            --seconds "${{ inputs.seconds }}" \
+            --streams "${{ inputs.streams }}" \
+            --root "$RUNNER_TEMP/cbdc-load" \
+            --out "$RUNNER_TEMP/cbdc-load/report-sustained.json"
+
+      - name: Burst, 100 events/s (N-3)
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_load.py --mode peak_a \
+            --seconds "${{ inputs.burst_seconds }}" \
+            --streams "${{ inputs.streams }}" \
+            --root "$RUNNER_TEMP/cbdc-load" \
+            --out "$RUNNER_TEMP/cbdc-load/report-peak-a.json"
+
+      - name: Reports
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP/cbdc-load"/report-*.json; do
+            [ -f "$f" ] || continue
+            echo "::group::$(basename "$f")"
+            cat "$f"
+            echo "::endgroup::"
+          done
+
+      - name: Upload the reports as evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-load-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cbdc-load/report-*.json
+          if-no-files-found: warn
+
+      - name: Tear down any stack left behind
+        if: always()
+        run: |
+          for p in $(docker compose ls --all --format json 2>/dev/null | python3 -c "import json,sys;print(' '.join(e['Name'] for e in json.load(sys.stdin) if e['Name'].startswith('cbdc-p3s-')))" 2>/dev/null || true); do
+            docker compose -p "$p" down --volumes --remove-orphans || true
+          done
+          rm -rf "$RUNNER_TEMP/cbdc-load" || true
+
+  # AD-8 §8.3's recovery drills (Phase 3.7-S slice S4; criteria A-6, N-10). No drill had ever been
+  # run in this project. They are here rather than in `tests` for the same reason as the soak: a
+  # single run takes minutes, destroys and restores a database, and its value is the recorded
+  # evidence, not a gate on every commit.
+  #
+  # R-5 uses a PostgreSQL-consistent dump and restore as the container's own superuser (owner
+  # decision Q-5). It creates no role and changes no privilege: AD-11 Part A is untouched.
+  drills:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tool versions
+        run: |
+          docker version --format 'docker engine {{.Server.Version}}'
+          docker compose version
+          python3 --version
+
+      - name: Harness self-checks (no stack)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --upgrade pip
+          python3 -m pip install --quiet -r infra/scripts/requirements.txt
+          cd infra/scripts
+          python3 -m pytest tests/test_db_backup.py tests/test_p3_drills.py tests/test_p3_stack.py -q
+
+      - name: Run the drills (R-1 to R-6, with R-7 after each)
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_drills.py             ${{ inputs.drills && format('--only {0}', inputs.drills) || '' }}             --root "$RUNNER_TEMP/cbdc-drills"             --out "$RUNNER_TEMP/cbdc-drills/report-drills.json"
+
+      - name: Drill report
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/cbdc-drills/report-drills.json"
+          [ -f "$f" ] && cat "$f" || echo "no drill report was written"
+
+      - name: Upload the drill report as evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-drill-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cbdc-drills/report-drills.json
+          if-no-files-found: warn
+
+      - name: Tear down any stack left behind
+        if: always()
+        run: |
+          for p in $(docker compose ls --all --format json 2>/dev/null | python3 -c "import json,sys;print(' '.join(e['Name'] for e in json.load(sys.stdin) if e['Name'].startswith('cbdc-p3s-')))" 2>/dev/null || true); do
+            docker compose -p "$p" down --volumes --remove-orphans || true
+          done
+          rm -rf "$RUNNER_TEMP/cbdc-drills" || true
+
+        run: |
+          for p in $(docker compose ls --all --format json 2>/dev/null | python3 -c "import json,sys;print(' '.join(e['Name'] for e in json.load(sys.stdin) if e['Name'].startswith('cbdc-p3s-')))" 2>/dev/null || true); do
+            docker compose -p "$p" down --volumes --remove-orphans || true
+          done
+          rm -rf "$RUNNER_TEMP/cbdc-load" || true

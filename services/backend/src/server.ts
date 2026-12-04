@@ -89,17 +89,21 @@ const observations =
 // beside the D-24 poller and changes nothing about it: the poller still fills the
 // in-memory store that /api/rt streams, while this path accepts the same events
 // durably and replays them to server-side consumers. Routing never waits on it.
-const handoff =
+// The client is held in its own constant so the metrics surface can report its
+// counters (Phase 3.7-S, S2): the handoff is the only path that carries events
+// one by one, so its received/accepted/late/duplicate/conflict figures are the
+// G-1 accounting identity for a load run. They are reported on the surface's
+// own /ready document, NOT as §7.1 metrics: the same event also arrives on the
+// poll path, and adding it to observation_events_total would double-count it.
+const handoffClient =
   config.observations?.handoff !== true || prisma === undefined
     ? undefined
-    : createHandoffRunner({
-        logger,
-        client: createHandoffClient({
-          url: config.observations.url,
-          acceptor: createAcceptor(prisma as unknown as RawSql),
-          cursor: createHandoffCursor(prisma as unknown as RawSql, "synthetic.fx"),
-        }),
+    : createHandoffClient({
+        url: config.observations.url,
+        acceptor: createAcceptor(prisma as unknown as RawSql),
+        cursor: createHandoffCursor(prisma as unknown as RawSql, "synthetic.fx"),
       });
+const handoff = handoffClient === undefined ? undefined : createHandoffRunner({ logger, client: handoffClient });
 
 // Phase 3.5-S: route statuses (AD-7 §5), OFF unless OBSERVATIONS_ROUTE_STATUS=on.
 // The port is neutral; this module is the only place that joins the producer
@@ -212,7 +216,17 @@ server.once("listening", () => {
       // `GET /api/v1/health`, unchanged, and never depends on this (AD-1 §3.5).
       ready: () => {
         const status = observations?.poller.status() ?? "starting";
-        return { ready: observations === undefined || status === "ok", detail: { source: SOURCE_ID, status } };
+        return {
+          ready: observations === undefined || status === "ok",
+          detail: {
+            source: SOURCE_ID,
+            status,
+            streams: observations?.hub.stats().total ?? 0,
+            // Absent unless OBSERVATIONS_HANDOFF=on, so a default run's document
+            // is exactly what it was.
+            ...(handoffClient === undefined ? {} : { handoff: handoffClient.counters() }),
+          },
+        };
       },
     });
     void metricsSurface.listen().catch((error: Error) => {

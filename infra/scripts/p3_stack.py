@@ -103,7 +103,16 @@ def is_inside(child: Path, parent: Path) -> bool:
         return False
 
 
-def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: bool = False, load_users: int = 0, observations: bool = True) -> dict:
+# Variables a harness may set on a disposable stack. Each is a pass-through that the overlay
+# leaves EMPTY by default, so a stack started without them is the approved D-24 default
+# (Phase 3.7-S: CBDC_INGESTION_LOAD_MODE is S2's load mode, OBSERVABILITY is S1's metrics
+# surface). Nothing else may be injected: the list is closed so a harness cannot quietly
+# reconfigure a service.
+ALLOWED_EXTRA_ENV = ("CBDC_INGESTION_LOAD_MODE", "CBDC_INGESTION_SPOOL_DIR", "OBSERVATIONS_HANDOFF", "OBSERVABILITY")
+
+
+def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: bool = False, load_users: int = 0, observations: bool = True,
+                   extra_env: dict | None = None) -> dict:
     """Writes the disposable configuration for one project and returns its state. Secrets are written, never returned."""
     root = Path(root)
     if is_inside(root, REPO):
@@ -132,7 +141,11 @@ def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: 
     smoke.chmod(0o600)
     images = work / "images.yaml"
     images.write_text("services:\n" + "".join(f"  {s}:\n    image: {image_tag(s, suffix)}\n" for s in SERVICES if observations or s != "ingestion"), encoding="utf-8", newline="\n")
-    state = {"project": project, "suffix": suffix, "port": port, "work": str(work), "commit": commit, "fault": bool(fault), "users": len(users), "observations": bool(observations)}
+    extra = {k: str(v) for k, v in (extra_env or {}).items()}
+    unknown = sorted(set(extra) - set(ALLOWED_EXTRA_ENV))
+    if unknown:
+        raise HarnessError(f"refusing to set {', '.join(unknown)}: only {', '.join(ALLOWED_EXTRA_ENV)} may be injected")
+    state = {"project": project, "suffix": suffix, "port": port, "work": str(work), "commit": commit, "fault": bool(fault), "users": len(users), "observations": bool(observations), "extra_env": extra}
     (work / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
     return state
 
@@ -170,6 +183,9 @@ def compose_env(state: dict) -> dict:
         env.pop(k, None)  # the command line is the only source of files, project and profiles
     env.update(CBDC_ENV_DIR=str(work / "env"), CBDC_DEV_TOKENS_FILE=str(work / "dev-tokens.json"),
                WEB_HOST_PORT=str(state["port"]), CBDC_GIT_COMMIT=state.get("commit", ""))
+    for key, value in (state.get("extra_env") or {}).items():
+        if key in ALLOWED_EXTRA_ENV:  # checked again here: the state file is on disk between calls
+            env[key] = str(value)
     return env
 
 
@@ -236,10 +252,14 @@ def seed(state: dict) -> None:
         raise RuntimeError(f"expected {state.get('users', 2)} development users after seeding")
 
 
-def up(root: Path, port: int | None = None, fault: bool = False, load_users: int = 0, observations: bool = True, web_args: list | None = None) -> dict:
-    """`web_args`: web image build arguments, only for the browser acceptance (default: VITE_OBSERVATIONS=on, as before)."""
+def up(root: Path, port: int | None = None, fault: bool = False, load_users: int = 0, observations: bool = True, web_args: list | None = None,
+       extra_env: dict | None = None) -> dict:
+    """`web_args`: web image build arguments, only for the browser acceptance (default: VITE_OBSERVATIONS=on, as before).
+
+    `extra_env`: ALLOWED_EXTRA_ENV pass-throughs for one disposable stack (Phase 3.7-S).
+    """
     suffix = new_suffix()
-    state = prepare_config(root, suffix, pick_port(port), git_commit(), fault, load_users, observations)
+    state = prepare_config(root, suffix, pick_port(port), git_commit(), fault, load_users, observations, extra_env)
     if web_args is not None:
         state["web_args"] = list(web_args)
         (Path(state["work"]) / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
@@ -267,10 +287,13 @@ def set_fault(state: dict, scenario: str) -> str:
     return out.stdout.strip()
 
 
-# The only services a timing harness may bounce. `backend` is the one AD-8 section 3.4 needs: dropping it
-# ends every SSE stream, which is the recoverable cause the real client must reconnect from. Postgres and
-# the web/edge proxy are deliberately NOT here -- bouncing them would measure something else.
-RESTARTABLE = ("backend",)
+# The only services a harness may bounce. `backend` is the one AD-8 section 3.4 needs: dropping it
+# ends every SSE stream, which is the recoverable cause the real client must reconnect from.
+# `ingestion` was added for AD-8 section 8.3 drill R-1, "kill and restart ingestion under load",
+# which cannot be run without it (Phase 3.7-S slice S4). Postgres and the web/edge proxy are
+# deliberately NOT here: bouncing the database would measure something else, and drill R-5 destroys
+# and restores its CONTENTS instead, with the server still running.
+RESTARTABLE = ("backend", "ingestion")
 
 
 def restart_service(state: dict, service: str) -> str:
