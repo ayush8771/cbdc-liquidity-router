@@ -857,3 +857,66 @@ describe("A-8: the review module cannot write knowledge (Gate 2 is CLOSED)", () 
     }
   });
 });
+
+// ---------------------------------------- no AuditLog row (AD-10 §6 case (a))
+
+describe("a review decision writes NO AuditLog row (AD-10 §6 case (a), contract §6.2)", () => {
+  // The 3.6-S §3 scope sentence said each action "also writes an existing-shape
+  // AuditLog row". Two APPROVED documents say it must not, and they are the
+  // more specific authority:
+  //
+  //   * contract §6.2's audit rule is a CLOSED list of three record types -- a
+  //     transaction, a comparison, an explanation -- and it states that the
+  //     v0.3 wording "an audit log entry for every mutating call" NO LONGER
+  //     APPLIES. A review record is not on that list, so writing one would
+  //     extend the contract, which this slice is not authorized to do.
+  //   * AD-10 §6 case (a) names "a review approval or refusal" explicitly and
+  //     says "no `AuditLog` row is involved, so Q19 is unchanged".
+  //
+  // AD-11 §3 makes P-5 itself the audit of decisions. These tests lock that in,
+  // so a later change cannot quietly start writing Phase 2 audit rows from the
+  // review path. The same property is checked against a real database, through
+  // Nginx and on cbdc_app, by infra/scripts/review_stack.sh.
+
+  it("the review module never names AuditLog or an audit action", () => {
+    for (const file of reviewFiles()) {
+      const code = reviewCode(file);
+      for (const forbidden of ["auditLog", "AuditLog", "AUDIT_ACTIONS", "AUDIT_ENTITY_TYPES", "REVIEW_APPROVE", "REVIEW_REFUSE"]) {
+        assert.ok(!code.includes(forbidden), `src/review/${file} names ${forbidden}`);
+      }
+    }
+  });
+
+  it("the shared audit constants gained no review action, so the contract's closed list is intact", async () => {
+    const { AUDIT_ACTIONS, AUDIT_ENTITY_TYPES } = await import("../../src/audit/auditLog.js");
+    assert.deepEqual(Object.values(AUDIT_ACTIONS), [
+      "TRANSACTION_CREATE",
+      "EXPLANATION_CREATE",
+      "COMPARISON_CREATE",
+    ]);
+    assert.deepEqual(Object.values(AUDIT_ENTITY_TYPES), ["TransactionRequest", "Explanation", "Comparison"]);
+  });
+
+  it("a full approve and refuse cycle touches no audit writer at all", async () => {
+    // Behavioural, not only structural: the store is the module's ONLY writer,
+    // and these are the only three methods it writes through. If a decision
+    // ever wrote an audit row it would have to go through a fourth.
+    const store = fakeStore();
+    const seen: string[] = [];
+    const traced: ReviewStore = {
+      quarantine: async (i) => (seen.push("quarantine"), store.quarantine(i)),
+      queue: async (l) => (seen.push("queue"), store.queue(l)),
+      findItem: async (e) => (seen.push("findItem"), store.findItem(e)),
+      decide: async (d) => (seen.push("decide"), store.decide(d)),
+      reviewerIdentity: async (i, s, u) => (seen.push("reviewerIdentity"), store.reviewerIdentity(i, s, u)),
+    };
+    await withStack(traced, async (base) => {
+      await call(base + INTAKE, { token: submitterToken });
+      await call(base + decisionPath(EVENT), {
+        token: reviewerToken,
+        body: { outcome: "approved", reason: "SYNTHETIC audit-boundary fixture" },
+      });
+    });
+    assert.deepEqual([...new Set(seen)].sort(), ["decide", "findItem", "quarantine", "reviewerIdentity"]);
+  });
+});

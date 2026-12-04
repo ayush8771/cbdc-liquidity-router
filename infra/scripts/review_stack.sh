@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# Phase 3.6-S, item 3: drive the review workflow through the PRIVATE Compose stack and the real
+# Nginx proxy, with the backend connected as **cbdc_app**, so the flow is exercised under the real
+# AD-11 Part A privilege split rather than under the owner role.
+#
+#   bash infra/scripts/review_stack.sh
+#
+# What it proves, and what it deliberately does not:
+#   * every request crosses the published Nginx port (127.0.0.1:8080), not the backend's own port,
+#     which stays unpublished on the private Compose network (AD-1 §7.3, §7.4);
+#   * every review write happens on cbdc_app, so a missing GRANT, a forbidden UPDATE or a
+#     `create`-instead-of-`createMany` mistake fails here, as it would in the pilot;
+#   * the quarantine -> queue -> decision flow completes end to end on a synthetic item, and the
+#     Phase 2 routes still behave exactly as before with the feature on.
+#   * It does NOT test OIDC. The base stack is AUTH_MODE=dev with bearer tokens (ALLOW_DEV_AUTH,
+#     D-28), which is the preserved Phase 2 / D-24 regression stack. The OIDC pilot overlay needs a
+#     browser login for a session cookie; the privilege and proxy properties under test here are
+#     the same either way, and the role check is the same code path.
+#
+# Everything it creates lives outside the checkout, in a temporary directory removed on exit. It
+# brings the stack down and deletes its volume at the end, always, so no state is left behind.
+#
+# Gates: unchanged and CLOSED. Nothing is published beyond host loopback, no provider, credential,
+# egress or real datum is involved, and REVIEW_QUEUE is set for this run only.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+ROOT="$(pwd)"
+WORK="$(mktemp -d)"
+PROJECT="cbdc-review-36s"
+PORT="${WEB_HOST_PORT:-8099}"
+COMPOSE=(docker compose -p "$PROJECT" -f infra/compose.yaml -f infra/compose.review-test.yaml --profile full)
+
+PASS=0
+FAIL=0
+check() { # check <name> <expected> <actual>
+  if [ "$2" = "$3" ]; then PASS=$((PASS + 1)); echo "   [PASS] $1"
+  else FAIL=$((FAIL + 1)); echo "   [FAIL] $1: expected $2, got $3"; fi
+}
+
+cleanup() {
+  echo "== bringing the stack down and removing its volume"
+  CBDC_ENV_DIR="$WORK/env" CBDC_SECRETS_DIR="$WORK/secrets" \
+    CBDC_DEV_TOKENS_FILE="$WORK/dev-tokens.json" \
+    CBDC_APP_DATABASE_URL="x" WEB_HOST_PORT="$PORT" \
+    "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# A dev token must be EXACTLY 64 hex characters (src/auth/devAuth.ts's TOKEN regex);
+# 24 bytes gives 48 and every request would be a 401 before any handler ran.
+rnd() { node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"; }
+sha() { node -e "console.log(require('crypto').createHash('sha256').update(process.argv[1]).digest('hex'))" "$1"; }
+
+mkdir -p "$WORK/env" "$WORK/secrets"
+PG_PW="$(rnd)"; APP_PW="$(rnd)"; RET_PW="$(rnd)"; SEED_PW="$(rnd)"
+SUBMITTER_TOKEN="$(rnd)"; REVIEWER_TOKEN="$(rnd)"; VIEWER_TOKEN="$(rnd)"
+
+printf '%s' "$APP_PW"  > "$WORK/secrets/db_app_password"
+printf '%s' "$RET_PW"  > "$WORK/secrets/db_retention_password"
+printf '%s' "$SEED_PW" > "$WORK/secrets/db_seed_password"
+
+cat > "$WORK/env/postgres.env" <<EOF
+POSTGRES_USER=cbdc
+POSTGRES_PASSWORD=$PG_PW
+POSTGRES_DB=cbdc
+EOF
+
+cat > "$WORK/env/inference.env" <<'EOF'
+CBDC_REPO_ROOT=.
+CBDC_PPO_CHECKPOINT_ID=
+CBDC_DEVICE=cpu
+CBDC_ENGINE_WORKERS=1
+CBDC_ENGINE_TASK_TIMEOUT_S=10
+CBDC_ENGINE_REQUEST_DEADLINE_S=12
+CBDC_ENGINE_MIN_START_BUDGET_S=1
+CBDC_ENGINE_STARTUP_TIMEOUT_S=300
+EOF
+
+# backend.env carries the OWNER connection: `migrate` and `db-roles` use it. The backend service
+# itself is overridden to cbdc_app by the review-test overlay.
+cat > "$WORK/env/backend.env" <<EOF
+INFERENCE_MODE=live
+INFERENCE_URL=http://inference:8000
+INFERENCE_TIMEOUT_MS=15000
+AUTH_MODE=dev
+ALLOW_DEV_AUTH=true
+DEV_TOKENS_FILE=/app/dev-tokens.json
+DATABASE_URL=postgresql://cbdc:$PG_PW@postgres:5432/cbdc
+EOF
+
+# Three dev users, one per role. The reviewer role is Phase 3.6-S owner decision D-3; the seed
+# writes it to the User row, which is where the backend reads it from (D-27 R8).
+cat > "$WORK/dev-tokens.json" <<EOF
+{"users":[
+  {"userId":"u-analyst-1","email":"analyst@example.test","role":"analyst","tokenSha256":"$(sha "$SUBMITTER_TOKEN")"},
+  {"userId":"u-reviewer-1","email":"reviewer@example.test","role":"reviewer","tokenSha256":"$(sha "$REVIEWER_TOKEN")"},
+  {"userId":"u-viewer-1","email":"viewer@example.test","role":"viewer","tokenSha256":"$(sha "$VIEWER_TOKEN")"}
+]}
+EOF
+
+export CBDC_ENV_DIR="$WORK/env"
+export CBDC_SECRETS_DIR="$WORK/secrets"
+export CBDC_DEV_TOKENS_FILE="$WORK/dev-tokens.json"
+export CBDC_APP_DATABASE_URL="postgresql://cbdc_app:$APP_PW@postgres:5432/cbdc"
+export CBDC_GIT_COMMIT="$(git rev-parse HEAD)"
+export WEB_HOST_PORT="$PORT"
+
+echo "== building and starting the private stack (web -> backend[cbdc_app] -> postgres)"
+"${COMPOSE[@]}" up -d --build --wait --wait-timeout 600
+
+echo "== seeding the three development users, including the reviewer"
+"${COMPOSE[@]}" --profile seed run --rm seed
+
+BASE="http://127.0.0.1:$PORT"
+
+# Every call below goes through Nginx on the published loopback port.
+req() { # req <method> <path> <token> [body] -> "<status>|<body>"
+  local method="$1" path="$2" token="$3" body="${4:-}"
+  local args=(-s -o "$WORK/body" -w '%{http_code}' -X "$method" "$BASE$path")
+  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
+  if [ -n "$body" ]; then args+=(-H 'Content-Type: application/json' --data-binary "@$WORK/req.json"); printf '%s' "$body" > "$WORK/req.json"; fi
+  local code
+  code="$(curl "${args[@]}")"
+  printf '%s|%s' "$code" "$(cat "$WORK/body")"
+}
+status() { printf '%s' "${1%%|*}"; }
+payload() { printf '%s' "${1#*|}"; }
+jqv() { node -e "let d;try{d=JSON.parse(require('fs').readFileSync(0,'utf8'))}catch{console.log('');process.exit(0)};let v=d;for(const k of process.argv[1].split('.')){if(v===undefined||v===null){v=undefined;break}v=v[/^[0-9]+$/.test(k)?Number(k):k]}console.log(v===undefined||v===null?'':typeof v==='object'?JSON.stringify(v):v)" "$1"; }
+
+echo
+echo "== 0. the proxy is the only published port, and Phase 2 still works"
+r="$(req GET /api/v1/health/live "")"
+check "GET /health/live through Nginx" 200 "$(status "$r")"
+r="$(req GET /api/v1/auth/me "$REVIEWER_TOKEN")"
+check "the reviewer authenticates through Nginx" 200 "$(status "$r")"
+check "and its role comes from the seeded User row" reviewer "$(payload "$r" | jqv role)"
+# The backend's own port must not be reachable from the host (AD-1 §7.4).
+if curl -s -o /dev/null --max-time 3 "http://127.0.0.1:4000/api/v1/health/live" 2>/dev/null; then
+  check "backend port 4000 is NOT published" unreachable reachable
+else
+  check "backend port 4000 is NOT published" unreachable unreachable
+fi
+
+echo
+echo "== 1. the synthetic item comes from the real S1 generator"
+# One deterministic announcement, produced by the ingestion module's own CLI.
+ENVELOPE="$(cd services/ingestion && python -m cbdc_ingestion.announcements --seed 20261204 --count 2 --start-ms 1764800000000 | head -1)"
+EVENT_ID="$(printf '%s' "$ENVELOPE" | jqv event_id)"
+check "the generator produced a quarantined item" quarantined "$(printf '%s' "$ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.validation.status)")"
+echo "   event_id=$EVENT_ID"
+
+echo
+echo "== 2. intake on cbdc_app (D-2: a reviewer may not submit)"
+r="$(req POST /api/rt/v1/review/quarantine "$REVIEWER_TOKEN" "$ENVELOPE")"
+check "a reviewer's intake is refused" 403 "$(status "$r")"
+r="$(req POST /api/rt/v1/review/quarantine "$SUBMITTER_TOKEN" "$ENVELOPE")"
+check "the analyst's intake is accepted (a real INSERT as cbdc_app)" 201 "$(status "$r")"
+r="$(req POST /api/rt/v1/review/quarantine "$SUBMITTER_TOKEN" "$ENVELOPE")"
+check "a redelivery is 409, not an error" 409 "$(status "$r")"
+
+echo
+echo "== 3. the queue is reviewer-only and reads back the stored envelope"
+r="$(req GET /api/rt/v1/review/queue "$VIEWER_TOKEN")"
+check "a viewer is refused" 403 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/queue "$SUBMITTER_TOKEN")"
+check "the submitter is refused" 403 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
+check "the reviewer gets the queue (a real SELECT as cbdc_app)" 200 "$(status "$r")"
+body="$(payload "$r")"
+check "the queued item is the generated one" "$EVENT_ID" "$(printf '%s' "$body" | jqv items.0.event_id)"
+check "it is still marked REVIEW_REQUIRED" REVIEW_REQUIRED "$(printf '%s' "$body" | jqv items.0.reason)"
+check "the envelope is returned display_only" display_only "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items[0].envelope.usage)")"
+REF="$(printf '%s' "$body" | jqv reviewer_ref)"
+check "the reviewer reference is an opaque UUID" ok "$(node -e "console.log(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(process.argv[1])?'ok':'no')" "$REF")"
+check "and it leaks no user id" ok "$(node -e "console.log(process.argv[1].includes('reviewer')?'no':'ok')" "$REF")"
+
+echo
+echo "== 4. the decision (a real INSERT into P-5 as cbdc_app)"
+r="$(req POST "/api/rt/v1/review/items/$EVENT_ID/decision" "$SUBMITTER_TOKEN" '{"outcome":"approved","reason":"not a reviewer"}')"
+check "a non-reviewer decision is refused" 403 "$(status "$r")"
+r="$(req POST "/api/rt/v1/review/items/$EVENT_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"approved"}')"
+check "a decision with no cited reason is 422" 422 "$(status "$r")"
+r="$(req POST "/api/rt/v1/review/items/$EVENT_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"approved","reason":"SYNTHETIC Compose end-to-end fixture"}')"
+check "the approval is recorded" 201 "$(status "$r")"
+body="$(payload "$r")"
+check "the stored reviewer reference is the same opaque id" "$REF" "$(printf '%s' "$body" | jqv reviewer_ref)"
+check "it names a NEW superseding event" ok "$(node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.superseding_event_id && d.superseding_event_id!==process.argv[1]?'ok':'no')" "$EVENT_ID" <<<"$body")"
+check "and says display_only, no knowledge write" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/display_only/.test(d.effect)&&/Gate 2/.test(d.effect)?'ok':'no')")"
+r="$(req POST "/api/rt/v1/review/items/$EVENT_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"refused","reason":"a second attempt"}')"
+check "a second decision is 409 (the unique index, on cbdc_app)" 409 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
+check "the decided item has left the queue" "[]" "$(payload "$r" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(d.items))")"
+
+echo
+echo "== 5. append-only and no-audit-row, read from the database itself"
+# Read as the OWNER, so the assertions see the true table contents.
+sql() { "${COMPOSE[@]}" exec -T postgres psql -U cbdc -d cbdc -At -c "$1"; }
+check "P-4 holds exactly one row" 1 "$(sql 'SELECT count(*) FROM "QuarantinedEvent"')"
+check "it is synthetic" synthetic "$(sql 'SELECT DISTINCT "provenanceClass" FROM "QuarantinedEvent"')"
+check "the submitter is the analyst, never the reviewer" u-analyst-1 "$(sql 'SELECT DISTINCT "submittedBy" FROM "QuarantinedEvent"')"
+check "P-5 holds exactly one decision" 1 "$(sql 'SELECT count(*) FROM "ReviewRecord"')"
+check "it is the approval" approved "$(sql 'SELECT outcome FROM "ReviewRecord"')"
+check "P-10 holds exactly one enrolment" 1 "$(sql $'SELECT count(*) FROM "ReviewerIdentity" WHERE kind = \'enrolment\'')"
+check "P-5 stores no email" 0 "$(sql $'SELECT count(*) FROM "ReviewRecord" WHERE reason LIKE \'%@%\' OR "reviewerRef"::text LIKE \'%reviewer%\'')"
+# AD-10 §6 case (a) and contract §6.2's closed list: a review decision writes NO AuditLog row.
+check "the review flow wrote NO AuditLog row" 0 "$(sql $'SELECT count(*) FROM "AuditLog" WHERE action LIKE \'REVIEW%\'')"
+check "and no AuditLog row at all in this run" 0 "$(sql 'SELECT count(*) FROM "AuditLog"')"
+# The privilege split, from the application's own role, inside the running stack.
+appsql() { "${COMPOSE[@]}" exec -T -e PGPASSWORD="$APP_PW" postgres psql -h 127.0.0.1 -U cbdc_app -d cbdc -At -c "$1" 2>&1 || true; }
+out="$(appsql 'UPDATE "ReviewRecord" SET reason = reason WHERE false')"
+check "cbdc_app cannot UPDATE a review record" ok "$(node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$out")"
+out="$(appsql 'DELETE FROM "QuarantinedEvent" WHERE false')"
+check "cbdc_app cannot DELETE a quarantined item" ok "$(node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$out")"
+
+echo
+echo "== 6. Phase 2 is unaffected with the feature on"
+r="$(req GET /api/v1/transactions "$SUBMITTER_TOKEN")"
+check "GET /transactions still 200" 200 "$(status "$r")"
+r="$(req GET /api/v1/dashboard/summary "$SUBMITTER_TOKEN")"
+check "GET /dashboard/summary still 200" 200 "$(status "$r")"
+# No review path is reachable without the role, and none appears in the v0.4 surface.
+r="$(req GET /api/rt/v1/review/queue "")"
+check "the queue needs authentication" 401 "$(status "$r")"
+
+echo
+echo "-- $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ] || exit 1
+echo "RESULT: OK"
