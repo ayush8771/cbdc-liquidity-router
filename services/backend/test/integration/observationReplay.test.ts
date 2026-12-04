@@ -107,48 +107,86 @@ describe("Phase 3.4-S1 gap-safe replay", { skip: e2eGate(DATABASE_URL === undefi
     assert.equal(drained.kind, "empty", "no redelivery once the position is advanced");
   });
 
+  // Phase 3.6-S test-only correction, authorized by the project owner on
+  // 4 December 2026 (docs/PHASE3_36S_VERIFICATION.md §4.5 option (a)).
+  //
+  // WHAT WAS WRONG. The earlier version reserved the sequence value with
+  // `nextval` INSIDE an open transaction that then parked, on the stated
+  // premise that "writer A reserves a sequence value before it has an XID".
+  // That premise is false: `nextval` assigns a real transaction id exactly when
+  // it WAL-logs the sequence — the first call on a fresh sequence, after each
+  // SEQ_LOG_VALS block, and after a checkpoint — and takes none for the cached
+  // calls in between. When it did take one, the parked writer pinned
+  // `pg_snapshot_xmin(pg_current_snapshot())` below the committed row's
+  // `commitXid`, so the reader CORRECTLY withheld that row and the first
+  // assertion failed with `empty`. Measured in that record §4.3: XID 783
+  // assigned on a fresh sequence, `NONE` on the two calls after it. The result
+  // was a test that flipped between pass and fail with no code change, and it
+  // made the `phase34-handoff-e2e` job need a rerun at two commits.
+  //
+  // THE CORRECTION. The reservation now happens in its own COMMITTED
+  // statement, so whatever XID it takes is released at once and no transaction
+  // is in flight during the first read. Writer A then inserts at the reserved
+  // value AFTER the first read, so it still commits with the higher XID.
+  //
+  // NOTHING IS WEAKENED, AND NOTHING IS RETRIED. The inversion is still built
+  // and still asserted, both original assertions stand verbatim, and two new
+  // ones are added: the reservation really does leave a gap below the
+  // committed row, and no transaction holds an XID when the first read runs.
+  // Those are the preconditions the old version assumed; asserting them is why
+  // a future regression fails with its own reason instead of a bare `empty`.
+  // There is no retry, no tolerance window and no skip: if a precondition does
+  // not hold, the test fails and says which one.
   it("A1b: delivers a row whose seq is lower but whose commitXid is higher", async () => {
     const r = await reader("a1b");
     const early = event("GBP/PHP");
     const late = event("GBP/PHP");
 
-    // Writer A reserves a sequence value before it has an XID, so it ends up
-    // with the lower seq and the higher commitXid.
-    let releaseA: () => void = () => {};
-    const aDone = new Promise<void>((resolve) => (releaseA = resolve));
-    const aTx = prisma.$transaction(async (tx) => {
-      const [{ reserved }] = await (tx as unknown as TxRunner).$queryRawUnsafe<{ reserved: bigint }>(
-        `SELECT nextval('"ObservationEvent_seq_seq"') AS reserved`,
-      );
-      await aDone;
-      await (tx as unknown as TxRunner).$executeRawUnsafe(
-        `INSERT INTO "ObservationEvent"
-           ("seq", "eventId", "subject", "sourceId", "payloadHash", "sourceTimestamp", "envelope")
-         VALUES ($1::bigint, $2::uuid, $3, $4, $5, $6::timestamptz, $7::jsonb)`,
-        reserved.toString(),
-        early.eventId,
-        early.subject,
-        early.sourceId,
-        early.payloadHash,
-        early.sourceTimestamp,
-        JSON.stringify(early.envelope),
-      );
-    });
-    let firstSeq: bigint;
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      await persistEvent(db, late);
+    // Reserve the lower seq in a committed statement of its own. A sequence is
+    // non-transactional, so the value is consumed whether or not any row ever
+    // uses it: this leaves a permanent gap at `reserved` that writer A fills
+    // later, which is exactly the inversion under test.
+    const [{ reserved }] = await prisma.$queryRawUnsafe<{ reserved: bigint }>(
+      `SELECT nextval('"ObservationEvent_seq_seq"') AS reserved`,
+    );
 
-      const first = await r.read();
-      assert.equal(first.kind, "delivered", "the higher-seq row is deliverable on its own");
-      if (first.kind !== "delivered") throw new Error("unreachable");
-      assert.deepEqual(first.rows.map((row) => row.eventId), [late.eventId]);
-      firstSeq = first.rows[0]!.seq;
-      assert.ok(await r.commitPosition(first.position, first.nextPosition));
-    } finally {
-      releaseA();
-      await aTx;
-    }
+    // Precondition 1: no transaction anywhere holds an XID, so the row writer B
+    // is about to commit cannot be withheld by the watermark. This is the
+    // condition the old version got wrong.
+    const [{ pinned }] = await prisma.$queryRawUnsafe<{ pinned: string }>(
+      `SELECT coalesce(
+         (SELECT count(*)::text FROM pg_stat_activity WHERE backend_xid IS NOT NULL), '0') AS pinned`,
+    );
+    assert.equal(pinned, "0", "precondition: no in-flight XID may pin the watermark below writer B's row");
+
+    // Writer B commits at the NEXT sequence value, so it sits above the gap.
+    await persistEvent(db, late);
+
+    // Precondition 2: the gap is real, so the row delivered first is genuinely
+    // the higher-seq one.
+    const first = await r.read();
+    assert.equal(first.kind, "delivered", "the higher-seq row is deliverable on its own");
+    if (first.kind !== "delivered") throw new Error("unreachable");
+    assert.deepEqual(first.rows.map((row) => row.eventId), [late.eventId]);
+    const firstSeq = first.rows[0]!.seq;
+    assert.ok(reserved < firstSeq, "precondition: the reservation must sit below the committed row's seq");
+    assert.ok(await r.commitPosition(first.position, first.nextPosition));
+
+    // Writer A now fills the gap, committing with a HIGHER XID than B even
+    // though its seq is lower. The position has already advanced past B, so a
+    // reader that ordered by seq alone would skip this row for ever.
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "ObservationEvent"
+         ("seq", "eventId", "subject", "sourceId", "payloadHash", "sourceTimestamp", "envelope")
+       VALUES ($1::bigint, $2::uuid, $3, $4, $5, $6::timestamptz, $7::jsonb)`,
+      reserved.toString(),
+      early.eventId,
+      early.subject,
+      early.sourceId,
+      early.payloadHash,
+      early.sourceTimestamp,
+      JSON.stringify(early.envelope),
+    );
 
     const second = await r.read();
     assert.equal(second.kind, "delivered", "the lower-seq, higher-XID row is never skipped");

@@ -10,9 +10,12 @@ import type { DevUser } from "../../src/config/devTokens.js";
 import {
   MAX_QUEUE_LIMIT,
   REVIEWABLE_EVENT_TYPES,
+  REVIEW_SECURITY_ACTIONS,
+  SecurityLogUnavailableError,
   type Decision,
   type QuarantineItem,
   type QueueEntry,
+  type ReviewSecurityEvent,
   type ReviewStore,
   type ReviewerIdentity,
 } from "../../src/review/port.js";
@@ -94,6 +97,8 @@ interface Fake extends ReviewStore {
   readonly quarantined: QuarantineItem[];
   readonly decisions: Decision[];
   readonly enrolments: string[];
+  /** Case (a) events, in order, as the store would have written them. */
+  readonly events: ReviewSecurityEvent[];
 }
 
 /**
@@ -102,10 +107,13 @@ interface Fake extends ReviewStore {
  * throw, and one decision per item is enforced by the collection, not by the
  * caller -- the same division of labour as the unique index in the database.
  */
-function fakeStore(options: { conflict?: boolean; inactive?: boolean; throws?: boolean } = {}): Fake {
+function fakeStore(
+  options: { conflict?: boolean; inactive?: boolean; throws?: boolean; logUnavailable?: "decide" | "enrol" } = {},
+): Fake {
   const quarantined: QuarantineItem[] = [];
   const decisions: Decision[] = [];
   const enrolments: string[] = [];
+  const events: ReviewSecurityEvent[] = [];
   const refs = new Map<string, string>();
 
   const entryOf = (item: QuarantineItem): QueueEntry => ({
@@ -123,6 +131,7 @@ function fakeStore(options: { conflict?: boolean; inactive?: boolean; throws?: b
     quarantined,
     decisions,
     enrolments,
+    events,
     async quarantine(item) {
       if (options.throws === true) throw new Error("storage is down");
       if (options.conflict === true) return false;
@@ -140,16 +149,22 @@ function fakeStore(options: { conflict?: boolean; inactive?: boolean; throws?: b
       const item = quarantined.find((i) => i.eventId === eventId);
       return item === undefined ? undefined : entryOf(item);
     },
-    async decide(decision) {
+    async decide(decision, event) {
       if (decisions.some((d) => d.quarantineEventId === decision.quarantineEventId)) return false;
+      // Models the real store's ONE transaction: if the event cannot be
+      // written, the decision is rolled back and nothing partial remains.
+      if (options.logUnavailable === "decide") throw new SecurityLogUnavailableError(new Error("log down"));
       decisions.push(decision);
+      events.push(event);
       return true;
     },
-    async reviewerIdentity(issuer, subject): Promise<ReviewerIdentity> {
+    async reviewerIdentity(issuer, subject, _userId, event): Promise<ReviewerIdentity> {
       const key = `${issuer}|${subject}`;
       if (!refs.has(key)) {
+        if (options.logUnavailable === "enrol") throw new SecurityLogUnavailableError(new Error("log down"));
         refs.set(key, `99999999-8888-4777-8666-00000000000${refs.size + 1}`);
         enrolments.push(key);
+        events.push({ ...event, action: "reviewer_enrolled" });
       }
       return { reviewerRef: refs.get(key)!, active: options.inactive !== true };
     },
@@ -844,14 +859,19 @@ describe("A-8: the review module cannot write knowledge (Gate 2 is CLOSED)", () 
       // Append-only in code as well as by privilege. Matched on the Prisma
       // call shape, not on a bare ".update(": `createHash(...).update(...)` is
       // the evidence digest and is not a database write.
-      const writes = [...code.matchAll(/prisma\.\w+\.(\w+)\(/g)].map((m) => m[1]);
+      const writes = [...code.matchAll(/(?:prisma|tx)\.\w+\.(\w+)\(/g)].map((m) => m[1]);
       for (const call of writes) {
         assert.ok(
           ["createMany", "findMany", "findFirst", "findUnique", "findFirstOrThrow"].includes(call!),
           `src/review/${file} calls prisma.*.${call}()`,
         );
       }
-      for (const forbidden of ["updateMany", "deleteMany", "upsert", "executeRaw", "queryRaw", "$transaction"]) {
+      // `$transaction` is REQUIRED here, not forbidden: owner decision D-6
+      // option (i) makes a review mutation atomic with its security event, and
+      // one transaction is the mechanism. Append-only is unaffected, and is
+      // still enforced by privilege (no UPDATE, no DELETE on any of the three
+      // tables), which npm run db:roles:verify asserts against a live database.
+      for (const forbidden of ["updateMany", "deleteMany", "upsert", "executeRaw", "queryRaw"]) {
         assert.ok(!code.includes(forbidden), `src/review/${file} uses ${forbidden}`);
       }
     }
@@ -859,6 +879,158 @@ describe("A-8: the review module cannot write knowledge (Gate 2 is CLOSED)", () 
 });
 
 // ---------------------------------------- no AuditLog row (AD-10 §6 case (a))
+
+// ------------------------------- D-6 option (i): atomic, and fail CLOSED
+
+describe("AD-10 §6 case (a): a review mutation is atomic with its security event (owner D-6)", () => {
+  it("an approval writes review_approved, a refusal writes review_refused", async () => {
+    for (const [outcome, action] of [
+      ["approved", "review_approved"],
+      ["refused", "review_refused"],
+    ] as const) {
+      const store = fakeStore();
+      await withStack(store, async (base) => {
+        await call(base + INTAKE, { token: submitterToken });
+        const res = await call(base + decisionPath(EVENT), {
+          token: reviewerToken,
+          body: { outcome, reason: "SYNTHETIC case (a) fixture" },
+        });
+        assert.equal(res.status, 201);
+        const decision = store.events.find((e) => e.action === action);
+        assert.ok(decision !== undefined, `no ${action} event`);
+        assert.equal(decision.userId, REVIEWER);
+        // A fixed reason string: the outcome and the item id, never the
+        // reviewer's prose, an email, a token or any payload field.
+        assert.equal(decision.detail, `review: ${outcome} item ${EVENT}`);
+        assert.ok(!decision.detail.includes("@"));
+        assert.ok(!decision.detail.includes(reviewerToken));
+        assert.ok(!decision.detail.includes("SYNTHETIC case (a) fixture"), "the reviewer's prose is not logged");
+      });
+    }
+  });
+
+  it("an enrolment is a case (a) mutation too, and is written once", async () => {
+    // AD-10 §6 case (a) names "a reviewer-identity row in the P-10 family"
+    // alongside an approval or refusal.
+    const store = fakeStore();
+    await withStack(store, async (base) => {
+      await call(base + QUEUE, { method: "GET", token: reviewerToken });
+      await call(base + QUEUE, { method: "GET", token: reviewerToken });
+      const enrolments = store.events.filter((e) => e.action === "reviewer_enrolled");
+      assert.equal(enrolments.length, 1, "reading an existing mapping mutates nothing");
+      assert.equal(enrolments[0]!.userId, REVIEWER);
+    });
+  });
+
+  it("every action it writes is one of the three the migration admits", () => {
+    assert.deepEqual([...REVIEW_SECURITY_ACTIONS], ["review_approved", "review_refused", "reviewer_enrolled"]);
+  });
+
+  it("FAIL CLOSED: an unwritable log rolls the decision back and returns 503, not 201", async () => {
+    // AD-10 §6 case (a): "If the durable log is unavailable the mutation is
+    // refused with 503 … and nothing partial remains." The stdout fallback is
+    // never sufficient evidence for case (a), which is why the decision may
+    // not be allowed to stand.
+    const store = fakeStore({ logUnavailable: "decide" });
+    await withStack(store, async (base) => {
+      assert.equal((await call(base + INTAKE, { token: submitterToken })).status, 201);
+      const res = await call(base + decisionPath(EVENT), {
+        token: reviewerToken,
+        body: { outcome: "approved", reason: "SYNTHETIC fixture" },
+      });
+      assert.equal(res.status, 503);
+      assert.equal(errorCode(res.body), "SERVICE_UNAVAILABLE");
+      assert.deepEqual(store.decisions, [], "nothing partial remains");
+      // The item is still reviewable: the rollback left it in the queue.
+      const queue = await call(base + QUEUE, { method: "GET", token: reviewerToken });
+      assert.equal((queue.body!.items as unknown[]).length, 1);
+    });
+  });
+
+  it("FAIL CLOSED: an unwritable log also refuses the enrolment, so the queue is not served", async () => {
+    const store = fakeStore({ logUnavailable: "enrol" });
+    await withStack(store, async (base) => {
+      const res = await call(base + QUEUE, { method: "GET", token: reviewerToken });
+      assert.equal(res.status, 503);
+      assert.deepEqual(store.enrolments, []);
+    });
+  });
+
+  it("the 503 carries Retry-After and the refusal reaches the fallback log", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const store = fakeStore({ logUnavailable: "decide" });
+    const app = createApp({
+      logger: silentLogger,
+      users,
+      review: store,
+      securityLog: (e) => void events.push(e as unknown as Record<string, unknown>),
+    });
+    const server = await new Promise<http.Server>((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      await call(base + INTAKE, { token: submitterToken });
+      const res = await fetch(base + decisionPath(EVENT), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${reviewerToken}` },
+        body: JSON.stringify({ outcome: "approved", reason: "SYNTHETIC fixture" }),
+      });
+      assert.equal(res.status, 503);
+      // 503 with Retry-After, never a 500: the request was well formed and
+      // authorized, and retrying it is the correct action.
+      assert.equal(res.headers.get("retry-after"), "5");
+      const refusal = events.find((e) => String(e.detail).includes("rolled back"));
+      assert.ok(refusal !== undefined, "the refusal must reach the fallback log");
+      assert.equal(refusal.outcome, "refused");
+      assert.match(String(refusal.detail), /durable security log was unavailable/);
+    } finally {
+      await new Promise<void>((resolve) => void server.close(() => resolve()));
+    }
+  });
+
+  it("a duplicate decision writes no security event, because it changes nothing", async () => {
+    const store = fakeStore();
+    await withStack(store, async (base) => {
+      await call(base + INTAKE, { token: submitterToken });
+      await call(base + decisionPath(EVENT), { token: reviewerToken, body: { outcome: "refused", reason: "first" } });
+      const before = store.events.filter((e) => e.action === "review_refused").length;
+      const again = await call(base + decisionPath(EVENT), {
+        token: reviewerToken,
+        body: { outcome: "refused", reason: "again" },
+      });
+      assert.equal(again.status, 409);
+      assert.equal(store.events.filter((e) => e.action === "review_refused").length, before);
+    });
+  });
+
+  it("an authorization refusal stays FAIL OPEN and outside every transaction", async () => {
+    // AD-10 §6's default: a refusal mutates nothing, so there is nothing for
+    // its event to be atomic with, and a logging fault must not change the
+    // verdict. This is the property the earlier neverThrows fix established.
+    const events: Array<Record<string, unknown>> = [];
+    const app = createApp({
+      logger: silentLogger,
+      users,
+      review: fakeStore(),
+      securityLog: (e) => {
+        events.push(e as unknown as Record<string, unknown>);
+        throw new Error("the security log is down");
+      },
+    });
+    const server = await new Promise<http.Server>((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const res = await call(base + QUEUE, { method: "GET", token: viewerToken });
+      assert.equal(res.status, 403, "a refusal still fails closed on authorization and open on logging");
+      assert.equal(events[0]!.action, "authz_refused");
+    } finally {
+      await new Promise<void>((resolve) => void server.close(() => resolve()));
+    }
+  });
+});
 
 describe("a review decision writes NO AuditLog row (AD-10 §6 case (a), contract §6.2)", () => {
   // The 3.6-S §3 scope sentence said each action "also writes an existing-shape
@@ -907,8 +1079,8 @@ describe("a review decision writes NO AuditLog row (AD-10 §6 case (a), contract
       quarantine: async (i) => (seen.push("quarantine"), store.quarantine(i)),
       queue: async (l) => (seen.push("queue"), store.queue(l)),
       findItem: async (e) => (seen.push("findItem"), store.findItem(e)),
-      decide: async (d) => (seen.push("decide"), store.decide(d)),
-      reviewerIdentity: async (i, s, u) => (seen.push("reviewerIdentity"), store.reviewerIdentity(i, s, u)),
+      decide: async (d, e) => (seen.push("decide"), store.decide(d, e)),
+      reviewerIdentity: async (i, s, u, e) => (seen.push("reviewerIdentity"), store.reviewerIdentity(i, s, u, e)),
     };
     await withStack(traced, async (base) => {
       await call(base + INTAKE, { token: submitterToken });

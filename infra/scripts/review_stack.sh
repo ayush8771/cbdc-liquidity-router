@@ -215,6 +215,28 @@ out="$(appsql 'DELETE FROM "QuarantinedEvent" WHERE false')"
 check "cbdc_app cannot DELETE a quarantined item" ok "$(node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$out")"
 
 echo
+echo "== 5b. AD-10 §6 case (a): the security events, written by cbdc_app inside the mutation"
+# Owner decision D-6 option (i). cbdc_app is INSERT-only on SecurityEvent, so
+# these rows are read as the OWNER -- which is itself the point: the application
+# wrote rows it can neither read back, alter nor delete.
+check "the approval wrote one review_approved event" 1 "$(sql $'SELECT count(*) FROM "SecurityEvent" WHERE action = \'review_approved\'')"
+check "recorded as a success" success "$(sql $'SELECT DISTINCT outcome FROM "SecurityEvent" WHERE action = \'review_approved\'')"
+check "by the reviewer" u-reviewer-1 "$(sql $'SELECT DISTINCT "userId" FROM "SecurityEvent" WHERE action = \'review_approved\'')"
+check "naming the item, not the reviewer's prose" 1 "$(sql "SELECT count(*) FROM \"SecurityEvent\" WHERE detail = 'review: approved item $EVENT_ID'")"
+check "the 409 second attempt wrote NO event (it changed nothing)" 0 "$(sql $'SELECT count(*) FROM "SecurityEvent" WHERE action = \'review_refused\'')"
+check "the P-10 enrolment wrote one reviewer_enrolled event" 1 "$(sql $'SELECT count(*) FROM "SecurityEvent" WHERE action = \'reviewer_enrolled\'')"
+# As close to atomicity as a post-hoc read gets: exactly one decision, and
+# exactly one event that names it.
+check "one decision, one decision event naming it" 1 "$(sql $'SELECT count(*) FROM "ReviewRecord" r JOIN "SecurityEvent" s ON s.detail = \'review: \' || r.outcome || \' item \' || r."quarantineEventId"')"
+check "no event detail holds an email or runs long" 0 "$(sql $'SELECT count(*) FROM "SecurityEvent" WHERE detail LIKE \'%@%\' OR length(detail) > 200')"
+# The fail-OPEN refusals from §2 to §4 are still logged, outside any transaction.
+check "the authorization refusals were logged too" ok "$([ "$(sql $'SELECT count(*) FROM "SecurityEvent" WHERE action = \'authz_refused\'')" -ge 4 ] && echo ok || echo no)"
+out="$(appsql 'UPDATE "SecurityEvent" SET outcome = outcome WHERE false')"
+check "cbdc_app cannot UPDATE a security event" ok "$(node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$out")"
+out="$(appsql 'SELECT 1 FROM "SecurityEvent" LIMIT 1')"
+check "cbdc_app cannot even SELECT one" ok "$(node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$out")"
+
+echo
 echo "== 6. Phase 2 is unaffected with the feature on"
 r="$(req GET /api/v1/transactions "$SUBMITTER_TOKEN")"
 check "GET /transactions still 200" 200 "$(status "$r")"

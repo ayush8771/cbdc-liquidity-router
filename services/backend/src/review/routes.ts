@@ -42,6 +42,7 @@ import { neverThrows, type SecurityLog } from "../auth/sessionStore.js";
 import {
   DEFAULT_QUEUE_LIMIT,
   MAX_QUEUE_LIMIT,
+  SecurityLogUnavailableError,
   type ReviewStore,
 } from "./port.js";
 import { evidenceDigest, validateDecision, validateIntake } from "./validate.js";
@@ -57,6 +58,32 @@ import { evidenceDigest, validateDecision, validateIntake } from "./validate.js"
 const PRINCIPAL_ISSUER = "cbdc.user";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * AD-10 §6 case (a)'s fail-closed outcome: the durable security log could not
+ * be written, so the mutation was rolled back and NOTHING PARTIAL REMAINS.
+ *
+ * The refusal itself goes to the stdout fallback, which is explicitly NOT
+ * durable evidence for case (a) — which is exactly why the mutation may not be
+ * allowed to stand. 503 with Retry-After, never a 500: the request was
+ * well-formed and authorized, and retrying it is the correct action.
+ */
+function securityLogUnavailable(deps: Deps, req: Parameters<RequestHandler>[0], what: string): ApiError {
+  deps.securityLog({
+    action: "authz_refused",
+    outcome: "refused",
+    userId: req.user?.userId,
+    requestId: req.requestId,
+    detail: `review: ${what} rolled back, the durable security log was unavailable`,
+  });
+  return new ApiError(
+    503,
+    "SERVICE_UNAVAILABLE",
+    "The durable security log is unavailable; the action was not recorded and has been rolled back.",
+    {},
+    { "Retry-After": "5" },
+  );
+}
 
 interface Options {
   readonly store: ReviewStore;
@@ -184,7 +211,11 @@ export function reviewQueue(deps: Deps): RequestHandler {
 
     void (async () => {
       try {
-        const identity = await deps.store.reviewerIdentity(PRINCIPAL_ISSUER, reviewer, reviewer);
+        const identity = await deps.store.reviewerIdentity(PRINCIPAL_ISSUER, reviewer, reviewer, {
+          userId: reviewer,
+          requestId: req.requestId,
+          detail: "review: reviewer enrolled in P-10 on first use",
+        });
         if (!identity.active) {
           next(new ApiError(403, "FORBIDDEN", "This reviewer reference has been deactivated."));
           return;
@@ -209,7 +240,9 @@ export function reviewQueue(deps: Deps): RequestHandler {
           reviewer_ref: identity.reviewerRef,
         });
       } catch (error) {
-        next(error);
+        // An enrolment is a case (a) mutation, so a logging failure rolls it
+        // back and the read is refused rather than served without its record.
+        next(error instanceof SecurityLogUnavailableError ? securityLogUnavailable(deps, req, "the reviewer enrolment") : error);
       }
     })();
   };
@@ -246,7 +279,11 @@ export function reviewDecision(deps: Deps): RequestHandler {
 
     void (async () => {
       try {
-        const identity = await deps.store.reviewerIdentity(PRINCIPAL_ISSUER, reviewer, reviewer);
+        const identity = await deps.store.reviewerIdentity(PRINCIPAL_ISSUER, reviewer, reviewer, {
+          userId: reviewer,
+          requestId: req.requestId,
+          detail: "review: reviewer enrolled in P-10 on first use",
+        });
         if (!identity.active) {
           next(new ApiError(403, "FORBIDDEN", "This reviewer reference has been deactivated."));
           return;
@@ -265,14 +302,26 @@ export function reviewDecision(deps: Deps): RequestHandler {
         // in this slice, and nothing displays it.
         const supersedingEventId = parsed.outcome === "approved" ? randomUUID() : null;
 
-        const stored = await deps.store.decide({
-          quarantineEventId: item.eventId,
-          evidenceDigest: digest,
-          outcome: parsed.outcome,
-          reviewerRef: identity.reviewerRef,
-          reason: parsed.reason,
-          supersedingEventId,
-        });
+        // D-6 option (i): the P-5 row and this event are one transaction, so
+        // a decision can never exist without its durable security record.
+        const stored = await deps.store.decide(
+          {
+            quarantineEventId: item.eventId,
+            evidenceDigest: digest,
+            outcome: parsed.outcome,
+            reviewerRef: identity.reviewerRef,
+            reason: parsed.reason,
+            supersedingEventId,
+          },
+          {
+            action: parsed.outcome === "approved" ? "review_approved" : "review_refused",
+            userId: reviewer,
+            requestId: req.requestId,
+            // A fixed shape: the item's id and the outcome, never the
+            // reviewer's prose, an email or any payload field.
+            detail: `review: ${parsed.outcome} item ${item.eventId}`,
+          },
+        );
         if (!stored) {
           next(new ApiError(409, "DECISION_EXISTS", "This item has already been decided."));
           return;
@@ -287,7 +336,9 @@ export function reviewDecision(deps: Deps): RequestHandler {
           effect: "display_only; no knowledge-layer write (Gate 2 is closed)",
         });
       } catch (error) {
-        next(error);
+        // Fail CLOSED (AD-10 §6 case (a)): the decision was rolled back, so it
+        // is refused with 503 rather than reported as done.
+        next(error instanceof SecurityLogUnavailableError ? securityLogUnavailable(deps, req, "the review decision") : error);
       }
     })();
   };

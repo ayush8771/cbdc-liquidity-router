@@ -154,8 +154,8 @@ function migrateDiff(from: string[], to: string[]): string {
 }
 
 describe("prisma migrations", () => {
-  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, then Phase 3.6-S, in order", () => {
-    assert.equal(migrationDirs.length, 7);
+  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, then the two Phase 3.6-S migrations, in order", () => {
+    assert.equal(migrationDirs.length, 8);
     assert.match(migrationDirs[0]!, /^\d{14}_init$/);
     assert.match(migrationDirs[1]!, /^\d{14}_failure_code_fee_cost_usd$/);
     assert.match(migrationDirs[2]!, /^\d{14}_phase32_session_security_event$/);
@@ -163,6 +163,57 @@ describe("prisma migrations", () => {
     assert.match(migrationDirs[4]!, /^\d{14}_phase34s4_handoff_cursor_provenance$/);
     assert.match(migrationDirs[5]!, /^\d{14}_phase35s2_context_claims$/);
     assert.match(migrationDirs[6]!, /^\d{14}_phase36s_review_queue$/);
+    assert.match(migrationDirs[7]!, /^\d{14}_phase36s_review_security_events$/);
+  });
+
+  // ------------------- Phase 3.6-S, owner decision D-6 option (i)
+
+  it("the eighth migration only WIDENS the SecurityEvent action set, and changes nothing else", () => {
+    // D-6 authorized atomicity "using the existing Prisma transaction and
+    // privileges". The privileges are unchanged -- cbdc_app has held INSERT on
+    // SecurityEvent since Phase 3.2 -- but AD11-D8's action CHECK set had no
+    // value for a review approval, a refusal or an enrolment, so the write
+    // AD-10 §6 case (a) requires was unexecutable without widening it. That is
+    // a SCHEMA change, disclosed as such in the migration's own header.
+    const sql = migrationSql(migrationDirs[7]!)
+      .split("\n")
+      .filter((line) => !line.startsWith("--"))
+      .join("\n");
+    // The only object touched is the one CHECK constraint.
+    assert.deepEqual([...new Set([...sql.matchAll(/ALTER TABLE "(\w+)"/g)].map((m) => m[1]))], ["SecurityEvent"]);
+    assert.deepEqual(
+      [...sql.matchAll(/DROP CONSTRAINT "(\w+)"/g)].map((m) => m[1]),
+      ["SecurityEvent_action_check"],
+    );
+    assert.doesNotMatch(sql, /CREATE TABLE|CREATE INDEX|ADD COLUMN|DROP COLUMN|DROP TABLE/i);
+    // Word boundaries: the action value `session_revoked` contains "revoke",
+    // and an unanchored match would flag the very list being preserved.
+    assert.doesNotMatch(sql, /CREATE\s+(ROLE|VIEW|FUNCTION|TRIGGER|SCHEMA)|\bGRANT\b|\bREVOKE\b/i);
+    assert.doesNotMatch(sql, /UPDATE\s+"|DELETE FROM|TRUNCATE/i, "no row is rewritten");
+
+    // STRICT SUPERSET: every Phase 3.2 value survives, and exactly three are
+    // added. A dropped value would silently break authentication logging.
+    const values = [...sql.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!);
+    const before = [
+      "login",
+      "logout",
+      "session_expired",
+      "session_revoked",
+      "login_refused_unmapped_subject",
+      "login_refused_state",
+      "login_refused_nonce",
+      "login_refused_pkce",
+      "login_refused_replay",
+      "authz_refused",
+      "origin_refused",
+      "csrf_refused",
+      "rate_limited",
+    ];
+    for (const value of before) assert.ok(values.includes(value), `the widened set dropped ${value}`);
+    assert.deepEqual(
+      values.filter((v) => !before.includes(v)),
+      ["review_approved", "review_refused", "reviewer_enrolled"],
+    );
   });
 
   it("locks the provider to postgresql", () => {

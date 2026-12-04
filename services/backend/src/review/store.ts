@@ -17,15 +17,51 @@
 
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
-import type {
-  Decision,
-  QuarantineItem,
-  QuarantineReason,
-  QueueEntry,
-  ReviewStore,
-  ReviewableEventType,
-  ReviewerIdentity,
+import {
+  SecurityLogUnavailableError,
+  type Decision,
+  type QuarantineItem,
+  type QuarantineReason,
+  type QueueEntry,
+  type ReviewSecurityEvent,
+  type ReviewStore,
+  type ReviewableEventType,
+  type ReviewerIdentity,
 } from "./port.js";
+
+/** A Prisma client or an interactive transaction: both carry the models used here. */
+type Runner = Pick<PrismaClient, "reviewRecord" | "reviewerIdentity" | "securityEvent">;
+
+/**
+ * Writes one case (a) security event INSIDE the caller's transaction
+ * (AD-10 §6 case (a); owner decision D-6, option (i), 4 December 2026).
+ *
+ * `createMany`, never `create`: Prisma compiles `create` to
+ * INSERT … RETURNING every column, which needs SELECT, and SecurityEvent is
+ * INSERT-ONLY for cbdc_app (AD-11 Part A §4). `create` would fail with
+ * "permission denied for table SecurityEvent". The same constraint is recorded
+ * at src/db/sessions.ts's call site and in infra/scripts/db-roles.sql.
+ *
+ * Unlike the fail-open logger in src/db/sessions.ts, a failure here is
+ * RETHROWN as SecurityLogUnavailableError, so the enclosing transaction rolls
+ * back and the mutation does not stand: AD-10 §6 states that the stdout
+ * fallback is never sufficient evidence for case (a).
+ */
+async function writeSecurityEvent(tx: Runner, event: ReviewSecurityEvent): Promise<void> {
+  try {
+    await tx.securityEvent.createMany({
+      data: {
+        action: event.action,
+        outcome: "success",
+        userId: event.userId,
+        requestId: event.requestId ?? null,
+        detail: event.detail,
+      },
+    });
+  } catch (error) {
+    throw new SecurityLogUnavailableError(error);
+  }
+}
 
 /** Named here because the migration and the tests both refer to them. */
 export const REVIEW_DECISION_UNIQUE_INDEX = "ReviewRecord_quarantineEventId_key";
@@ -115,41 +151,68 @@ export function createPrismaReviewStore(prisma: PrismaClient): ReviewStore {
       return row === null ? undefined : toEntry(row);
     },
 
-    async decide(decision: Decision): Promise<boolean> {
-      // Append-only, and the one-decision-per-item unique index — not a prior
-      // read — is what makes it safe when two decisions arrive at once
-      // (AD11-D4: a decision is always a new row, never an edit).
-      const { count } = await prisma.reviewRecord.createMany({
-        data: {
-          id: randomUUID(),
-          quarantineEventId: decision.quarantineEventId,
-          evidenceDigest: decision.evidenceDigest,
-          outcome: decision.outcome,
-          reviewerRef: decision.reviewerRef,
-          reason: decision.reason,
-          supersedingEventId: decision.supersedingEventId,
-        },
-        skipDuplicates: true,
+    async decide(decision: Decision, event: ReviewSecurityEvent): Promise<boolean> {
+      // AD-10 §6 case (a), owner decision D-6 option (i): the P-5 row and its
+      // security event are written in ONE transaction, so both exist or
+      // neither does. The mechanism is §6.1's option (b) — cbdc_app's
+      // EXISTING INSERT privilege on SecurityEvent, in effect since Phase 3.2
+      // — so no new role, grant or definer function is involved.
+      // AD10-D14's option (c) remains the approved FUTURE design.
+      return prisma.$transaction(async (tx) => {
+        // Append-only, and the one-decision-per-item unique index — not a
+        // prior read — is what makes it safe when two decisions arrive at once
+        // (AD11-D4: a decision is always a new row, never an edit).
+        const { count } = await tx.reviewRecord.createMany({
+          data: {
+            id: randomUUID(),
+            quarantineEventId: decision.quarantineEventId,
+            evidenceDigest: decision.evidenceDigest,
+            outcome: decision.outcome,
+            reviewerRef: decision.reviewerRef,
+            reason: decision.reason,
+            supersedingEventId: decision.supersedingEventId,
+          },
+          skipDuplicates: true,
+        });
+        // A duplicate is not a mutation, so it gets no security event: case (a)
+        // pairs an event with a CHANGE, and this transaction changed nothing.
+        if (count !== 1) return false;
+        await writeSecurityEvent(tx, event);
+        return true;
       });
-      return count === 1;
     },
 
-    async reviewerIdentity(issuer: string, subject: string, userId: string): Promise<ReviewerIdentity> {
+    async reviewerIdentity(
+      issuer: string,
+      subject: string,
+      userId: string,
+      event: Omit<ReviewSecurityEvent, "action">,
+    ): Promise<ReviewerIdentity> {
       // The P-10 mapping, read and enrolled append-only. A reviewer is ACTIVE
       // iff an enrolment row exists and no deactivation row names it; both are
       // rows, so no UPDATE privilege is involved (see schema.prisma for why a
       // plain UNIQUE(issuer, subject) or an active-only index cannot work).
-      const enrol = async (): Promise<string | undefined> => {
-        const id = randomUUID();
-        const { count } = await prisma.reviewerIdentity.createMany({
-          data: { id, kind: "enrolment", issuer, subject, userId, supersedesRef: null },
-          skipDuplicates: true,
+      //
+      // AD-10 §6 case (a) names "a reviewer-identity row in the P-10 family"
+      // alongside a review approval or refusal, so an ENROLMENT is a case (a)
+      // mutation too and takes the same fail-closed treatment: the row and its
+      // security event share one transaction (owner decision D-6 option (i)).
+      // Reading an existing mapping mutates nothing and writes no event.
+      const enrol = async (): Promise<string | undefined> =>
+        prisma.$transaction(async (tx) => {
+          const id = randomUUID();
+          const { count } = await tx.reviewerIdentity.createMany({
+            data: { id, kind: "enrolment", issuer, subject, userId, supersedesRef: null },
+            skipDuplicates: true,
+          });
+          // count === 0 means the partial unique index already holds an
+          // enrolment for this subject — a concurrent first use. The existing
+          // row is then the identity, and it is read below. Nothing changed,
+          // so no event is written.
+          if (count !== 1) return undefined;
+          await writeSecurityEvent(tx, { ...event, action: "reviewer_enrolled" });
+          return id;
         });
-        // count === 0 means the partial unique index already holds an
-        // enrolment for this subject — a concurrent first use. The existing
-        // row is then the identity, and it is read below.
-        return count === 1 ? id : undefined;
-      };
 
       const existing = await prisma.reviewerIdentity.findFirst({
         where: { kind: "enrolment", issuer, subject },

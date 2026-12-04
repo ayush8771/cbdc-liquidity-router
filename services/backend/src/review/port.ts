@@ -70,6 +70,44 @@ export interface Decision {
   readonly supersedingEventId: string | null;
 }
 
+/**
+ * The security events a review mutation writes, IN ITS OWN TRANSACTION
+ * (AD-10 §6 case (a); owner decision D-6, option (i), 4 December 2026).
+ *
+ * Case (a) names exactly these mutations: "a review approval or refusal, a
+ * reviewer-identity row in the P-10 family". For each, the security event and
+ * the mutation are written in ONE database transaction, so both exist or
+ * neither does, and a logging failure ROLLS THE MUTATION BACK and yields 503.
+ *
+ * This is the one FAIL-CLOSED path in the review module. Every other security
+ * event here -- an authorization refusal, which mutates nothing -- stays
+ * fail-open and outside every transaction, which is AD-10 §6's default.
+ */
+export const REVIEW_SECURITY_ACTIONS = ["review_approved", "review_refused", "reviewer_enrolled"] as const;
+export type ReviewSecurityAction = (typeof REVIEW_SECURITY_ACTIONS)[number];
+
+export interface ReviewSecurityEvent {
+  readonly action: ReviewSecurityAction;
+  /** The authenticated actor. Never a name, an email or a token. */
+  readonly userId: string;
+  readonly requestId?: string;
+  /** A fixed reason string. Never a token, cookie, header, claim set or payload. */
+  readonly detail: string;
+}
+
+/**
+ * The durable security log could not be written, so the mutation was rolled
+ * back and nothing partial remains (AD-10 §6 case (a)). The caller turns this
+ * into a 503; the stdout fallback is NEVER sufficient evidence for case (a),
+ * so the mutation must not be allowed to stand.
+ */
+export class SecurityLogUnavailableError extends Error {
+  constructor(readonly cause: unknown) {
+    super("the durable security log could not be written; the review mutation was rolled back");
+    this.name = "SecurityLogUnavailableError";
+  }
+}
+
 /** An authenticated reviewer's stable, opaque P-10 reference (AD11-D3). */
 export interface ReviewerIdentity {
   /** The enrolment row's id. Never a name, email, issuer or IdP subject. */
@@ -91,13 +129,25 @@ export interface ReviewStore {
   /**
    * False when the one-decision-per-item unique index already holds a
    * decision, which the caller turns into a 409.
+   *
+   * The P-5 row and `event` are written in ONE transaction (D-6 option (i)).
+   * Throws SecurityLogUnavailableError if the event cannot be written, having
+   * rolled the decision back.
    */
-  decide(decision: Decision): Promise<boolean>;
+  decide(decision: Decision, event: ReviewSecurityEvent): Promise<boolean>;
   /**
    * The caller's P-10 identity, enrolling it on first use. `active` is false
    * once a deactivation row names the enrolment, and such a caller is refused.
+   *
+   * An enrolment is itself a case (a) mutation, so when one is written it is
+   * written in one transaction with its security event, on the same terms.
    */
-  reviewerIdentity(issuer: string, subject: string, userId: string): Promise<ReviewerIdentity>;
+  reviewerIdentity(
+    issuer: string,
+    subject: string,
+    userId: string,
+    event: Omit<ReviewSecurityEvent, "action">,
+  ): Promise<ReviewerIdentity>;
 }
 
 /** AD-12 §6's bounds. Announcement text is short, synthetic and ASCII. */

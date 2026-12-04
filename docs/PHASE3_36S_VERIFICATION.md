@@ -342,3 +342,94 @@ Every figure is measured on 4 December 2026, not projected.
 
 **No product code and no existing test was changed by this verification.** `observationReplay.test.ts`
 is untouched.
+
+---
+
+## 7. Resolutions, 4 December 2026 — all four items granted
+
+The owner answered every item in §1 to §4. **Each is now implemented and measured**, and the
+PROPOSED exit record is `docs/PHASE3_36S_EXIT.md`.
+
+| Item | Granted as | State |
+|---|---|---|
+| §1 `AuditLog` | **D-7**: P-5 is the review audit; no Phase 2 `AuditLog` entry. S3's sentence and M-5 **superseded** | **Ratified**, and locked in by three tests plus a live-database check |
+| §2 case (a) | **D-6 option (i)**, synthetic 3.6-S only: one Prisma `$transaction`, existing privileges, roll back and 503 on a logging failure, **option (c) preserved as the future design** | **Implemented**; 8 focused tests and 11 live checks |
+| §3 A1b | **Authorized** as a test-only correction, preconditions verified, no weakened assertion and no failure-hiding retry | **Corrected**; 15/15 runs, and it now names its own precondition when the environment breaks it |
+| §4 OIDC | **Recorded as a Phase 3.7 limitation** | **Recorded** here, in the exit record **L-4**, and in `docs/PHASE3_SCOPE.md` §7.1's 3.7 row |
+
+### 7.1 D-6 required one migration that the grant did not foresee — disclosed
+
+D-6 authorized atomicity "using the existing Prisma transaction and privileges". **The privileges
+are indeed unchanged**: `cbdc_app` has held `INSERT` on `SecurityEvent` since Phase 3.2.
+
+**But AD11-D8's `SecurityEvent_action_check` set had no value for any case (a) mutation.** It holds
+login, logout, session and refusal values only, so the fail-closed write AD-10 §6 case (a) requires
+was **unexecutable** without widening it. `20261204200000_phase36s_review_security_events` widens
+that one CHECK with `review_approved`, `review_refused` and `reviewer_enrolled`.
+
+**That is a SCHEMA change, not a privilege change, and it is disclosed as one.** It is a strict
+**superset** — every Phase 3.2 value survives, which a test asserts value by value — and it creates
+no role, grant, trigger, view, definer function or schema. AD-11 Part A stays the only database
+enforcement in effect.
+
+**This also records a gap in AD-10 itself**, for whoever next revises it: §6's "Events" row and
+AD11-D8's action set do not list the case (a) mutations that §6 case (a) requires events for. The
+three values added here are the minimum that makes case (a) executable, and AD-10's own catalogue
+should absorb them.
+
+### 7.2 What the atomic path does, exactly
+
+- **Fail closed, on three mutations.** A `review_approved`, a `review_refused` and a
+  `reviewer_enrolled` event is each written **inside the same transaction** as the row it records,
+  through `createMany` (never `create`, which needs the SELECT that `INSERT`-only denies).
+- **A logging failure rolls the mutation back** and the route answers **503 with `Retry-After: 5`**
+  — not 500: the request was well formed and authorized, and retrying is the correct action. The
+  refusal goes to the stdout fallback, which AD-10 §6 states is never sufficient evidence for
+  case (a) — which is precisely why the mutation must not stand.
+- **A duplicate writes no event.** A 409 changed nothing, and case (a) pairs an event with a change.
+- **An authorization refusal stays fail OPEN and outside every transaction**, which is AD-10 §6's
+  default: a refusal mutates nothing, so there is nothing to be atomic with, and a logging fault
+  must not alter the verdict. A test asserts a throwing logger still yields 403.
+- **Reading an existing P-10 mapping writes nothing.** Only the enrolment itself is a mutation.
+
+### 7.3 The A1b correction, and why it is stronger rather than weaker
+
+The premise in the old comment — "writer A reserves a sequence value before it has an XID" — was
+false, so the test parked a transaction that sometimes held an XID and the reader **correctly**
+withheld the row.
+
+The correction moves the reservation into a **committed statement of its own**, so no transaction is
+in flight during the first read, and writer A fills the reserved gap **after** the position has
+advanced past writer B. The inversion is still built and still asserted.
+
+**Both original assertions stand verbatim, and two preconditions are now asserted** rather than
+assumed: that no in-flight XID pins the watermark, and that the reservation really sits below the
+committed row's `seq`.
+
+**No retry, no tolerance window, no skip.** Measured:
+
+| Condition | Before | After |
+|---|---|---|
+| Idle cluster, 15 runs | intermittent | **15/15 pass** |
+| One unrelated XID held open | 3/3 fail on a bare `empty` | **5/5 fail on the NAMED precondition** |
+
+The second row is the point: an environment that pins the watermark still fails the test — it is
+not tolerated — but it now fails saying *which* precondition broke, instead of leaving a bare
+`empty` to be rediscovered.
+
+### 7.4 Measured, after the resolutions
+
+| Command | Result |
+|---|---|
+| `bash infra/scripts/review_stack.sh` | **49 passed, 0 failed. RESULT: OK** (38 before, plus 11 case (a) checks) |
+| `cd services\backend ; npm test` | **2261 passed, 0 failed** |
+| `cd services\backend ; npx tsc -p tsconfig.json --noEmit` | clean |
+| `PGPORT_OVERRIDE=... bash scripts/verify-36s-privileges.sh` | **43/43, RESULT: OK**, twice |
+| `bash infra/scripts/a1b_diagnose.sh 15` | **15 passed, 0 failed** |
+| `A1B_HOLD_XID=on bash infra/scripts/a1b_diagnose.sh 5` | fails 5/5 on the named precondition, as intended |
+| `cd services\ingestion ; python -m pytest -q` | **1535 passed** |
+| `python -m pytest tests/` | **193 passed, 9 warnings** |
+| `python infra\testing\a4_demo\run_demo.py` | **30/30 across 6 scenarios** |
+| `python infra\testing\a4_demo\run_fixture_demo.py` | **RESULT: OK (0 failing)** |
+
+**§5's blockers 1 to 4 are closed. The PROPOSED exit record is `docs/PHASE3_36S_EXIT.md`.**
