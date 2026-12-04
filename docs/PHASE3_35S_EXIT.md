@@ -1,8 +1,16 @@
-# Phase 3.5-S — PROPOSED synthetic exit record
+# Phase 3.5-S — synthetic exit record
 
-**Status: PROPOSED, 4 December 2026. NOT APPROVED, NOT GRANTED.** Prepared on branch
-`feature/phase3-target-b` for the project owner's decision. **3.5-S is NOT reached until the owner
-grants it.** Nothing in this document approves anything, passes a gate, approves a provider, enables
+**Status: v1.1, 4 December 2026 — GRANTED by the project owner. Milestone 3.5-S is REACHED.**
+The grant is recorded in §8 and was given on this record and on the **passing CI at `ae8dd95`** of
+branch `feature/phase3-target-b`, including the **successful rerun** of `phase3-observations`
+(§4). **It is a milestone exit, not a gate:** all four capability gates remain **CLOSED** (D-18),
+**official exit criterion 9 remains UNMET**, operation is **synthetic-only**, the **D-24 defaults
+are unchanged**, and **every §6 non-claim is part of the grant**. **Milestone 3.6 is NOT
+authorized** (§9). The body below is the record as proposed and is unchanged apart from this status
+block, §4's CI evidence (which the grant was conditional on) and the new §8 and §9, so what was
+granted is substantially what was read.
+Prepared under **D-26** (solo governance: no independent human review) on branch
+`feature/phase3-target-b`. Nothing in this document passes a gate, approves a provider, enables
 egress, admits real observed data or asserts deployment readiness.
 
 **All four capability gates remain CLOSED (D-18).** D-24 defaults are unchanged. `ppoProjected`
@@ -78,11 +86,15 @@ no timing path exists in a default build.
 | Web | **1813 passed, 0 failed** (`npx vitest run --no-file-parallelism`) |
 | AD-6 T-7 / T-8 | **PASS** locally and in CI at `7eb6d0e`; T-7 435 changes, none in a protected path |
 | `phase3-observations`, `tests`, `phase2-docker`, `phase3-oidc-smoke` | all green at `7eb6d0e` (12/12 jobs) |
+| **CI at `ae8dd95` — the commit this record describes** | **all four workflows green**: `tests` (run `47317976411`), `phase2-docker` (`47317976439`), `phase3-oidc-smoke` (`47317976302`) and `phase3-observations` (`47317976322`, **attempt 2**). **21 check runs: 20 success, 1 skipped** (`inference image`, skipped by the changed-areas filter), **0 failures** |
+| **The rerun** | On attempt 1 of `phase3-observations` at `ae8dd95`, 11 of 12 jobs passed and **`Phase 3.4 durable handoff end to end (ingestion -> backend -> replay -> subscriber)`** failed. Attempt 2, rerun on the same commit, passed **12/12**, that job included (completed 2026-12-04T11:08:29Z). The rerun changed no code: `ae8dd95` is the same tree |
 | `p3_context_claim_role.py` | **8 passed, 0 failed** |
 | `p3_t6_latency.py` | both phases passed, exit 0 |
 
-**CI has not yet run on the commit this record describes.** The owner should not grant on this
-record until it has.
+**CI has run on the commit this record describes, and passed.** The two rows above are the
+evidence the grant was made conditional on. The attempt-1 failure of the handoff end-to-end job is
+disclosed rather than hidden: it passed on rerun at the same tree, and **a job that needed a rerun
+is not evidence of stability** — see §6.
 
 ## 5. Four real defects this evidence found
 
@@ -136,3 +148,45 @@ tests and surfaced only against a live stack or a real role.
 To decide **only** whether **3.5-S is REACHED** as a bounded synthetic milestone exit, on this
 evidence and subject to §6's non-claims. Nothing else. If granted, the grant should be recorded here
 with its date and conditions, as `docs/PHASE3_33S_EXIT.md` and `docs/PHASE3_34S_EXIT.md` do.
+
+---
+
+## 8. The owner's grant (4 December 2026)
+
+**The project owner granted the bounded Phase 3.5-S synthetic exit on 4 December 2026**, under
+**D-26** (solo governance: no independent human review), on this record and **conditional on
+confirming that the required CI checks passed at `ae8dd95`, including the successful rerun**. That
+condition was **checked and holds** (§4): all four workflows green, 20 success and 1 skipped across
+21 check runs, with `phase3-observations` green 12/12 on attempt 2.
+
+**Milestone 3.5-S is REACHED.** What that means, and only that:
+
+| Preserved by the grant | |
+|---|---|
+| **Every §6 non-claim** | All of them stand, unaltered, as part of the grant — including **official exit criterion 9 UNMET** (no load test exists, AD-8 §6.2's 20/s sustained and 100 burst envelope has never been driven, the observed rate was about 2 events/s, **AD-8 §6.2.1's escalation untouched, E-4 and E-9 open**), **no capacity evidence**, **no real network fault**, displayed context captured **only while a dashboard is open**, **N-4 only partly met**, first snapshot on **9 samples**, and **single host, single machine — not production numbers** |
+| **The disclosed §5 amendment to §6 requirement 5** | 3.5-S2's one **additive** migration and the owner's `GRANT INSERT` on `ContextClaim` are **authorized and disclosed**; **no other privilege or schema change** is covered, and **the same privilege gap stays open for 3.4-S's P-2 and P-4 tables** |
+| **Synthetic-only operation** | No provider, credential, transport, egress, DNS, TLS or internet route. Private development environment only (D-16). **No real observed data is admitted** |
+| **D-24 defaults unchanged** | The generator and `GET /v1/latest` remain the service default; `CONTEXT_CLAIMS` and `OBSERVATIONS_ROUTE_STATUS` are **both off by default** and were set only in a disposable stack's env file; `VITE_T6_PROBE` is harness-only, so **no timing path exists in a default build**; `ppoProjected` **disabled**; the OpenAPI files **DRAFT** (`docs/PHASE2_API_CONTRACT.md` v0.4 normative) |
+| **All four capability gates CLOSED** | D-18 unchanged. This exit **passes no gate and lowers no exit criterion** |
+| **Still open and unchanged** | **E-1 to E-14**, **B-4**, **AD10-D8** (TLS), **AD-12 §3.3** load modes, **AD5-Q6**, the unresolved independent reviews of five approved documents, and **AD-9 §4.3's other reading of O-10**, which stays **PROPOSED** and is not adopted. **Manual observations remain DISABLED under D-26, a waiver is never independent confirmation, and `confirmed: false` is not implemented** |
+| **No merge, no PR, no deployment** | The work stays on `feature/phase3-target-b`; **`main` is still at the Phase 2 state** |
+
+## 9. Milestone 3.6 is NOT authorized
+
+The grant covers **3.5-S and nothing after it**. **3.6, 3.7, 3.5-L, 3.3-L and 3.4-L remain not
+started and not authorized.** The minimum prerequisites for a **3.6-S** start, from
+`docs/PHASE3_SCOPE.md` §7.1's dependency column and the start rules in §2.3, §6 and §7, are:
+
+| # | Prerequisite for 3.6-S |
+|---|---|
+| 1 | **3.4-S reached** — satisfied (`docs/PHASE3_34S_EXIT.md`). 3.6 depends on 3.4-S, **not** on 3.5-S |
+| 2 | **AD-12 approved for 3.6's content.** AD-12 **v0.4 Part A** and **Part B** are approved documents, but **§3.3's load modes stay deferred**; any 3.6 work that depends on them needs that deferral closed first |
+| 3 | **An approved AD-1 component view for 3.6's components** (D-22, F-1): the §4 placement is confirmed, but **the final AD-1 is a wave-4 deliverable and is not written** (AD-1 Part 2 §13) |
+| 4 | **A bounded owner authorization of its own**, in the form every slice so far has needed (D-24, 3.3-A, 3.3-S, 3.2-S1, 3.4-S1 to 3.4-S4, 3.5-S, 3.5-S2), with scope, exclusions and acceptance criteria recorded **before any code** |
+| 5 | **No automatic knowledge write**, by 3.6-S's own exit wording: the review flow must work end to end on **synthetic items only**. Knowledge-layer writes are **Gate 2**, each source's ingestion is **Gate 3**, and **both gates are CLOSED** |
+| 6 | **ScrapeGraphAI stays unapproved** unless and until the owner approves it; it is evaluated in 3.6 *if approved*, and it is **not approved** |
+
+**Not prerequisites for 3.6-S, and not closed by it:** criterion 9's load tests, Gate 1
+(`ppo_projected`), Gate 2, Gate 3, Gate 4, **B-4**, **AD10-D8** TLS, and the **P-10** independent
+reviews. **Phase 1 knowledge population is a Gate 2 requirement, not a 3.6-S one** — it remains
+deferred (`docs/STAGE1E_MEMORY.md`).
