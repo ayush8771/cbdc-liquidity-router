@@ -29,6 +29,10 @@ ARG VITE_AUTH_MODE=dev
 # Phase 3.5-S (AD8-Q9): the harness-only T6 render hook. Off by default, so no
 # timing path is in a normal build; only e2e/p3_t6_latency.py turns it on.
 ARG VITE_T6_PROBE=off
+# Phase 3.5-S2 (authorization section 9.1): displayed-context capture. Off by default, so a D-24
+# build sends no claim and the send path is minified away; only the capture harness turns it on.
+# It must match the backend's CONTEXT_CLAIMS, which decides whether the route exists at all.
+ARG VITE_CONTEXT_CLAIMS=off
 RUN npm run build
 
 # ---- test: `docker build --target test` ----

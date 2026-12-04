@@ -1,0 +1,9 @@
+PASS stage 2: the real infra/scripts/db-roles.sql applied, placeholders substituted as the applier does
+PASS requirement 7: cbdc_app can INSERT into ContextClaim (the GRANT works): INSERT 0 1
+PASS requirement 7: a second claim for the same record is refused by the P-6 unique constraint (this is the 409): psql:<stdin>:1: ERROR:  duplicate key value violates unique constraint "ContextClaim_requestKind_recordId_key"
+PASS AD11-D13: cbdc_app is REFUSED SELECT on ContextClaim (append-only, enforced by the database): psql:<stdin>:1: ERROR:  permission denied for table ContextClaim
+PASS AD11-D13: cbdc_app is REFUSED UPDATE on ContextClaim (append-only, enforced by the database): psql:<stdin>:1: ERROR:  permission denied for table ContextClaim
+PASS AD11-D13: cbdc_app is REFUSED DELETE on ContextClaim (append-only, enforced by the database): psql:<stdin>:1: ERROR:  permission denied for table ContextClaim
+PASS stage 4: the backend came up healthy as cbdc_app, with CONTEXT_CLAIMS=on and OBSERVATIONS_ROUTE_STATUS=on: migrate is a separate, already-completed service, so no DDL is needed at start-up
+PASS requirements 6 and 8: the browser capture test passed against the cbdc_app-backed server: e2e/p3/contextClaim.spec.ts @t9
+RESULT: 8 passed, 0 failed

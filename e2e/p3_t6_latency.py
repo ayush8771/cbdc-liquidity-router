@@ -7,10 +7,16 @@ e2e/p3/t6Latency.spec.ts against it, and always removes the stack.
 
   python e2e/p3_t6_latency.py [--soak-seconds 300] [--root DIR] [--keep]
 
-What it measures: T5 (a stream message decoded in the browser) to T6 (the commit that showed it),
-on the browser's monotonic clock, against AD-8 section 3.2's p95 <= 250 ms. It does NOT measure the
-section 3.1 T1-to-T6 end-to-end figure; e2e/p3_stream_probe.py measures emitted_at-to-arrival, and
-the two are reported separately. The report is printed and written to <root>/t6-output/t6-latency.json.
+What it measures, in two tests against one stack:
+  @t6           section 3.2's T5-to-T6 segment, and section 3.1's T1-to-T6 end to end. T1 is
+                `retrieved_at` and T6 the paint, paired through section 2.4's correlated marker
+                (`server_time`) on the single host of F-6, so section 3.1 is MEASURED, not bounded.
+                The older composed lower bound is reported beside it and never merged with it.
+  @t6reconnect  section 3.4's reconnect-to-render and first-snapshot figures, over --reconnects real
+                backend restarts. The interval starts where AD-8 starts it -- the backend reachable
+                through the edge proxy, polled at 50 ms on the published port.
+
+Reports are printed and written to <root>/t6-output/t6-latency.json and t6-reconnect.json.
 Exit status: 0 when the measurement passed its budget, 1 otherwise, 2 on unusable arguments.
 """
 from __future__ import annotations
@@ -32,6 +38,8 @@ WEB_ARGS = ["VITE_OBSERVATIONS=on", "VITE_T6_PROBE=on"]
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--soak-seconds", type=int, default=300)
+    ap.add_argument("--reconnects", type=int, default=8, help="real backend restarts for the section 3.4 figures")
+    ap.add_argument("--only", choices=("soak", "reconnect"), help="run just one of the two tests")
     ap.add_argument("--root", type=Path, default=p3.default_root())
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args(argv)
@@ -39,7 +47,8 @@ def main(argv=None) -> int:
         print("--soak-seconds is at least 10", file=sys.stderr)
         return 2
 
-    out_dir = args.root / "t6-output"
+    out_dir = args.root / "t6-output"       # Playwright's own outputDir; it is cleared each run
+    report_dir = args.root / "t6-reports"   # ours, so phase 2 cannot delete phase 1's report
     try:
         state = p3.up(args.root, None, False, 0, True, WEB_ARGS)
     except p3.HarnessError as e:
@@ -53,22 +62,39 @@ def main(argv=None) -> int:
             E2E_STACK_PROJECT=state["project"],
             E2E_STACK_ROOT=str(args.root),
             E2E_SOAK_SECONDS=str(args.soak_seconds),
+            E2E_RECONNECTS=str(args.reconnects),
             E2E_OUTPUT_DIR=str(out_dir),
+            E2E_REPORT_DIR=str(report_dir),
             E2E_PYTHON=sys.executable,
             E2E_P3_STACK=str(REPO / "infra" / "scripts" / "p3_stack.py"),
         )
         npx = shutil.which("npx") or "npx"
-        print(f"\n===== T6 latency (project {state['project']}, port {state['port']}, soak {args.soak_seconds}s)", flush=True)
-        rc = subprocess.run(
-            [npx, "playwright", "test", "-c", "playwright.p3.config.ts", "t6Latency.spec.ts", "--grep", "@t6"],
-            cwd=REPO / "e2e",
-            env=env,
-        ).returncode
-        report = out_dir / "t6-latency.json"
-        if report.is_file():
-            print(f"\n{report.read_text(encoding='utf-8')}\nreport: {report}")
-        else:
-            print("\nno report was written: the measurement did not complete", file=sys.stderr)
+        # Each tag is its own Playwright run: the reconnect test restarts the backend, and a soak
+        # sharing that stack would have its own stream dropped under it.
+        # "@t6 " with the trailing space, because --grep is a regex and a bare "@t6" also
+        # matches "@t6reconnect": the reconnect test would then run in both phases.
+        phases = [("soak", "@t6 ", "t6-latency.json"), ("reconnect", "@t6reconnect", "t6-reconnect.json")]
+        if args.only:
+            phases = [ph for ph in phases if ph[0] == args.only]
+        rc = 0
+        for name, tag, filename in phases:
+            print("")
+            print(f"===== T6 {name} (project {state['project']}, port {state['port']}, "
+                  f"soak {args.soak_seconds}s, reconnects {args.reconnects})", flush=True)
+            step = subprocess.run(
+                [npx, "playwright", "test", "-c", "playwright.p3.config.ts", "t6Latency.spec.ts", "--grep", tag],
+                cwd=REPO / "e2e",
+                env=env,
+            ).returncode
+            report = report_dir / filename
+            if report.is_file():
+                print("")
+                print(report.read_text(encoding="utf-8"))
+                print(f"report: {report}")
+            else:
+                print(f"no {filename} was written: the {name} measurement did not complete", file=sys.stderr)
+                step = step or 1
+            rc = rc or step
         return 0 if rc == 0 else 1
     finally:
         if not args.keep:

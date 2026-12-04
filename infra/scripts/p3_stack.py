@@ -9,6 +9,7 @@ configuration, so acceptance checks can run against real containers without touc
   python infra/scripts/p3_stack.py down    --project NAME [--root DIR]   remove ONLY what that project created
   python infra/scripts/p3_stack.py run     [--root DIR] [--port N] [--keep]   up, smoke, then down (always, unless --keep)
   python infra/scripts/p3_stack.py fault   --project NAME --scenario S [--root DIR]   steer the fake ingestion (needs up --fault)
+  python infra/scripts/p3_stack.py restart --project NAME --service backend [--root DIR]   bounce ONE service, for reconnect timing
 
 `up --fault` and `run --fault` swap the ingestion process for the test-only fake (infra/compose.observations-test.yaml); the
 control interface is the container's own loopback, reached only through `docker compose exec`, so no control port is published.
@@ -266,6 +267,25 @@ def set_fault(state: dict, scenario: str) -> str:
     return out.stdout.strip()
 
 
+# The only services a timing harness may bounce. `backend` is the one AD-8 section 3.4 needs: dropping it
+# ends every SSE stream, which is the recoverable cause the real client must reconnect from. Postgres and
+# the web/edge proxy are deliberately NOT here -- bouncing them would measure something else.
+RESTARTABLE = ("backend",)
+
+
+def restart_service(state: dict, service: str) -> str:
+    """Restarts one allowed service and returns at once, WITHOUT waiting for health.
+
+    The caller measures the recovery itself: AD-8 section 3.4 starts the reconnect interval at "the backend is
+    reachable through the edge proxy", and wait_healthy() polls every 5 s -- the same order as the 5 000 ms
+    budget -- so waiting here would destroy the figure. The caller polls the published port instead.
+    """
+    if service not in RESTARTABLE:
+        raise HarnessError(f"refusing to restart {service!r}: only {', '.join(RESTARTABLE)} may be bounced")
+    run(compose_args(state) + ["restart", "-t", "5", service], env=compose_env(state), timeout=180)
+    return f"restarted {service}"
+
+
 def smoke(state: dict) -> int:
     return subprocess.run([sys.executable, str(SMOKE), "--base-url", f"http://{LOOPBACK}:{state['port']}",
                            "--tokens-file", str(Path(state["work"]) / "smoke-tokens.json")], cwd=REPO).returncode
@@ -304,12 +324,13 @@ def cleanup(state: dict, root: Path) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=["up", "smoke", "down", "run", "fault"])
+    ap.add_argument("command", choices=["up", "smoke", "down", "run", "fault", "restart"])
     ap.add_argument("--root", type=Path, default=default_root(), help="where disposable configuration lives (outside the checkout)")
     ap.add_argument("--project", help="the project to act on (smoke, down)")
     ap.add_argument("--port", type=int, help="host port for the web service on 127.0.0.1 (default: any free port)")
     ap.add_argument("--fault", action="store_true", help="up, run: use the test-only fake ingestion")
     ap.add_argument("--scenario", help="fault: the scenario to set (infra/testing/fault_ingestion/scenarios.py)")
+    ap.add_argument("--service", help=f"restart: the service to bounce ({', '.join(RESTARTABLE)})")
     ap.add_argument("--load-users", type=int, default=0, help="up, run: extra viewer users (for global stream-limit checks)")
     ap.add_argument("--no-observations", action="store_true", help="up, run: the plain Phase 2 stack, without the overlay (AD-6 T-1 baseline)")
     ap.add_argument("--keep", action="store_true", help="run: leave the stack up afterwards")
@@ -318,10 +339,13 @@ def main(argv=None) -> int:
         if args.command == "up":
             up(args.root, args.port, args.fault, args.load_users, not args.no_observations)
             return 0
-        if args.command in ("smoke", "down", "fault"):
+        if args.command in ("smoke", "down", "fault", "restart"):
             state = load_state(args.root, args.project)
             if args.command == "fault":
                 print(set_fault(state, args.scenario or ""))
+                return 0
+            if args.command == "restart":
+                print(restart_service(state, args.service or ""))
                 return 0
             if args.command == "smoke":
                 return 1 if smoke(state) else 0

@@ -10,32 +10,10 @@
 
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
-import { prismaErrorCode } from "../db/errors.js";
 import type { ContextClaim, ContextClaimStore, OwnedRecord, RequestKind } from "./port.js";
 
+/** The P-6 constraint, named here because the migration and the harness both refer to it. */
 export const CONTEXT_CLAIM_UNIQUE_INDEX = "ContextClaim_requestKind_recordId_key";
-
-/**
- * True only for a P2002 on ContextClaim's (requestKind, recordId) constraint.
- * Prisma reports the model in meta.modelName and the constraint in meta.target,
- * either as the field list or as the index name depending on the engine.
- * Without both pieces of evidence the error is not treated as the duplicate:
- * any other P2002 is a real fault and must surface as a 500.
- */
-export function isClaimConflict(error: unknown): boolean {
-  if (prismaErrorCode(error) !== "P2002") return false;
-  const meta = (error as { meta?: unknown }).meta;
-  if (typeof meta !== "object" || meta === null) return false;
-  const { modelName, target } = meta as { modelName?: unknown; target?: unknown };
-  if (modelName !== undefined && modelName !== "ContextClaim") return false;
-  if (Array.isArray(target)) {
-    // `modelName` is not required here: createMany reports the constraint
-    // without it on some engines, and the check above has already rejected any
-    // other model. No other model carries this exact field pair.
-    return target.length === 2 && target.includes("requestKind") && target.includes("recordId");
-  }
-  return target === CONTEXT_CLAIM_UNIQUE_INDEX;
-}
 
 export function createPrismaContextClaimStore(prisma: PrismaClient): ContextClaimStore {
   return {
@@ -51,25 +29,28 @@ export function createPrismaContextClaimStore(prisma: PrismaClient): ContextClai
     },
 
     async insert(claim: ContextClaim): Promise<boolean> {
-      try {
-        await prisma.contextClaim.createMany({
-          data: {
-            id: randomUUID(),
-            requestKind: claim.requestKind,
-            recordId: claim.recordId,
-            capturedAt: claim.capturedAt,
-            userId: claim.userId,
-            // The server does not correct or enrich the claim from its own
-            // state (AD-7 §8 "Trust"); trustLevel and receivedAt are the
-            // column defaults, both set by the server, never by the client.
-            items: claim.items as unknown as object,
-          },
-        });
-        return true;
-      } catch (error) {
-        if (isClaimConflict(error)) return false;
-        throw error;
-      }
+      // `skipDuplicates` and the returned count, NOT a caught error. The duplicate is a normal
+      // outcome here (AD-7 §8's non-blocking 4), and deciding it from Prisma's error metadata was
+      // wrong: `createMany` does not report P2002 in the shape `create` does, so a real duplicate
+      // surfaced as a 500 instead of the 409. ON CONFLICT DO NOTHING makes the answer a number.
+      //
+      // The only unique constraints on the table are the primary key and the P-6 index, and `id`
+      // is a fresh randomUUID, so `count === 0` can only be the P-6 duplicate.
+      const { count } = await prisma.contextClaim.createMany({
+        data: {
+          id: randomUUID(),
+          requestKind: claim.requestKind,
+          recordId: claim.recordId,
+          capturedAt: claim.capturedAt,
+          userId: claim.userId,
+          // The server does not correct or enrich the claim from its own state
+          // (AD-7 §8 "Trust"); trustLevel and receivedAt are the column
+          // defaults, both set by the server, never by the client.
+          items: claim.items as unknown as object,
+        },
+        skipDuplicates: true,
+      });
+      return count === 1;
     },
   };
 }

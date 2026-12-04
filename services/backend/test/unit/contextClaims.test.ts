@@ -14,7 +14,7 @@ import {
   type OwnedRecord,
   type RequestKind,
 } from "../../src/contextClaims/port.js";
-import { isClaimConflict } from "../../src/contextClaims/store.js";
+import { createPrismaContextClaimStore } from "../../src/contextClaims/store.js";
 import { validateClaim } from "../../src/contextClaims/validate.js";
 import { newToken, sha256Hex } from "../helpers/devTokens.js";
 import { silentLogger } from "../helpers/server.js";
@@ -53,8 +53,13 @@ interface Fake extends ContextClaimStore {
 function fakeStore(options: { record?: OwnedRecord | undefined; conflict?: boolean; throws?: boolean } = {}): Fake {
   const stored: ContextClaim[] = [];
   const reads: Array<[RequestKind, string]> = [];
+  // The default record must be INSIDE AD-7 §8.1 step 6's five-minute window, so it is relative to
+  // now. It used to be the fixed instant 2026-12-04T09:00:00Z, which made every test that relies on
+  // the default pass only during the five minutes after that timestamp and return 422 at any other
+  // time of day -- a clock-dependent suite, not a test of the check. A test that wants a record
+  // outside the window passes its own.
   const record =
-    "record" in options ? options.record : { id: RECORD, createdById: OWNER, createdAt: new Date("2026-12-04T09:00:00.000Z") };
+    "record" in options ? options.record : { id: RECORD, createdById: OWNER, createdAt: new Date(Date.now() - 1000) };
   return {
     stored,
     reads,
@@ -426,21 +431,62 @@ describe("AD-10: the existing guards cover this path unchanged", () => {
 
 // ------------------------------------------------- the P-6 constraint
 
-describe("AD-11 P-6: the duplicate is recognised only from its own constraint", () => {
-  it("accepts the (requestKind, recordId) violation, by field list or by index name", () => {
-    assert.equal(isClaimConflict({ code: "P2002", meta: { modelName: "ContextClaim", target: ["requestKind", "recordId"] } }), true);
-    assert.equal(isClaimConflict({ code: "P2002", meta: { target: "ContextClaim_requestKind_recordId_key" } }), true);
-    // createMany (the INSERT-only path, db-roles.sql) reports the field list
-    // without a modelName on some engines: still the duplicate, still a 409.
-    assert.equal(isClaimConflict({ code: "P2002", meta: { target: ["requestKind", "recordId"] } }), true);
+describe("AD-11 P-6: the duplicate is decided by the insert's own count, not by an error shape", () => {
+  // This was a real defect, found by e2e/p3_context_claim_role.py against a live stack: with
+  // INSERT-only privileges the store must use `createMany`, and `createMany` does not report the
+  // unique violation in the P2002 shape `create` does -- so sniffing the error metadata turned a
+  // genuine duplicate into a 500 instead of the 409. The store now asks the database and reads the
+  // count, so there is no error shape to get wrong.
+  const claim = {
+    requestKind: "transaction" as const,
+    recordId: RECORD,
+    capturedAt: new Date("2026-12-04T09:00:00.000Z"),
+    userId: OWNER,
+    items: [{ event_id: EVENT, subject: "GBR->PHL", label: "SIMULATED", freshness: "fresh" as const, age_ms: 1200 }],
+  };
+
+  /** A Prisma double that records the call and returns the count it was given. */
+  function store(count: number) {
+    const calls: Record<string, unknown>[] = [];
+    const prisma = {
+      contextClaim: {
+        createMany: async (args: Record<string, unknown>) => {
+          calls.push(args);
+          return { count };
+        },
+      },
+    } as unknown as Parameters<typeof createPrismaContextClaimStore>[0];
+    return { store: createPrismaContextClaimStore(prisma), calls };
+  }
+
+  it("reports a stored claim when one row was inserted", async () => {
+    const { store: s, calls } = store(1);
+    assert.equal(await s.insert(claim), true);
+    assert.equal(calls.length, 1);
+    // ON CONFLICT DO NOTHING is what makes the count meaningful.
+    assert.equal((calls[0] as { skipDuplicates?: boolean }).skipDuplicates, true);
   });
 
-  it("rejects any other P2002, so an unrelated conflict is never reported as a duplicate claim", () => {
-    assert.equal(isClaimConflict({ code: "P2002", meta: { modelName: "Explanation", target: ["routingDecisionId"] } }), false);
-    assert.equal(isClaimConflict({ code: "P2002", meta: { modelName: "ContextClaim", target: ["recordId"] } }), false);
-    assert.equal(isClaimConflict({ code: "P2002" }), false);
-    assert.equal(isClaimConflict({ code: "P2003", meta: { target: "ContextClaim_requestKind_recordId_key" } }), false);
-    assert.equal(isClaimConflict(new Error("nope")), false);
+  it("reports the duplicate -- the 409 -- when no row was inserted", async () => {
+    const { store: s } = store(0);
+    assert.equal(await s.insert(claim), false);
+  });
+
+  it("never invents the server-set columns: trustLevel and receivedAt are left to their defaults", async () => {
+    const { store: s, calls } = store(1);
+    await s.insert(claim);
+    const data = (calls[0] as { data: Record<string, unknown> }).data;
+    assert.deepEqual(Object.keys(data).sort(), ["capturedAt", "id", "items", "recordId", "requestKind", "userId"]);
+    assert.equal(data.requestKind, "transaction");
+    assert.equal(data.recordId, RECORD);
+    assert.equal(data.userId, OWNER);
+  });
+
+  it("lets a real database fault surface, rather than reporting it as a duplicate", async () => {
+    const prisma = {
+      contextClaim: { createMany: async () => { throw new Error("connection reset"); } },
+    } as unknown as Parameters<typeof createPrismaContextClaimStore>[0];
+    await assert.rejects(createPrismaContextClaimStore(prisma).insert(claim), /connection reset/);
   });
 });
 
@@ -456,7 +502,9 @@ describe("AD-6 T-9: a context claim never changes routing", () => {
     const { createInferenceClient } = await import("../../src/inferenceClient/client.js");
     const { startServer } = await import("../helpers/server.js");
     const { engineRouteResponse, requestBody } = await import("../helpers/transactions.js");
-    const saved = { id: RECORD, createdAt: new Date("2026-12-04T09:00:00.000Z") };
+    // Relative to now, for the same reason as fakeStore's default: a fixed instant puts the record
+    // outside AD-7 §8.1 step 6's five-minute window at every other time of day.
+    const saved = { id: RECORD, createdAt: new Date(Date.now() - 1000) };
 
     async function run(mode: "recorded" | "absent" | "failing") {
       const engineRequests: unknown[] = [];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createRouteStatusStore, MAX_KEPT } from "../../src/features/routeStatus/store";
-import { recordT6Render, recordT6Sample, T6_ENABLED } from "../../src/features/observations/t6Probe";
+import { marksOf, recordT6Render, recordT6Sample, T6_ENABLED } from "../../src/features/observations/t6Probe";
 import type { RouteStatus } from "../../src/features/routeStatus/types";
 import { decodeMessage } from "../../src/features/observations/validate";
 
@@ -90,5 +90,41 @@ describe("the T6 hook (AD8-Q9)", () => {
     recordT6Sample(1, 10);
     recordT6Render(20);
     expect((window as Window & { __t6?: unknown }).__t6).toBeUndefined();
+  });
+});
+
+// The AD-8 §2.4 marks the latency harness measures from. The probe flag is off
+// in this suite, so this parse is checked directly: every figure in
+// e2e/p3_t6_latency.py's report is derived from it, and a silent null here
+// would turn a measurement into an empty sample set.
+describe("the T6 timing marks (AD-8 §2.2 T1, §2.4 server_time)", () => {
+  const full = JSON.stringify({
+    protocol_version: "1.1",
+    type: "update",
+    stream_seq: 3,
+    server_time: "2026-11-24T10:00:02.500Z",
+    value: { event: { timestamps: { retrieved_at: "2026-11-24T10:00:01.250Z" } } },
+  });
+
+  it("reads T1 from timestamps.retrieved_at and the marker from server_time", () => {
+    expect(marksOf(full)).toEqual({
+      t1Ms: Date.parse("2026-11-24T10:00:01.250Z"),
+      serverMs: Date.parse("2026-11-24T10:00:02.500Z"),
+    });
+  });
+
+  it("yields nulls rather than wrong numbers for anything it does not recognise", () => {
+    // A snapshot has no single `value`, so it contributes no T1 -- by design.
+    expect(marksOf(JSON.stringify({ server_time: "2026-11-24T10:00:00.000Z", values: [] }))).toEqual({
+      t1Ms: null,
+      serverMs: Date.parse("2026-11-24T10:00:00.000Z"),
+    });
+    expect(marksOf("not json")).toEqual({ t1Ms: null, serverMs: null });
+    expect(marksOf("{}")).toEqual({ t1Ms: null, serverMs: null });
+    // A non-string or unparsable timestamp is never coerced.
+    expect(marksOf(JSON.stringify({ server_time: 12345, value: { event: { timestamps: { retrieved_at: "nope" } } } }))).toEqual({
+      t1Ms: null,
+      serverMs: null,
+    });
   });
 });

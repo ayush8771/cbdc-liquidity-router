@@ -340,7 +340,10 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
           // only when the harness flag is on. A no-op otherwise.
           // An update carries exactly one value, so its age is this message's own
           // age; a snapshot carries four with different ages and gets none.
-          recordT6Sample(decoded.seq, t, decoded.kind === "update" ? decoded.value.ageMs : null);
+          // `event.data` is the raw text: the probe parses AD-8's T1 and
+          // `server_time` out of it, and only with the harness flag on, so no
+          // timing field enters the decoded value's type.
+          recordT6Sample(decoded.seq, t, decoded.kind === "update" ? decoded.value.ageMs : null, event.data);
           if (gen !== generation) return;
         }
         if (overflow) return protocolFault("a data payload exceeded 64 KiB or the parser buffer exceeded 128 KiB");
