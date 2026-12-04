@@ -59,10 +59,10 @@ added together, and no figure here is presented as an end-to-end T1-to-T6 number
 
 ### 2.1 Test counts, on this machine
 
-Commit ****, branch . CI on that commit: **17 success, 3 skipped,
-0 failures** across , ,  and  — A-11's
-CI condition, on this commit, for the workflows that run on a push. The manual 
-workflow is **not** among them and has never been dispatched.
+Commit **`597eed9`**, branch `feature/phase3-target-b`. CI on that commit: **17 success, 3
+skipped, 0 failures** across `tests`, `phase2-docker`, `phase3-oidc-smoke` and
+`phase3-observations` — A-11's CI condition, on this commit, for the workflows that run on a
+push. The manual `phase3-load` workflow is **not** among them and **has never been dispatched**.
 
 | Suite | Command | Result |
 |---|---|---|
