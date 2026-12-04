@@ -1,65 +1,50 @@
 name: phase3-load
 
-# Phase 3.7-S slice S2: the synthetic load and soak run (AD-8 §6.2, §9 N-1, N-2, N-3, N-13;
-# official exit criterion 9). Owner decisions of 4 December 2026:
+# Phase 3.7-S slice S2 and S4: the synthetic load and soak run (AD-8 §6.2, §9 N-1, N-2, N-3,
+# N-13; official exit criterion 9) and AD-8 §8.3's recovery drills R-1 to R-7 (N-10).
 #
-#   Q-2  the synthetic 20 events/s sustained and 100 events/s burst load modes are authorized
-#        for Phase 3.7-S only. `peak_b` (200/s) is NOT authorized and the ingestion process
-#        refuses it by name.
-#   Q-8  this is its OWN, MANUALLY TRIGGERED workflow, not part of `tests`, so a 300-second
-#        soak can never slow the ordinary suite — and it is REQUIRED BEFORE A 3.7-S EXIT.
+# Owner decisions of 4 December 2026:
+#   Q-2  the synthetic 20 events/s sustained and 100 events/s burst load modes are authorized for
+#        Phase 3.7-S only. `peak_b` (200/s) is NOT authorized and the ingestion process refuses it
+#        by name.
+#   Q-5  the backup and restore drill R-5 uses a PostgreSQL-consistent dump and restore, not a
+#        live volume copy, run as the superuser the database container already has. It creates no
+#        role and changes no privilege: AD-11 Part A is untouched.
+#   Q-8  this is its OWN, MANUALLY TRIGGERED workflow, not part of `tests`, so a 300-second soak
+#        and a database-destroying drill can never slow or break the ordinary suite — and it is
+#        REQUIRED BEFORE A 3.7-S EXIT.
 #
-# `workflow_dispatch` only. There is no push or pull_request trigger, deliberately: a soak on
-# every push would cost 10 minutes a commit and would still not be the recorded evidence, which
-# has to name its window, rate, host and commit (AD-8 §9 "Reporting rules"). E-11 — the other
-# workflows' push restrictions — is untouched by this file.
+# `workflow_dispatch` only, with NO inputs: the windows are the ones AD-8 names — a 300 s
+# sustained soak (N-1's minimum) and a 10 s burst (§6.2's "for up to 10 s") — so a run cannot
+# quietly produce a figure for some other envelope. A different window is a local run of
+# e2e/p3_load.py, which takes the arguments. There is no push or pull_request trigger
+# deliberately: a soak on every push would cost ten minutes a commit and still not be the
+# recorded evidence, which has to name its window, rate, host and commit (AD-8 §9's reporting
+# rules). E-11 — the other workflows' push restrictions — is untouched by this file.
 #
-# Disposable and loopback only, like every other Phase 3 harness: e2e/p3_load.py builds one
-# stack under a fresh project name with generated secrets outside the checkout, publishes only
-# the web port on 127.0.0.1, and removes the stack and its volumes afterwards. Nothing is
-# pushed, deployed, cached or published, no gate is touched, and no GitHub secret is used.
+# Disposable and loopback only, like every other Phase 3 harness: the drivers build each stack
+# under a fresh project name with generated secrets outside the checkout, publish only the web
+# port on 127.0.0.1, and remove the stack and its volumes afterwards. Nothing is pushed,
+# deployed, cached or published, no gate is touched, and no GitHub secret is used.
 #
-# Every figure it produces is from a SINGLE HOST WITH NO COMPETING LOAD and is not a production
-# number, and every input is synthetic: "streaming pipeline exercised with synthetic events
-# only; no live source integrated" (scope §6, D-17, N-12).
+# Every figure is from a SINGLE HOST WITH NO COMPETING LOAD and is not a production number, and
+# every input is synthetic: "streaming pipeline exercised with synthetic events only; no live
+# source integrated" (scope §6, D-17, N-12).
 
 on:
   workflow_dispatch:
-    inputs:
-      seconds:
-        description: "Sustained soak window in seconds (AD-8 N-1 needs at least 300)"
-        required: false
-        default: "300"
-      burst_seconds:
-        description: "peak_a burst window in seconds (AD-8 §6.2 authorizes up to 10)"
-        required: false
-        default: "10"
-      streams:
-        description: "SSE consumers during the soak (the per-user limit is 3)"
-        required: false
-        default: "3"
-      drills:
-        description: "AD-8 §8.3 drills to run, comma-separated; leave empty for R-1 to R-6 (R-7 runs after each)"
-        required: false
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: phase3-load-${{ github.ref }}
+  group: phase3-load
   cancel-in-progress: false
 
 jobs:
   load:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # The dispatch inputs are read ONCE here, at the job boundary, and the steps below use the
-    # environment. One less expression inside a shell line, and the values are quoted once.
-    env:
-      SOAK_SECONDS: ${{ inputs.seconds }}
-      BURST_SECONDS: ${{ inputs.burst_seconds }}
-      STREAMS: ${{ inputs.streams }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,23 +77,22 @@ jobs:
           cd infra/scripts
           CBDC_REQUIRE_DOCKER=1 python3 -m pytest tests/test_compose_observations.py -q
 
-      - name: Sustained soak, 20 events/s (N-1, N-2, N-13)
+      - name: Sustained soak, 20 events/s over 300 s (N-1, N-2, N-13)
         timeout-minutes: 30
         run: |
           set -euo pipefail
-          python3 e2e/p3_load.py --mode sustained \
-            --seconds "$SOAK_SECONDS" \
-            --streams "$STREAMS" \
+          python3 e2e/p3_load.py --mode sustained --seconds 300 --streams 3 \
             --root "$RUNNER_TEMP/cbdc-load" \
             --out "$RUNNER_TEMP/cbdc-load/report-sustained.json"
 
-      - name: Burst, 100 events/s (N-3)
+      # It may fail here and still be worth running: the first local run reached 77 of AD-8's 100
+      # events/s, which is a producer capacity finding (docs/PHASE3_37S_PROGRESS.md §2.2a). The
+      # step is not allowed to be skipped or ignored, so the finding stays visible.
+      - name: Burst, 100 events/s for 10 s (N-3)
         timeout-minutes: 20
         run: |
           set -euo pipefail
-          python3 e2e/p3_load.py --mode peak_a \
-            --seconds "$BURST_SECONDS" \
-            --streams "$STREAMS" \
+          python3 e2e/p3_load.py --mode peak_a --seconds 10 --streams 3 \
             --root "$RUNNER_TEMP/cbdc-load" \
             --out "$RUNNER_TEMP/cbdc-load/report-peak-a.json"
 
@@ -133,23 +117,18 @@ jobs:
       - name: Tear down any stack left behind
         if: always()
         run: |
-          for p in $(docker compose ls --all --format json 2>/dev/null | python3 -c "import json,sys;print(' '.join(e['Name'] for e in json.load(sys.stdin) if e['Name'].startswith('cbdc-p3s-')))" 2>/dev/null || true); do
+          projects="$(docker compose ls --all --format json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(e["Name"] for e in json.load(sys.stdin) if e["Name"].startswith("cbdc-p3s-")))' || true)"
+          for p in $projects; do
             docker compose -p "$p" down --volumes --remove-orphans || true
           done
           rm -rf "$RUNNER_TEMP/cbdc-load" || true
 
-  # AD-8 §8.3's recovery drills (Phase 3.7-S slice S4; criteria A-6, N-10). No drill had ever been
-  # run in this project. They are here rather than in `tests` for the same reason as the soak: a
-  # single run takes minutes, destroys and restores a database, and its value is the recorded
-  # evidence, not a gate on every commit.
-  #
-  # R-5 uses a PostgreSQL-consistent dump and restore as the container's own superuser (owner
-  # decision Q-5). It creates no role and changes no privilege: AD-11 Part A is untouched.
+  # AD-8 §8.3's recovery drills. No drill had ever been run in this project before 4 December
+  # 2026; they are here rather than in `tests` for the same reason as the soak, and because R-5
+  # destroys and restores a database.
   drills:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      ONLY_DRILLS: ${{ inputs.drills }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -169,15 +148,11 @@ jobs:
           cd infra/scripts
           python3 -m pytest tests/test_db_backup.py tests/test_p3_drills.py tests/test_p3_stack.py -q
 
-      - name: Run the drills (R-1 to R-6, with R-7 after each)
+      - name: Run the drills, R-1 to R-6 with R-7 after each
         timeout-minutes: 45
         run: |
           set -euo pipefail
-          # ONLY_DRILLS comes from the job's env, so no expression sits inside this shell line.
-          # A deliberate word split below: either no argument at all, or exactly two.
-          args=""
-          if [ -n "${ONLY_DRILLS:-}" ]; then args="--only $ONLY_DRILLS"; fi
-          python3 e2e/p3_drills.py $args \
+          python3 e2e/p3_drills.py \
             --root "$RUNNER_TEMP/cbdc-drills" \
             --out "$RUNNER_TEMP/cbdc-drills/report-drills.json"
 
@@ -185,7 +160,7 @@ jobs:
         if: always()
         run: |
           f="$RUNNER_TEMP/cbdc-drills/report-drills.json"
-          [ -f "$f" ] && cat "$f" || echo "no drill report was written"
+          if [ -f "$f" ]; then cat "$f"; else echo "no drill report was written"; fi
 
       - name: Upload the drill report as evidence
         if: always()
@@ -198,13 +173,8 @@ jobs:
       - name: Tear down any stack left behind
         if: always()
         run: |
-          for p in $(docker compose ls --all --format json 2>/dev/null | python3 -c "import json,sys;print(' '.join(e['Name'] for e in json.load(sys.stdin) if e['Name'].startswith('cbdc-p3s-')))" 2>/dev/null || true); do
+          projects="$(docker compose ls --all --format json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(e["Name"] for e in json.load(sys.stdin) if e["Name"].startswith("cbdc-p3s-")))' || true)"
+          for p in $projects; do
             docker compose -p "$p" down --volumes --remove-orphans || true
           done
           rm -rf "$RUNNER_TEMP/cbdc-drills" || true
-
-        run: |
-          for p in $(docker compose ls --all --format json 2>/dev/null | python3 -c "import json,sys;print(' '.join(e['Name'] for e in json.load(sys.stdin) if e['Name'].startswith('cbdc-p3s-')))" 2>/dev/null || true); do
-            docker compose -p "$p" down --volumes --remove-orphans || true
-          done
-          rm -rf "$RUNNER_TEMP/cbdc-load" || true
