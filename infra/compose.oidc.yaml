@@ -100,6 +100,12 @@ services:
       # The provider is plain HTTP on the private network: there is no TLS on the loopback pilot
       # (AD10-D8 unapproved), so this must be stated explicitly or the backend refuses to start.
       OIDC_ALLOW_INSECURE_ISSUER: "true"
+      # Phase 3.7-S (S5): the review queue, EMPTY by default, so this overlay mounts none of the
+      # three /api/rt/v1/review/* routes unless a harness asks for them. It is set only by the
+      # run that closes 3.6-S's L-4 — the review routes on the OIDC session-cookie path — and the
+      # reviewer's authority still comes from the seeded `User` row, never from an IdP claim
+      # (owner decision Q-6; D-27 R8).
+      REVIEW_QUEUE: ${REVIEW_QUEUE-}
     secrets: [database_url_app, oidc_client_secret]
     depends_on:
       keycloak:

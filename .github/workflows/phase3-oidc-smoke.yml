@@ -41,6 +41,10 @@ jobs:
     timeout-minutes: 45
     env:
       WEB_HOST_PORT: "18080"
+      # Phase 3.7-S (S5): the review routes are mounted on this stack so the OIDC
+      # session-cookie path can be exercised, which is 3.6-S limitation L-4. It stays off in
+      # every other stack and in every default build.
+      REVIEW_QUEUE: "on"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,7 +152,7 @@ jobs:
           [ "$fail" = "0" ] && echo "no secret value appears in docker inspect"
           exit "$fail"
 
-      - name: Seed the two User rows
+      - name: Seed the three User rows
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -197,6 +201,18 @@ jobs:
             --user-id u-analyst-1 \
             --skip-user-setup \
             --settle-seconds 75
+
+      # Phase 3.7-S slice S5: 3.6-S limitation L-4 — "the OIDC review-session path is untested" —
+      # was recorded as a Phase 3.7 obligation. This closes it. The cookie path is where the
+      # Origin and CSRF controls of contract v0.5 §4 are actually live, so each is exercised with
+      # its negative control, together with D-2's refusal of the reviewer at intake and the P-10
+      # opaque reference. --skip-user-setup is NOT passed: this harness creates its own two realm
+      # users, which carry no realm role, no group and no claim of authority (Q-6).
+      - name: The review routes on the OIDC session-cookie path (S5; closes 3.6-S L-4)
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          python3 infra/testing/oidc_smoke/run_review_checks.py             --origin "http://localhost:$WEB_HOST_PORT"             --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password"             --reviewer-id u-reviewer-1             --submitter-id u-analyst-1
 
       - name: Service logs on failure
         if: failure()
