@@ -262,6 +262,13 @@ def verdicts(mode: str, result: dict) -> list:
     # so a shortfall is a real capacity finding and is reported as a failure, not smoothed.
     out.append((f"producer reached {target} events/s", rate >= 0.85 * target,
                 f"{rate:.2f} events/s over {window:.0f} s ({emitted:.0f} events)"))
+    if mode == "peak_a":
+        # N-3 also requires recovery "within 10 s of the burst's end". A mode is fixed for the
+        # life of a stack, so this run cannot see the transition back to the sustained rate: it
+        # is reported as NOT MEASURED rather than inferred from two separate runs.
+        out.append(("N-3's recovery-after-the-burst half is measured", False,
+                    "NOT MEASURED: a load mode is fixed per run, so this driver never observes "
+                    "the transition out of the burst"))
 
     latency = result["latency_ms"]
     if latency:
@@ -272,8 +279,16 @@ def verdicts(mode: str, result: dict) -> list:
             else:
                 out.append((f"arrival latency {name} <= {budget} ms", latency[name] <= budget,
                             f"{name} {latency[name]} ms over {latency['samples']} frames"))
-        out.append(("at least 500 delivered frames in the window (N-1's sample size)",
-                    latency["samples"] >= 500, f"{latency['samples']} update frames"))
+        # N-1's sample size is a SUSTAINED criterion: a 10-second burst cannot deliver 500
+        # frames through a path that polls every 500 ms, and asserting it there would be a
+        # failure of the assertion, not of the system.
+        if mode == "sustained":
+            out.append(("at least 500 delivered frames in the window (N-1's sample size)",
+                        latency["samples"] >= 500, f"{latency['samples']} update frames"))
+        else:
+            out.append((f"N-3: §3.1's budgets held throughout the burst ({latency['samples']} frames)",
+                        latency["p95"] <= BUDGET_MS["p95"] and latency["max"] <= BUDGET_MS["ceiling"],
+                        f"p95 {latency['p95']} ms, max {latency['max']} ms"))
     else:
         out.append(("update frames were delivered", False, "no update frame arrived"))
 
