@@ -176,6 +176,16 @@ preference**. It is blocked, and the block is in the approved documents themselv
 | AD-6 §6.1's detail (what a context record holds) | Marked **Proposed**, not approved |
 | The T-9 test itself — identical engine requests, responses and `decision_id` with the claim present, absent or failing | Its "absent" half holds today; the other halves need the capture to exist |
 
+**DECIDED, 4 December 2026 — the owner authorized the bounded 3.5-S2 slice**, including the AD-11
+P-6 storage migration and the AD-7 §8 context endpoint, on the two standing conditions that the
+**AD-10 security controls and the existing database privileges are preserved**. The scope,
+authority, closed schema, check order and exit requirements are recorded in
+**`docs/PHASE3_35S2_AUTHORIZATION.md`**, and the implementation is on this branch. The second
+option below — carrying T-9 past 3.5-S as a disclosed departure — was **not** taken, so AD6-Q3's
+expiry is no longer open as a *capability*; what remains open is that **no browser sender is
+wired**, so displayed context is capturable but not yet captured (see that record's §8 and the
+3.5-S exit assessment). The original request is kept below for the record.
+
 **Decision requested, exactly:** authorize a **3.5-S-2 slice** for displayed context — AD-7 §8's
 endpoint, the AD-11 P-6 table **with its migration**, and AD-6 §6.1's proposed detail confirmed —
 **or** record an explicit amendment that T-9 and AD6-Q3's recording requirement are **carried past

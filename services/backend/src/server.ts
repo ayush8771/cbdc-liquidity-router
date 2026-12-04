@@ -4,6 +4,7 @@ import { createSessionAuth } from "./auth/session.js";
 import { ConfigError, isLoopbackHost, loadConfig, type Config } from "./config/config.js";
 import { createDatabaseProbe } from "./db/health.js";
 import { disconnectPrismaClient, getPrismaClient } from "./db/prisma.js";
+import { createPrismaContextClaimStore } from "./contextClaims/store.js";
 import { createPrismaComparisonStore } from "./db/comparisons.js";
 import { createPrismaDashboardRepository } from "./db/dashboard.js";
 import { createPrismaExplanationStore } from "./db/explanations.js";
@@ -92,6 +93,12 @@ const handoff =
 // The port is neutral; this module is the only place that joins the producer
 // middleware to the observation stream hub (AD-6 B-3). The hub addresses each
 // status to the submitting user's own 1.1 streams only.
+// Phase 3.5-S2 (AD-7 §8): only with CONTEXT_CLAIMS=on, and only with a
+// database to store the claim in. Off by default, so a D-24 default run
+// registers no context-claims route at all.
+const contextClaims =
+  config.contextClaims !== true || prisma === undefined ? undefined : createPrismaContextClaimStore(prisma);
+
 const routeStatusPort =
   config.observations?.routeStatus !== true || observations === undefined ? undefined : createRouteStatusPort();
 routeStatusPort?.subscribe((entry) => {
@@ -145,6 +152,7 @@ const server = createApp({
   comparisons,
   observationStreams: observations?.hub,
   routeStatusPort,
+  contextClaims,
 }).listen(PORT, HOST);
 
 server.once("listening", () => {

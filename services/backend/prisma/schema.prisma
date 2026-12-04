@@ -317,3 +317,33 @@ model ObservationHandoffCursor {
   instanceId String
   updatedAt  DateTime @default(now()) @db.Timestamptz(3)
 }
+
+/// AD-11 P-6 (AD-7 §8): browser-context claims — what the user's browser says
+/// it displayed when it submitted a P-1 record. Append-only, and at most one
+/// claim per record, enforced by the unique constraint below rather than by an
+/// application check alone, so two concurrent claims cannot both be stored.
+///
+/// Points TO a P-1 record and never the reverse (AD-6 §6.1). There is
+/// deliberately NO foreign key: a claim must never block, delay or cascade a
+/// routing record's write, and it is never read by any routing, mapper or
+/// inference-client module (AD-6 B-3). `recordId` is the persisted record id,
+/// never `X-Request-Id` (AD-7 §8.1's identifier rule).
+model ContextClaim {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// "transaction" or "comparison": selects which P-1 table recordId names.
+  requestKind String
+  recordId    String   @db.Uuid
+  /// The client's clock, informational only: never used for ordering,
+  /// freshness or authorization.
+  capturedAt  DateTime @db.Timestamptz(3)
+  /// The server's clock, and the authenticated submitter.
+  receivedAt  DateTime @default(now()) @db.Timestamptz(3)
+  userId      String
+  /// Fixed "browser_claim": a report from a browser is a claim, not proof.
+  trustLevel  String   @default("browser_claim")
+  /// AD-7 §8's closed item list: at most 50 entries, each with event_id,
+  /// subject, label, freshness and age_ms. Validated before the insert.
+  items       Json
+
+  @@unique([requestKind, recordId])
+}

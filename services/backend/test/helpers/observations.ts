@@ -223,7 +223,7 @@ export function sendJson(res: http.ServerResponse, status: number, body: unknown
 export async function openStream(
   url: string,
   token: string | undefined,
-  options: { method?: string; signal?: AbortSignal } = {},
+  options: { method?: string; signal?: AbortSignal; headers?: Record<string, string> } = {},
 ): Promise<{
   response: Response;
   messages: Array<{ event: string; data: Record<string, unknown> }>;
@@ -233,7 +233,7 @@ export async function openStream(
 }> {
   const controller = new AbortController();
   options.signal?.addEventListener("abort", () => controller.abort());
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...options.headers };
   if (token !== undefined) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(url, { method: options.method ?? "GET", headers, signal: controller.signal });
   const messages: Array<{ event: string; data: Record<string, unknown> }> = [];

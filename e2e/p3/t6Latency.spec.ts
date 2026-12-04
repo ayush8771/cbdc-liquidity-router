@@ -35,6 +35,12 @@ test("@t6 T5-to-T6 render latency stays inside the AD-8 §3.2 budget", async ({ 
   const page = await context.newPage();
   const watch = await watchBrowser(page, [analystToken()]);
   try {
+    // Without this the page stays on about:blank, so the sign-in field never
+    // exists and signIn()'s fill() waits for it with Playwright's default
+    // action timeout — which is unbounded — until the whole test times out and
+    // no report is written. watchBrowser is awaited above it because its CSP
+    // listener must be installed before the first navigation.
+    await page.goto("/");
     await signIn(page, analystToken());
     await expect(page.getByTestId("observation-panel")).toBeVisible();
     // The probe must be in this build, or the measurement would silently be empty.

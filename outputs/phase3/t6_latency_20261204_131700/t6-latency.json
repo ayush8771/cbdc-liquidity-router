@@ -1,0 +1,12 @@
+{
+  "measured": "T5 (stream message decoded) to T6 (commit that showed it), browser monotonic clock",
+  "not_measured": "T1-to-T6 end to end (needs emitted_at-to-arrival, measured by p3_stream_probe.py)",
+  "soak_seconds": 300,
+  "messages": 620,
+  "rendered": 620,
+  "p50_ms": 0.5,
+  "p95_ms": 0.9000000953674316,
+  "p99_ms": 1.2000000476837158,
+  "max_ms": 2.5,
+  "budget_p95_ms": 250
+}

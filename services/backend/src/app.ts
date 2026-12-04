@@ -31,6 +31,8 @@ import { createTransaction, getTransaction, listTransactions } from "./routes/tr
 import { STREAM_PATH } from "./observations/constants.js";
 import { observationStream } from "./observations/route.js";
 import { routeStatusProducer } from "./routeStatus/producer.js";
+import { createContextClaim } from "./contextClaims/route.js";
+import { CLAIM_RATE_LIMIT, CLAIM_RATE_WINDOW_MS, MAX_BODY_BYTES, type ContextClaimStore } from "./contextClaims/port.js";
 import type { RouteStatusPort } from "./routeStatus/port.js";
 import type { StreamHub } from "./observations/streamHub.js";
 
@@ -70,6 +72,12 @@ export interface AppOptions {
    * module is the only composer of both halves (AD-6 B-3).
    */
   routeStatusPort?: RouteStatusPort;
+  /**
+   * Phase 3.5-S2 (AD-7 §8). Undefined leaves the context-claims route
+   * unmounted, which is the D-24 default: the path then falls through to the
+   * existing 404 handler, as any unknown path does.
+   */
+  contextClaims?: ContextClaimStore;
   /**
    * Phase 3.2 cookie sessions (contract v0.5). Without it the app keeps the
    * v0.4 development bearer check, unchanged, on every protected route.
@@ -256,6 +264,28 @@ export function createApp(options: AppOptions = {}): Express {
   // handler answers every other method with 405 itself.
   if (options.observationStreams !== undefined) {
     app.all(STREAM_PATH, authenticated, observationStream(options.observationStreams));
+  }
+
+  // Phase 3.5-S2 (AD-7 §8, §8.1), outside API contract v0.4 and API_ROUTES.
+  // The check order is the mounting order: `authenticated` is 401 first; the
+  // app-wide originGuard has already decided Origin and CSRF by method and
+  // prefix, BEFORE any body is read; then the per-user limit; then the body,
+  // bounded at 8 KiB; then the handler's ownership and duplicate checks.
+  //
+  // This endpoint writes a claim and nothing more: there is no GET, no list
+  // and no read-back, so no routing, mapper or inference-client module can
+  // reach it (AD-6 B-3), and a failure here cannot affect a routing record.
+  if (options.contextClaims !== undefined) {
+    const claimLimit: RequestHandler = oidc
+      ? rateLimit({ limit: CLAIM_RATE_LIMIT, windowMs: CLAIM_RATE_WINDOW_MS, securityLog: options.securityLog })
+      : (_req, _res, next) => next();
+    app.post(
+      "/api/rt/v1/context-claims",
+      authenticated,
+      claimLimit,
+      jsonBody(`${MAX_BODY_BYTES}b`),
+      createContextClaim(options.contextClaims),
+    );
   }
 
   // A registered path with an unregistered method: 405 with Allow (§4).

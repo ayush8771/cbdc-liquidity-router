@@ -58,6 +58,13 @@ const FIFTH_MANUAL_EDITS_START = "-- Manual edit (AD-4 §3.2)";
 
 const FOURTH_ADDITIONS = [/\n\/\/ ---- Phase 3\.4-S1: durable observation events[\s\S]*$/];
 
+// What the sixth migration added to schema.prisma (Phase 3.5-S2, AD-11 P-6).
+// It sits at the end of the file, so unlike THIRD_ADDITIONS and
+// FOURTH_ADDITIONS -- which both run to the end and strip it along the way --
+// the fourth and fifth snapshots have to remove it explicitly.
+const SIXTH_ADDITIONS = [/\n\n\/\/\/ AD-11 P-6 [\s\S]*?\nmodel ContextClaim \{[\s\S]*?\n\}/];
+const SIXTH_MANUAL_EDITS_START = "-- Manual edits: Prisma has no CHECK constraint.";
+
 const migrationDirs = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name)
@@ -98,7 +105,12 @@ function thirdSchemaFile(): string {
 
 /** The schema as it was after the fourth migration and before the fifth. */
 function fourthSchemaFile(): string {
-  return schemaWithout("schema.fourth.prisma", FIFTH_ADDITIONS);
+  return schemaWithout("schema.fourth.prisma", SIXTH_ADDITIONS, FIFTH_ADDITIONS);
+}
+
+/** The schema as it was after the fifth migration and before the sixth. */
+function fifthSchemaFile(): string {
+  return schemaWithout("schema.fifth.prisma", SIXTH_ADDITIONS);
 }
 
 function migrateDiff(from: string[], to: string[]): string {
@@ -118,13 +130,14 @@ function migrateDiff(from: string[], to: string[]): string {
 }
 
 describe("prisma migrations", () => {
-  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, then Phase 3.4-S4, in order", () => {
-    assert.equal(migrationDirs.length, 5);
+  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, then Phase 3.5-S2, in order", () => {
+    assert.equal(migrationDirs.length, 6);
     assert.match(migrationDirs[0]!, /^\d{14}_init$/);
     assert.match(migrationDirs[1]!, /^\d{14}_failure_code_fee_cost_usd$/);
     assert.match(migrationDirs[2]!, /^\d{14}_phase32_session_security_event$/);
     assert.match(migrationDirs[3]!, /^\d{14}_phase34s1_observation_replay$/);
     assert.match(migrationDirs[4]!, /^\d{14}_phase34s4_handoff_cursor_provenance$/);
+    assert.match(migrationDirs[5]!, /^\d{14}_phase35s2_context_claims$/);
   });
 
   it("locks the provider to postgresql", () => {
@@ -184,7 +197,7 @@ describe("prisma migrations", () => {
     assert.ok(start > 0, "the provenance CHECK constraint is missing");
     const generated = migrateDiff(
       ["--from-schema-datamodel", fourthSchemaFile()],
-      ["--to-schema-datamodel", "prisma/schema.prisma"],
+      ["--to-schema-datamodel", fifthSchemaFile()],
     );
     const header = committed.indexOf("-- AlterTable");
     assert.equal(committed.slice(header, start).trimEnd(), generated.trimEnd());
@@ -212,6 +225,63 @@ describe("prisma migrations", () => {
     assert.doesNotMatch(sql, /CREATE (ROLE|VIEW|FUNCTION|TRIGGER|SCHEMA)|GRANT|REVOKE/i);
     // The new column is additive with a default, so no row is rewritten.
     assert.match(sql, /ADD COLUMN\s+"provenanceClass" TEXT NOT NULL DEFAULT 'synthetic'/);
+  });
+
+  it("the sixth migration matches Prisma's generated SQL, followed by its two CHECK constraints", () => {
+    const committed = migrationSql(migrationDirs[5]!);
+    assert.ok(committed.startsWith("-- Phase 3.5-S2, authorized in"), "the authorization header is missing");
+    const start = committed.indexOf(SIXTH_MANUAL_EDITS_START);
+    assert.ok(start > 0, "the requestKind and trustLevel CHECK constraints are missing");
+    const generated = migrateDiff(
+      ["--from-schema-datamodel", fifthSchemaFile()],
+      ["--to-schema-datamodel", "prisma/schema.prisma"],
+    );
+    const header = committed.indexOf("-- CreateTable");
+    assert.equal(committed.slice(header, start).trimEnd(), generated.trimEnd());
+  });
+
+  // Authorization condition 2 (docs/PHASE3_35S2_AUTHORIZATION.md §3): the P-6
+  // migration must not change a privilege, role, trigger, view or schema, so
+  // AD-11 Part A stays the only database enforcement in effect.
+  it("the sixth migration only adds, and changes no privilege, role, trigger, view or existing table", () => {
+    const sql = migrationSql(migrationDirs[5]!)
+      .split("\n")
+      .filter((line) => !line.startsWith("--"))
+      .join("\n");
+    assert.doesNotMatch(sql, /(DROP|DELETE|TRUNCATE|RENAME)/i);
+    assert.doesNotMatch(sql, /UPDATE\s+"/i, "no row is rewritten");
+    assert.doesNotMatch(sql, /ADD COLUMN|ALTER COLUMN/i, "no existing table gains or changes a column");
+    assert.doesNotMatch(sql, /CREATE (ROLE|VIEW|FUNCTION|TRIGGER|SCHEMA)|GRANT|REVOKE|ALTER ROLE/i);
+    // Exactly one new table, and the only ALTERs are its own two CHECKs.
+    assert.deepEqual(
+      [...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]),
+      ["ContextClaim"],
+    );
+    assert.deepEqual(
+      [...new Set([...sql.matchAll(/ALTER TABLE "(\w+)"/g)].map((m) => m[1]))],
+      ["ContextClaim"],
+    );
+    // No Phase 2, Phase 3.2 or Phase 3.4 table is named at all.
+    for (const table of [
+      "TransactionRequest",
+      "Comparison",
+      "RoutingDecision",
+      "Allocation",
+      "Explanation",
+      "AuditLog",
+      "User",
+      "Session",
+      "SecurityEvent",
+      "ObservationEvent",
+    ]) {
+      assert.doesNotMatch(sql, new RegExp(`"${table}"`), `${table} must not be touched`);
+    }
+    // AD-11 P-6's one-claim-per-record rule is a database constraint, not an
+    // application check: this line is the enforcement.
+    assert.match(sql, /CREATE UNIQUE INDEX "ContextClaim_requestKind_recordId_key" ON "ContextClaim"\("requestKind", "recordId"\)/);
+    // No foreign key to a P-1 record (AD-6 §6.1): a claim can never block or
+    // cascade a routing write.
+    assert.doesNotMatch(sql, /FOREIGN KEY|REFERENCES/i);
   });
 
   it("the fourth migration only adds, and touches no Phase 2 or Phase 3.2 table", () => {

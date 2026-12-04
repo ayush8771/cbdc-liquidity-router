@@ -79,6 +79,13 @@ export interface Config {
   // OBSERVATIONS_URL is set: without it nothing polls and the stream route is
   // not registered.
   observations: { url: string; handoff: boolean; routeStatus: boolean } | undefined;
+  /**
+   * Phase 3.5-S2: the AD-7 §8 context-claims endpoint. Off by default, so a
+   * D-24 default build registers no such route. Independent of
+   * OBSERVATIONS_URL: a claim is stored, not delivered on a stream, so it
+   * needs no open stream and no feed.
+   */
+  contextClaims: boolean;
 }
 
 export const DEFAULTS = {
@@ -232,6 +239,17 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push("OBSERVATIONS_ROUTE_STATUS=on requires OBSERVATIONS_URL: a status is delivered on an open stream");
   }
 
+  // Phase 3.5-S2: the AD-7 §8 context-claims endpoint, off by default. It
+  // needs a database to store the claim, and nothing else.
+  const contextClaimsRaw = read("CONTEXT_CLAIMS");
+  if (contextClaimsRaw !== undefined && !["on", "off"].includes(contextClaimsRaw)) {
+    problems.push('CONTEXT_CLAIMS must be "on" or "off"');
+  }
+  const contextClaims = contextClaimsRaw === "on";
+  if (contextClaims && read("DATABASE_URL") === undefined) {
+    problems.push("CONTEXT_CLAIMS=on requires DATABASE_URL: a claim is stored, so there is nowhere to put it");
+  }
+
   // Exactly one mode's settings are read and validated: `dev` never needs an
   // issuer, and `oidc` never reads the token file (contract v0.5 §1).
   let auth: DevAuthConfig | OidcAuthConfig;
@@ -306,6 +324,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     appOrigin,
     observations:
       observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin, handoff, routeStatus },
+    contextClaims,
   });
 }
 

@@ -305,3 +305,35 @@ describe("loadConfig: error reporting", () => {
     assert.ok(!message.includes(file.users[0]!.tokenSha256 as string));
   });
 });
+
+// Phase 3.5-S2 (docs/PHASE3_35S2_AUTHORIZATION.md §4 change 4): the
+// context-claims endpoint is off by default, so a D-24 default run registers
+// no such route.
+describe("loadConfig: CONTEXT_CLAIMS (Phase 3.5-S2)", () => {
+  it("is off when the variable is absent, which is the D-24 default", () => {
+    assert.equal(loadConfig(validEnv()).contextClaims, false);
+  });
+
+  it('is off for "off" and on only for "on"', () => {
+    assert.equal(loadConfig(validEnv({ CONTEXT_CLAIMS: "off" })).contextClaims, false);
+    assert.equal(loadConfig(validEnv({ CONTEXT_CLAIMS: "on" })).contextClaims, true);
+  });
+
+  it("treats a blank value as absent, as every other setting does", () => {
+    assert.equal(loadConfig(validEnv({ CONTEXT_CLAIMS: "  " })).contextClaims, false);
+  });
+
+  it("refuses any other value rather than guessing", () => {
+    for (const value of ["true", "1", "yes", "ON"]) {
+      assert.ok(
+        problemsFor(validEnv({ CONTEXT_CLAIMS: value })).some((p) => p.includes("CONTEXT_CLAIMS")),
+        value,
+      );
+    }
+  });
+
+  it("on requires DATABASE_URL, because the claim is stored", () => {
+    const problems = problemsFor(validEnv({ CONTEXT_CLAIMS: "on", DATABASE_URL: undefined }));
+    assert.ok(problems.some((p) => p.includes("CONTEXT_CLAIMS=on requires DATABASE_URL")));
+  });
+});

@@ -69,6 +69,49 @@ function sourceFiles(): string[] {
     .map((f) => f.split(path.sep).join("/"));
 }
 
+// Phase 3.5-S2 (AD-7 §8.1 "Permitted dependencies"): the context-claims module
+// is a THIRD side. It is allowed the database — that is the whole point of the
+// ownership lookup and the P-6 insert — but it must import no routing, mapper,
+// inference-client or observation module, so T-16's graph gains no new path and
+// a claim can never be read by the routing half (AD-6 B-3).
+const CLAIMS_FORBIDDEN = ["inferenceClient", "mappers", "routes", "validation", "observations"];
+
+describe("AD-7 §8.1 context-claims import boundary (Phase 3.5-S2)", () => {
+  it("imports no routing, mapper, inference-client or observation module", () => {
+    const found: string[] = [];
+    for (const file of sourceFiles().filter((f) => f.startsWith("contextClaims/"))) {
+      for (const spec of importsOf(readFileSync(path.join(SRC, file), "utf8"))) {
+        const target = resolveSpec(file, spec);
+        if (target === undefined) continue;
+        if (CLAIMS_FORBIDDEN.some((dir) => target.startsWith(`${dir}/`))) found.push(`${file} -> ${target}`);
+      }
+    }
+    assert.deepEqual(found, []);
+  });
+
+  it("nothing on the routing or observation side imports it back, so the claim is write-only", () => {
+    const found: string[] = [];
+    for (const file of sourceFiles()) {
+      if (file.startsWith("contextClaims/") || COMPOSERS.includes(file)) continue;
+      for (const spec of importsOf(readFileSync(path.join(SRC, file), "utf8"))) {
+        const target = resolveSpec(file, spec);
+        if (target?.startsWith("contextClaims/") === true) found.push(`${file} -> ${target}`);
+      }
+    }
+    assert.deepEqual(found, []);
+  });
+
+  it("the scan covers every context-claims module, so a new file cannot slip past it", () => {
+    const files = sourceFiles().filter((f) => f.startsWith("contextClaims/")).sort();
+    assert.deepEqual(files, [
+      "contextClaims/port.ts",
+      "contextClaims/route.ts",
+      "contextClaims/store.ts",
+      "contextClaims/validate.ts",
+    ]);
+  });
+});
+
 describe("AD-6 B-3 import boundary (T-4)", () => {
   it("observation modules import no routing, mapper, inference, database or config code, and nothing else imports them", () => {
     const found = sourceFiles().flatMap((file) => violations(file, readFileSync(path.join(SRC, file), "utf8")));
