@@ -229,11 +229,18 @@ def main() -> int:
     smoke.record("and the queue is then 401: the review routes carry no authority of their own",
                  status == 401, f"HTTP {status}")
 
-    failed = [name for name, ok in smoke.RESULTS if not ok] if hasattr(smoke, "RESULTS") else []
+    # Printed in one block at the end, like run_smoke.py, so a failure is read in context.
+    # smoke.RESULTS holds (name, ok, detail) triples.
+    failed = 0
+    for name, ok, detail in smoke.RESULTS:
+        if not ok:
+            failed += 1
+        print(f"{'ok  ' if ok else 'FAIL'} {name}{f' ({detail})' if detail else ''}")
+    print(f"\n{len(smoke.RESULTS) - failed}/{len(smoke.RESULTS)} review cookie-path checks passed")
     if failed:
-        print(f"\n{len(failed)} expectation(s) failed", file=sys.stderr)
+        print(f"RESULT: {failed} FAILING")
         return 1
-    print("\nRESULT: OK — the review routes work on the OIDC session-cookie path; 3.6-S L-4 is closed.")
+    print("RESULT: OK — the review routes work on the OIDC session-cookie path; 3.6-S L-4 is closed.")
     return 0
 
 
