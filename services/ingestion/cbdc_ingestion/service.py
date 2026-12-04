@@ -87,7 +87,8 @@ class IngestionService:
                  sources: Sequence[str] = (),
                  registry_path=None, allocations_path=None,
                  spool_dir: str = "",
-                 pair_interval_ms: Optional[int] = None) -> None:
+                 pair_interval_ms: Optional[int] = None,
+                 max_catchup: int = 1) -> None:
         self.clock: Clock = clock or SystemClock()
         self.instance_id = str(uuid.uuid4())
         self.store = LatestStore()
@@ -98,7 +99,7 @@ class IngestionService:
 
         interval = _D24_INTERVAL_MS if pair_interval_ms is None else int(pair_interval_ms)
         self.generator = FxGenerator(seed, self.clock, start_ms=start_ms, case_id=case_id,
-                                     pair_interval_ms=interval)
+                                     pair_interval_ms=interval, max_catchup=max_catchup)
         self.loop_tick_s = loop_tick_s(interval)
         # Phase 3.3-A. Empty by default, so the three lines below do nothing and
         # the registry is never read: the D-24 path is exactly as it was.

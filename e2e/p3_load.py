@@ -24,6 +24,11 @@ What it measures, and what each figure is NOT:
                        never the rate configured.
   handoff accounting   AD-8 section 6.1a's G-1 identity on the only path that carries events one
                        by one: received = accepted + late + duplicates + conflicts + refused.
+  burst recovery       after a peak_a burst, how long the pipeline takes to report `ok` again with
+                       no handoff lag and arrival latency back inside AD-8 section 3.1's p95
+                       (section 9 N-3's second half). The burst's END is produced by re-creating the
+                       ingestion service on the D-24 rate, because a load mode is fixed for the life
+                       of a process: a producer reconfiguration, not an in-process rate change.
   defect counters      observation_unaccounted_total and stream_newest_dropped_total, which must
                        be ZERO, and the coalescing counter, which is expected to be non-zero.
 
@@ -157,6 +162,9 @@ class StreamReader(threading.Thread):
         super().__init__(daemon=True)
         self.url, self.token, self.stop = url, token, stop
         self.latencies: list = []
+        # (monotonic at arrival, latency ms), so the recovery window after a
+        # burst can be cut out of the same run rather than inferred from another.
+        self.stamped: list = []
         self.frames = {"snapshot": 0, "update": 0, "heartbeat": 0, "other": 0}
         self.error = None
 
@@ -195,7 +203,67 @@ class StreamReader(threading.Thread):
             return
         t1 = time.mktime(time.strptime(retrieved[:19], "%Y-%m-%dT%H:%M:%S"))
         t1 = (t1 - time.timezone) * 1000 + float(retrieved[20:23] or 0)
-        self.latencies.append(max(0.0, arrived_ms - t1))
+        latency = max(0.0, arrived_ms - t1)
+        self.latencies.append(latency)
+        self.stamped.append((time.monotonic(), latency))
+
+
+# ------------------------------------------------------------- recovery after the burst
+# AD-8 §9 N-3 has two halves: the budgets hold THROUGHOUT the burst, and the system
+# RECOVERS within 10 s of its end. A load mode is fixed for the life of a process, so
+# the burst's end is produced the only way this stack allows: the ingestion service is
+# re-created with CBDC_INGESTION_LOAD_MODE=off, the approved D-24 rate. That is a
+# producer reconfiguration, not an in-process rate change, and it is disclosed as such.
+# The spool is a named volume, so the backlog the burst left behind SURVIVES the
+# re-creation and draining it is genuinely measured.
+RECOVERY_LIMIT_S = 10.0
+
+
+def set_load_mode(state: dict, mode: str) -> None:
+    """Re-creates the ingestion service alone, on a different load mode."""
+    state.setdefault("extra_env", {})["CBDC_INGESTION_LOAD_MODE"] = mode
+    p3.run(p3.compose_args(state) + ["up", "-d", "--no-build", "--force-recreate", "ingestion"],
+           env=p3.compose_env(state), timeout=180)
+
+
+def recover_after_burst(state: dict, readers: list, limit_s: float = RECOVERY_LIMIT_S) -> dict:
+    """Ends the burst and measures how long the pipeline takes to come back.
+
+    Recovered means all three at once, as AD-8 §3.1 and §6.1a define them: the
+    observation path reports `ok`, the durable handoff has no lag left (the burst's
+    backlog is drained), and update frames are arriving again inside §3.1's p95.
+    """
+    burst_end = time.monotonic()
+    before = json.loads(surface(state, "/ready"))
+    set_load_mode(state, "off")
+    deadline = burst_end + limit_s + 5  # polled past the limit, so a miss is measured, not just failed
+    steps = []
+    recovered_at = None
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        try:
+            ready = json.loads(surface(state, "/ready"))
+        except (LoadError, ValueError):
+            continue  # the re-created producer is not answering yet; that is part of the interval
+        at_s = round(time.monotonic() - burst_end, 2)
+        handoff = ready.get("handoff") or {}
+        lag = float(handoff.get("lag", 0) or 0)
+        fresh = [ms for mono, ms in
+                 [(m, v) for r in readers for m, v in r.stamped] if mono > burst_end]
+        p95 = percentiles(fresh).get("p95")
+        ok = (ready.get("status") == "ok" and lag == 0
+              and p95 is not None and p95 <= BUDGET_MS["p95"])
+        steps.append({"at_s": at_s, "status": ready.get("status"), "lag": lag,
+                      "post_burst_frames": len(fresh), "post_burst_p95_ms": p95})
+        print(f"  recovery +{at_s:>5}s  status={ready.get('status')} lag={lag:.0f} "
+              f"frames={len(fresh)} p95={p95}", flush=True)
+        if ok:
+            recovered_at = at_s
+            break
+    post = [ms for mono, ms in [(m, v) for r in readers for m, v in r.stamped] if mono > burst_end]
+    return {"limit_s": limit_s, "recovered_after_s": recovered_at, "steps": steps,
+            "lag_at_burst_end": float((before.get("handoff") or {}).get("lag", 0) or 0),
+            "post_burst_latency_ms": percentiles(post)}
 
 
 # ----------------------------------------------------------------------------------- the run
@@ -209,7 +277,8 @@ def percentiles(values: list) -> dict:
             "mean": round(statistics.fmean(ordered), 1)}
 
 
-def run_load(state: dict, mode: str, seconds: int, streams: int, sample_seconds: int) -> dict:
+def run_load(state: dict, mode: str, seconds: int, streams: int, sample_seconds: int,
+             recover: bool = False) -> dict:
     tokens = json.loads((Path(state["work"]) / "smoke-tokens.json").read_text(encoding="utf-8"))
     base = f"http://127.0.0.1:{state['port']}"
     stop = threading.Event()
@@ -234,11 +303,15 @@ def run_load(state: dict, mode: str, seconds: int, streams: int, sample_seconds:
               flush=True)
     window_s = time.monotonic() - started
     last = {"metrics": parse_exposition(surface(state, "/metrics")), "ready": json.loads(surface(state, "/ready"))}
+    # Measured with the streams still open: a recovery figure taken after the
+    # consumers were closed would measure nothing a client experiences.
+    recovery = recover_after_burst(state, readers) if recover else None
     stop.set()
     for reader in readers:
         reader.join(timeout=5)
 
     return {"window_s": round(window_s, 1), "first": first, "last": last, "samples": samples,
+            "recovery": recovery,
             "readers": [{"frames": r.frames, "error": r.error, "latency_ms": percentiles(r.latencies)} for r in readers],
             "latency_ms": percentiles([ms for r in readers for ms in r.latencies])}
 
@@ -262,13 +335,18 @@ def verdicts(mode: str, result: dict) -> list:
     # so a shortfall is a real capacity finding and is reported as a failure, not smoothed.
     out.append((f"producer reached {target} events/s", rate >= 0.85 * target,
                 f"{rate:.2f} events/s over {window:.0f} s ({emitted:.0f} events)"))
-    if mode == "peak_a":
-        # N-3 also requires recovery "within 10 s of the burst's end". A mode is fixed for the
-        # life of a stack, so this run cannot see the transition back to the sustained rate: it
-        # is reported as NOT MEASURED rather than inferred from two separate runs.
+    recovery = result.get("recovery")
+    if mode == "peak_a" and recovery:
+        # N-3's second half. The burst's end is the producer's re-creation on the D-24
+        # rate (set_load_mode), which is disclosed in the report and in the docstring.
+        at = recovery["recovered_after_s"]
+        out.append((f"N-3: recovered within {recovery['limit_s']:.0f} s of the burst's end",
+                    at is not None and at <= recovery["limit_s"],
+                    f"recovered after {at} s" if at is not None
+                    else f"NOT recovered within {recovery['limit_s'] + 5:.0f} s of polling"))
+    elif mode == "peak_a":
         out.append(("N-3's recovery-after-the-burst half is measured", False,
-                    "NOT MEASURED: a load mode is fixed per run, so this driver never observes "
-                    "the transition out of the burst"))
+                    "NOT MEASURED: --no-recovery was passed"))
 
     latency = result["latency_ms"]
     if latency:
@@ -328,6 +406,8 @@ def main(argv=None) -> int:
     ap.add_argument("--seconds", type=int, default=300, help="the measurement window; AD-8 N-1 needs at least 300")
     ap.add_argument("--streams", type=int, default=3, help="SSE consumers (the per-user limit is 3)")
     ap.add_argument("--sample-seconds", type=int, default=15)
+    ap.add_argument("--no-recovery", action="store_true",
+                    help="skip N-3's recovery-after-the-burst measurement (peak_a only)")
     ap.add_argument("--root", type=Path, default=p3.default_root())
     ap.add_argument("--out", type=Path, help="where to write the JSON report (default: <root>/load-output/)")
     ap.add_argument("--keep", action="store_true")
@@ -357,11 +437,13 @@ def main(argv=None) -> int:
               "note": SYNTHETIC_NOTE, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     status = 1
     try:
-        result = run_load(state, args.mode, args.seconds, args.streams, args.sample_seconds)
+        result = run_load(state, args.mode, args.seconds, args.streams, args.sample_seconds,
+                          recover=args.mode == "peak_a" and not args.no_recovery)
         checks = verdicts(args.mode, result)
         report.update({"window_s": result["window_s"], "latency_ms": result["latency_ms"],
                        "readers": result["readers"], "samples": result["samples"],
                        "handoff": (result["last"]["ready"].get("handoff") or {}),
+                       "recovery": result.get("recovery"),
                        "checks": [{"check": name, "ok": ok, "detail": detail} for name, ok, detail in checks]})
         print("\n--- AD-8 §9 assertions " + "-" * 50)
         for name, ok, detail in checks:

@@ -17,7 +17,7 @@ from cbdc_ingestion.clock import ManualClock, parse_timestamp
 from cbdc_ingestion.generator import PAIR_INTERVAL_MS, PAIR_STAGGER_MS, FxGenerator, scheduled_ms, stagger_ms
 from cbdc_ingestion.pairs import PAIRS
 from cbdc_ingestion.service import LOOP_TICK_S, IngestionService, loop_tick_s
-from cbdc_ingestion.settings import DEFAULT_LOAD_MODE, LOAD_MODES, from_environment
+from cbdc_ingestion.settings import DEFAULT_LOAD_MODE, LOAD_CATCHUP, LOAD_MODES, from_environment
 from cbdc_ingestion.validation import validate_fx_envelope
 
 from .conftest import SEED, START_MS
@@ -201,3 +201,83 @@ def test_the_service_applies_the_load_rate_through_tick():
     # 20 events/s: one per pair every 200 ms, so 4 pairs x 5 ticks in a second.
     assert 20 <= applied <= 24, applied
     assert service.generator.skipped_ticks == 0
+
+
+# ------------------------------------------------- bounded catch-up (Phase 3.7-S)
+# The first peak_a run reached 77 of AD-8 §6.2's 100 events/s. The cause was not
+# the schedule: `due()` emitted at most one event per pair per call, so the rate
+# was capped at four events per loop iteration, and a loop period above the 40 ms
+# burst interval lost the difference as skipped ticks. These tests pin the fix and
+# the fact that it changes nothing on the D-24 path.
+def test_the_d24_default_bound_is_one_and_still_drops_the_backlog():
+    generator = FxGenerator(SEED, ManualClock(START_MS), start_ms=START_MS)
+    assert generator.max_catchup == 1
+    # Ten intervals pass between calls: exactly one event per pair, the newest.
+    events = generator.due(START_MS + 10 * PAIR_INTERVAL_MS)
+    assert len(events) == len(PAIRS)
+    # Pair 0 falls on the mark; the staggered pairs are one interval behind it.
+    assert [e["source_sequence"] for e in events] == ["11", "10", "10", "10"]
+    assert generator.skipped_ticks == 10 + 3 * 9, "the skipped sequences are counted, not emitted"
+
+
+def test_the_default_mode_keeps_the_bound_of_one():
+    assert LOAD_CATCHUP["off"] == 1
+    assert from_environment(dict(BASE_ENV)).max_catchup == 1
+    assert IngestionService(SEED, clock=ManualClock(START_MS), start_ms=START_MS).generator.max_catchup == 1
+
+
+@pytest.mark.parametrize("mode", ["sustained", "peak_a"])
+def test_a_load_mode_raises_the_bound(mode):
+    settings = from_environment({**BASE_ENV, "CBDC_INGESTION_LOAD_MODE": mode})
+    assert settings.max_catchup == LOAD_CATCHUP[mode] == 16
+
+
+@pytest.mark.parametrize("mode,expected_per_second", [("sustained", 20), ("peak_a", 100)])
+def test_a_load_mode_reaches_its_rate_through_a_loop_slower_than_the_interval(mode, expected_per_second):
+    """The rate follows the schedule, not the loop's wake-up period.
+
+    The loop is driven here at 250 ms — far slower than either mode's interval,
+    and slower than the real loop's measured jitter — so without the bounded
+    catch-up this would reach 16 events/s at best.
+    """
+    interval = LOAD_MODES[mode]
+    generator = FxGenerator(SEED, ManualClock(START_MS), start_ms=START_MS,
+                            pair_interval_ms=interval, max_catchup=LOAD_CATCHUP[mode])
+    produced = 0
+    for step in range(1, 21):  # 20 calls, 250 ms apart: a 5 s window
+        produced += len(generator.due(START_MS + step * 250))
+    rate = produced / 5.0
+    assert rate >= 0.99 * expected_per_second, f"{rate} events/s"
+    assert generator.skipped_ticks == 0, "nothing was dropped at this bound"
+
+
+def test_the_bound_still_bounds_the_work_and_keeps_the_newest():
+    generator = FxGenerator(SEED, ManualClock(START_MS), start_ms=START_MS,
+                            pair_interval_ms=40, max_catchup=4)
+    events = generator.due(START_MS + 100 * 40)  # 100 intervals in one call
+    per_pair = [e for e in events if e["payload"]["base_currency"] == PAIRS[0].base]
+    assert len(per_pair) == 4, "the work per pair per call is bounded"
+    assert [e["source_sequence"] for e in per_pair] == ["98", "99", "100", "101"], "the newest are kept"
+    assert generator.skipped_ticks > 0, "what was dropped is counted, not hidden"
+
+
+def test_a_bad_bound_is_refused():
+    for bad in (0, -1, 2.5, True, "16"):
+        with pytest.raises(ValueError, match="max_catchup"):
+            FxGenerator(SEED, ManualClock(START_MS), start_ms=START_MS, max_catchup=bad)
+
+
+def test_catch_up_events_stay_valid_unique_and_ordered_within_a_pair():
+    generator = FxGenerator(SEED, ManualClock(START_MS), start_ms=START_MS,
+                            pair_interval_ms=40, max_catchup=16)
+    seen, stamps = set(), {p.key: [] for p in PAIRS}
+    for step in range(1, 26):
+        for event in generator.due(START_MS + step * 250):
+            validate_fx_envelope(event)
+            assert event["event_id"] not in seen
+            seen.add(event["event_id"])
+            key = f"{event['payload']['base_currency']}/{event['payload']['quote_currency']}"
+            stamps[key].append(parse_timestamp(event["timestamps"]["source_timestamp"]))
+    for key, values in stamps.items():
+        assert values == sorted(values), f"{key} was emitted out of order"
+        assert len(set(values)) == len(values), f"{key} repeated a timestamp"

@@ -18,10 +18,21 @@ GBP/PHP or USD/INR quote is. A reader cannot mistake one for market data, and
 nothing downstream may treat one as a price. Observations never reach routing
 (AD-6 §1, §4).
 
-**Bounded work.** `due(now_ms)` emits at most one event per pair per call: if the
-clock jumps forward, the skipped ticks are counted and dropped rather than
-replayed as a backlog (AD-1 §3.4 — the ordering watermark makes an old value age
-out safely, so there is nothing to gain from emitting it).
+**Bounded work.** `due(now_ms)` emits at most `max_catchup` events per pair per
+call, one by default: if the clock jumps forward, the skipped ticks are counted
+and dropped rather than replayed as a backlog (AD-1 §3.4 — the ordering
+watermark makes an old value age out safely, so there is nothing to gain from
+emitting it).
+
+**Why `max_catchup` exists** (Phase 3.7-S, S2). With the default bound of one,
+the rate a loop can deliver is capped at one event per pair per loop iteration:
+at AD-8 §6.2's burst interval of 40 ms a loop whose period jitters to 50 ms
+reaches only 80 events/s whatever the schedule says, and the shortfall is
+counted as skipped ticks. A load mode therefore raises the bound, so the rate
+follows the SCHEDULE rather than the loop's wake-up period. The work stays
+bounded — at most `max_catchup` per pair per call — and the newest sequences are
+the ones kept, so overload still drops the oldest and never queues a backlog.
+**The default is 1, which is the approved D-24 behaviour unchanged.**
 """
 from __future__ import annotations
 
@@ -107,7 +118,7 @@ class FxGenerator:
 
     def __init__(self, seed: int, clock: Clock, *, start_ms: Optional[int] = None,
                  case_id: str = "normal", generator_version: str = GENERATOR_VERSION,
-                 pair_interval_ms: int = PAIR_INTERVAL_MS) -> None:
+                 pair_interval_ms: int = PAIR_INTERVAL_MS, max_catchup: int = 1) -> None:
         if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed <= 2 ** 53 - 1:
             raise ValueError("seed must be an integer in [0, 2^53 - 1] (AD-4 §3.2)")
         self.seed = int(seed)
@@ -121,6 +132,11 @@ class FxGenerator:
         if not isinstance(pair_interval_ms, int) or isinstance(pair_interval_ms, bool) or pair_interval_ms < 1:
             raise ValueError("pair_interval_ms must be a positive integer number of milliseconds")
         self.pair_interval_ms = int(pair_interval_ms)
+        # Phase 3.7-S (S2): how many due sequences one `due()` call may emit per
+        # pair. 1 is the D-24 behaviour and every pre-3.7 caller keeps it.
+        if not isinstance(max_catchup, int) or isinstance(max_catchup, bool) or max_catchup < 1:
+            raise ValueError("max_catchup must be a positive integer")
+        self.max_catchup = int(max_catchup)
         # Sequence numbers run from 1 and are per pair; `source_sequence` carries the
         # value as an opaque string (AD-4 §2).
         self._next_sequence = {p.key: 1 for p in PAIRS}
@@ -132,7 +148,7 @@ class FxGenerator:
                    for i, p in enumerate(PAIRS))
 
     def due(self, now_ms: Optional[int] = None) -> list:
-        """The envelopes due at `now_ms`, in pair order, at most one per pair.
+        """The envelopes due at `now_ms`, in pair order, at most `max_catchup` per pair.
 
         The event's timestamps are the **scheduled** moment, not the moment the call
         happened, so a late or coarse poll does not make an event look fresher than
@@ -152,9 +168,14 @@ class FxGenerator:
             latest = ((now_ms - self.start_ms - index * stagger_ms(self.pair_interval_ms))
                       // self.pair_interval_ms + 1)
             assert latest >= sequence, "a due sequence cannot precede the next one"
-            self.skipped_ticks += latest - sequence
+            # The window ends at `latest`, so overload drops the OLDEST sequences
+            # and the newest value is always emitted. With the default bound of 1
+            # this is exactly the pre-3.7 behaviour: only `latest` is emitted.
+            first = max(sequence, latest - self.max_catchup + 1)
+            self.skipped_ticks += first - sequence
             self._next_sequence[pair.key] = latest + 1
-            events.append(self.build(pair, latest, scheduled_ms(self.start_ms, index, latest, self.pair_interval_ms)))
+            for seq in range(first, latest + 1):
+                events.append(self.build(pair, seq, scheduled_ms(self.start_ms, index, seq, self.pair_interval_ms)))
         return events
 
     def build(self, pair: Pair, sequence: int, moment_ms: int) -> dict:

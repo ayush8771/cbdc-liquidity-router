@@ -5,7 +5,13 @@ Builds one disposable observations stack with infra/scripts/p3_stack.py, with th
 VITE_OBSERVATIONS=on VITE_T6_PROBE=on so the harness-only render hook exists, runs the @t6 test of
 e2e/p3/t6Latency.spec.ts against it, and always removes the stack.
 
-  python e2e/p3_t6_latency.py [--soak-seconds 300] [--root DIR] [--keep]
+  python e2e/p3_t6_latency.py [--soak-seconds 300] [--load-mode sustained] [--root DIR] [--keep]
+
+--load-mode (Phase 3.7-S, owner decision Q-2) builds the stack with the synthetic load mode on,
+so section 3.1's T1-to-T6 figure is measured UNDER LOAD rather than at the D-24 2 events/s: the
+same four pass-throughs e2e/p3_load.py sets, including the durable handoff that carries the rate.
+`off` is the default and leaves the stack exactly as it was. A burst is `peak_a`; AD-8 section 6.2
+authorizes it for up to 10 s, so --soak-seconds must be at most 10 with it.
 
 What it measures, in two tests against one stack:
   @t6           section 3.2's T5-to-T6 segment, and section 3.1's T1-to-T6 end to end. T1 is
@@ -33,12 +39,17 @@ sys.path.insert(0, str(REPO / "infra" / "scripts"))
 import p3_stack as p3  # noqa: E402
 
 WEB_ARGS = ["VITE_OBSERVATIONS=on", "VITE_T6_PROBE=on"]
+# The same pass-throughs e2e/p3_load.py uses, so the two drivers measure one configuration.
+LOAD_ENV = {"CBDC_INGESTION_SPOOL_DIR": "/var/lib/cbdc-ingestion/spool",
+            "OBSERVATIONS_HANDOFF": "on", "OBSERVABILITY": "on"}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--soak-seconds", type=int, default=300)
     ap.add_argument("--reconnects", type=int, default=8, help="real backend restarts for the section 3.4 figures")
+    ap.add_argument("--load-mode", choices=("off", "sustained", "peak_a"), default="off",
+                    help="synthetic load mode for the stack under measurement (default: off, the D-24 rate)")
     ap.add_argument("--only", choices=("soak", "reconnect"), help="run just one of the two tests")
     ap.add_argument("--root", type=Path, default=p3.default_root())
     ap.add_argument("--keep", action="store_true")
@@ -46,11 +57,17 @@ def main(argv=None) -> int:
     if args.soak_seconds < 10:
         print("--soak-seconds is at least 10", file=sys.stderr)
         return 2
+    if args.load_mode == "peak_a" and args.soak_seconds > 10:
+        # AD-8 §6.2 authorizes 100 events/s "for up to 10 s"; a longer burst is a different
+        # envelope and this driver will not produce a figure for one.
+        print("peak_a is a burst: --soak-seconds must be 10 (AD-8 §6.2 authorizes up to 10 s)", file=sys.stderr)
+        return 2
 
     out_dir = args.root / "t6-output"       # Playwright's own outputDir; it is cleared each run
     report_dir = args.root / "t6-reports"   # ours, so phase 2 cannot delete phase 1's report
     try:
-        state = p3.up(args.root, None, False, 0, True, WEB_ARGS)
+        extra = {**LOAD_ENV, "CBDC_INGESTION_LOAD_MODE": args.load_mode} if args.load_mode != "off" else None
+        state = p3.up(args.root, None, False, 0, True, WEB_ARGS, extra)
     except p3.HarnessError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -63,6 +80,7 @@ def main(argv=None) -> int:
             E2E_STACK_ROOT=str(args.root),
             E2E_SOAK_SECONDS=str(args.soak_seconds),
             E2E_RECONNECTS=str(args.reconnects),
+            E2E_LOAD_MODE=args.load_mode,
             E2E_OUTPUT_DIR=str(out_dir),
             E2E_REPORT_DIR=str(report_dir),
             E2E_PYTHON=sys.executable,
@@ -80,7 +98,8 @@ def main(argv=None) -> int:
         for name, tag, filename in phases:
             print("")
             print(f"===== T6 {name} (project {state['project']}, port {state['port']}, "
-                  f"soak {args.soak_seconds}s, reconnects {args.reconnects})", flush=True)
+                  f"soak {args.soak_seconds}s, reconnects {args.reconnects}, "
+                  f"load {args.load_mode})", flush=True)
             step = subprocess.run(
                 [npx, "playwright", "test", "-c", "playwright.p3.config.ts", "t6Latency.spec.ts", "--grep", tag],
                 cwd=REPO / "e2e",

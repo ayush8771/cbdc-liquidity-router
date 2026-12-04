@@ -1,6 +1,6 @@
 # Phase 3.7-S — implementation progress and evidence so far
 
-**Status: v1.0, 4 December 2026. 3.7-S is NOT reached, and no exit is claimed.** This is the
+**Status: v1.1, 5 December 2026. 3.7-S is NOT reached, and no exit is claimed.** This is the
 working record of what the granted 3.7-S scope has produced so far, on branch
 `feature/phase3-target-b`. The authorization is `docs/PHASE3_37S_AUTHORIZATION.md` **v1.1
 (GRANTED)**, whose §7.1 records the owner's decisions **Q-1 to Q-9** of 4 December 2026. Nothing
@@ -24,7 +24,7 @@ no `main` merge, no deployment.** **No privilege, role, trigger or schema change
 |---|---|---|
 | **S1 — observability (C-16)** | **Implemented.** AD-8 §7.1's catalogue as real instruments; §7.2 enforced at the declaration and by a surface scan; §7.3's thirteen alerts as rule definitions with their windows and responder actions; a loopback-only metrics surface with `/metrics` and an observation-path `/ready` | `services/backend/src/metrics/`, `src/metrics/port.ts`, `test/unit/metricsSurface.test.ts`, `test/unit/metricsAlerts.test.ts` |
 | **S3 — resilience and degradation (AD-9)** | **Implemented as tests.** AD-9 §3.1–§3.3 at their exact boundaries on the frames the real hub writes, with fake clocks; backpressure, coalescing and no-drain destruction; graceful shutdown with all 20 streams blocked | `services/backend/test/unit/degradation.test.ts` |
-| **S2 — load and soak (criterion 9)** | **Implemented; one real run recorded below.** The authorized load modes, the driver, and a manually triggered workflow | `services/ingestion/cbdc_ingestion/settings.py`, `generator.py`, `service.py`, `tests/test_load_mode.py`, `e2e/p3_load.py`, `.github/workflows/phase3-load.yml` |
+| **S2 — load and soak (criterion 9)** | **Implemented; the sustained soak, the burst, the burst recovery and T1→T6 under load all run and recorded below. One budget does NOT hold (§2.3).** The authorized load modes, the bounded catch-up that reaches the burst rate, the drivers, and a manually triggered workflow with three jobs | `services/ingestion/cbdc_ingestion/settings.py`, `generator.py`, `service.py`, `tests/test_load_mode.py`, `e2e/p3_load.py`, `e2e/p3_t6_latency.py`, `e2e/p3/t6Latency.spec.ts`, `.github/workflows/phase3-load.yml` |
 | **S4 — backup, restore and drills (C-17)** | **Implemented and RUN — see §2.5.** A PostgreSQL-consistent dump and restore needing no new role, and drills R-1 to R-6 with R-7 asserted after each | `infra/scripts/db_backup.py`, `e2e/p3_drills.py`, `infra/scripts/tests/test_db_backup.py`, `tests/test_p3_drills.py` |
 | **S5 — OIDC security verification** | **Implemented and VERIFIED IN CI: 33 of 33 checks passed** (§2.6). The three review routes on the session-cookie path, closing 3.6-S **L-4** | `infra/testing/oidc_smoke/run_review_checks.py`, `.github/workflows/phase3-oidc-smoke.yml` |
 | **S6 — TLS and HSTS** | **NOT implemented.** Q-3 deferred it; **E-7** and limitation **M-7** stay open | — |
@@ -67,15 +67,17 @@ push. The manual `phase3-load` workflow is **not** among them and **has never be
 | Suite | Command | Result |
 |---|---|---|
 | Backend unit | `node --import tsx --test test/unit/*.test.ts` | **2321 passed**, 0 failed, 0 skipped (2300 before this milestone) |
-| Ingestion | `cd services/ingestion ; python -m pytest -q` | **1560 passed** |
-| Harness and compose | `cd infra/scripts ; python -m pytest tests -q` | **627 passed** before S4; `test_db_backup.py` (11) and `test_p3_drills.py` (17) pass |
+| Ingestion | `cd services/ingestion ; python -m pytest -q` | **1569 passed** (1560 before the bounded catch-up; 9 new tests pin it, including that the D-24 bound stays 1) |
+| Harness and compose | `cd infra/scripts ; python -m pytest tests -q` | **654 passed** |
 | AD-6 B-3 boundaries | `python infra/scripts/check_import_boundaries.py --require-observation-module` | **rules hold** |
-| T-7 / T-8 guards | `python e2e/p3_safeguards.py protected` / `text` | **PASS**: 475 changes since `28da68f`, none in a protected path beyond the authorized ones; 149 UI and status files, no forbidden phrase |
+| T-7 / T-8 guards | `python e2e/p3_safeguards.py protected` / `text` | **PASS**: 476 changes since `28da68f`, none in a protected path beyond the authorized ones; 149 UI and status files, no forbidden phrase |
 
 ### 2.2 The sustained soak — a 300-second window, AD-8 N-1's shape
 
-Run on the author's Windows machine, Docker Engine as installed there, seed `20261125` (the
-`CBDC_INGESTION_SEED` default), one disposable stack, three SSE consumers:
+Re-run on the author's Windows machine **after the bounded catch-up of §2.2a**, Docker Engine
+29.9.3, seed `20261125` (the `CBDC_INGESTION_SEED` default), one disposable stack, three SSE
+consumers. The figures of the pre-fix run were within a few ms of these, as expected: the
+sustained interval of 200 ms was never near the loop's period, so the fix changes nothing here.
 
 ```
 python e2e/p3_load.py --mode sustained --seconds 300 --sample-seconds 30
@@ -83,12 +85,12 @@ python e2e/p3_load.py --mode sustained --seconds 300 --sample-seconds 30
 
 | Figure | Value | AD-8 budget |
 |---|---|---|
-| Window and sample size | **300 s**, **7260** update frames, **5998** events produced | ≥ 300 s, ≥ 500 events (**N-1**) |
-| Producer rate reached | **19.97 events/s** | 20 events/s (§6.2) |
-| Arrival latency (T1 → an SSE client) | p50 **143.2 ms**, p95 **238.4 ms**, p99 **263.5 ms**, max **454.7 ms** | 250 / 1000 / 2000 / 5000 ms (§3.1) |
-| §3.2 segments | T1-T2 p95 **4.7 ms**, T3-T4 p95 **243.7 ms** | 50 ms, 300 ms |
+| Window and sample size | **300 s**, **7260** update frames, **6002** events produced | ≥ 300 s, ≥ 500 events (**N-1**) |
+| Producer rate reached | **19.98 events/s** | 20 events/s (§6.2) |
+| Arrival latency (T1 → an SSE client) | p50 **140.1 ms**, p95 **235.5 ms**, p99 **256.2 ms**, max **348.6 ms** | 250 / 1000 / 2000 / 5000 ms (§3.1) |
+| §3.2 segments | T1-T2 p95 **4.8 ms**, T3-T4 p95 **241.1 ms** | 50 ms, 300 ms |
 | G-1 and G-2 defect counters | `observation_unaccounted_total` **0**, `stream_newest_dropped_total` **0** | zero (**N-13**, **N-14**) |
-| G-1 identity on the handoff path | received **6729** = accepted + late + duplicates + conflicts + refused **6729**; **0** position gaps | balances exactly (§6.1a) |
+| G-1 identity on the handoff path | received **6677** = accepted + late + duplicates + conflicts + refused **6677**; **0** position gaps | balances exactly (§6.1a) |
 | Assertions | **13 of 13 held** | — |
 
 **This is the right shape for N-1 and it is still not criterion 9's evidence.** It is a **single
@@ -98,34 +100,86 @@ from the manual workflow with its own commit and host, which has not been dispat
 is synthetic: *streaming pipeline exercised with synthetic events only; no live source
 integrated* (scope §6).
 
-### 2.2a The burst — and a capacity finding that does not pass
+### 2.2a The burst — 97 events/s reached, recovery in 5.6 s, and a budget that does NOT hold
+
+The producer's shortfall is **fixed**. The earlier run reached 77 of AD-8 §6.2's 100 events/s;
+the cause was in `generator.due()`, which emitted **at most one event per pair per call** and
+counted the rest as skipped ticks. The achievable rate was therefore one event per pair per loop
+iteration — four events per loop period — and at the burst interval of 40 ms a loop period
+jittering to 50 ms caps the rate at about 80/s whatever the schedule says. The fix is a bounded
+catch-up: `FxGenerator(..., max_catchup=N)` emits up to `N` due sequences per pair per call,
+ending at the newest, so the rate follows the **schedule** rather than the loop's wake-up period.
+**The default is 1, which is the D-24 behaviour byte for byte**, and a load mode uses 16
+(`settings.LOAD_CATCHUP`). Work per call stays bounded, overload still drops the **oldest**
+sequences, and what is dropped is still counted in `skipped_ticks`. **No target was lowered.**
 
 ```
 python e2e/p3_load.py --mode peak_a --seconds 10 --sample-seconds 5
 ```
 
-| Figure | Value |
-|---|---|
-| Producer rate reached | **77.18 events/s** over 10 s (795 events) — against the mode's **100 events/s** |
-| Arrival latency during the burst | p50 **65.5 ms**, p95 **122.5 ms**, p99 **355.6 ms**, max **365.6 ms**, over 312 frames |
-| §3.2 segments | T1-T2 p95 **4.8 ms**, T3-T4 p95 **220.6 ms** |
-| Defect counters | both **0**; the handoff identity balances at **2995 = 2995**, 0 position gaps |
-| Assertions | **11 of 13**, and the two failures are the point |
+| Figure | Value | Budget |
+|---|---|---|
+| Producer rate reached | **97.09 events/s** — 1 000 events over a 10.3 s window, the schedule's exact count | 100 events/s (§6.2) |
+| **N-3 recovery after the burst** | **recovered after 5.56 s** | within 10 s (**N-3**) |
+| Arrival latency during the burst (3 programmatic SSE clients) | p50 **38.0 ms**, p95 **378.1 ms**, p99 **421.9 ms**, max **426.3 ms**, over 351 frames | 250 / 1000 / 2000 / 5000 ms (§3.1) |
+| §3.2 segments | T1-T2 p95 **4.8 ms**, T3-T4 p95 **96.4 ms** | 50 ms, 300 ms |
+| Defect counters | `observation_unaccounted_total` **0**, `stream_newest_dropped_total` **0** | zero (**N-13**, **N-14**) |
+| G-1 identity on the handoff path | received **3400** = accepted + late + duplicates + conflicts + refused **3400**; **0** position gaps | balances exactly (§6.1a) |
+| Assertions | **14 of 14 held** | — |
 
-**The generator does not reach AD-8 §6.2's 100 events/s on this host: it reached 77.** The
-latency budgets held comfortably *at the rate it did reach*, and nothing was lost or unaccounted,
-so this is a **producer capacity finding, not a pipeline failure**. It is reported as a failing
-assertion deliberately: the envelope is what AD-8 commits to testing against, and a run that
-missed it by 23% must not be recorded as having met it. **Criterion 9's burst half is therefore
-UNMET**, and what to do about it — a faster producer, several producers, or an owner decision to
-record 77/s as the measured ceiling of this generator on one host — is the owner's call.
+**How the burst's end is produced, and why that is disclosed.** A load mode is fixed for the life
+of a process, so the driver ends the burst the only way this stack allows: it re-creates the
+**ingestion service alone** with `CBDC_INGESTION_LOAD_MODE=off`, the approved D-24 rate, and then
+polls until all three recovery conditions hold at once — the observation path reports `ok`, the
+durable handoff has **no lag left** (the burst's backlog is drained), and update frames are
+arriving again inside §3.1's p95. The streams stay **open** across the whole interval, so the
+figure is one a client would experience. This is a **producer reconfiguration, not an in-process
+rate change**, and the spool is a named volume, so the backlog the burst left behind genuinely
+survives the re-creation and draining it is genuinely measured. It is recorded as limitation
+**P-9**.
 
-The second failure was an assertion of mine, not a finding: N-1's "≥ 500 frames" is a
-**sustained** criterion and a 10-second burst cannot deliver 500 frames through a path that polls
-every 500 ms. The driver now applies it to the sustained mode only and, for a burst, asserts
-§3.1's budgets over whatever sample the window gives. **N-3's other half — recovery within 10 s
-of the burst's end — is NOT MEASURED**, and the driver now says so in its own output: a load mode
-is fixed for the life of a stack, so this driver never observes the transition out of the burst.
+### 2.3 T1 to T6 under load — the sustained window holds, **the burst does not**
+
+3.5-S measured T1 to T6 on an **idle** stack at the D-24 2 events/s. A render budget that only
+holds when nothing is happening is not evidence for criterion 9, so `e2e/p3_t6_latency.py` now
+takes `--load-mode` and builds its stack with the same four pass-throughs the load driver sets,
+including the durable handoff that carries the rate. T1 is `retrieved_at` and T6 the paint, paired
+through AD-8 §2.4's correlated marker on the single host of F-6: a **subtraction, not an
+estimate**. The composed lower bound is reported beside it and never merged with it.
+
+```
+python e2e/p3_t6_latency.py --only soak --load-mode sustained --soak-seconds 300
+python e2e/p3_t6_latency.py --only soak --load-mode peak_a   --soak-seconds 10
+```
+
+| Load mode | T1 → T6 measured | T5 → T6 | Verdict against §3.1's 1000 ms p95 |
+|---|---|---|---|
+| **sustained**, 20/s, 300 s | **p50 141.4 ms, p95 236.5 ms, p99 257.0 ms, max 334.0 ms**, over **2 416** samples | p95 **1.0 ms** | **HOLDS.** 2 416 ≥ N-1's 500 samples |
+| **peak_a**, 100/s, 10 s, run 1 | **p50 671.4 ms, p95 1226.5 ms, p99 1318.5 ms, max 1318.5 ms**, over **69** samples | p95 **1.5 ms** | **DOES NOT HOLD: p95 1226.5 ms against 1000 ms** |
+| **peak_a**, 100/s, 10 s, run 2 | **p50 772.1 ms, p95 1297.5 ms, max 1553.3 ms**, over **65** samples | p95 **1.4 ms** | **DOES NOT HOLD: p95 1297.5 ms** |
+
+**This is a real breach of AD-8 §3.1 under the authorized burst, and it is recorded as a failing
+assertion rather than smoothed over.** Four things about it:
+
+1. **It reproduced on two independent runs**, each on its own disposable stack (1226.5 ms and
+   1297.5 ms), and the **independent composed lower bound agrees** on both (1224.5 ms, 1295.3 ms).
+   It is therefore not a clock artefact or a single outlier.
+2. **The browser's own render is not the cause.** T5 → T6 is p95 **1.4–1.5 ms** under the burst,
+   against §3.2's 250 ms. The delay is upstream of the paint: the event a browser is shown is
+   already about 0.7 s old when it reaches T5.
+3. **The programmatic SSE clients did not see it** — arrival latency p95 was 378.1 ms in the same
+   burst mode (§2.2a). The two figures measure different consumers over different samples and are
+   not comparable, which is exactly why the browser figure had to be measured instead of inferred
+   from the arrival figure. **3.5-S's idle 478.7 ms T1→T6 says nothing about the burst.**
+4. **No diagnosis is offered here.** Why the pipeline's own delay rises from about 141 ms at 20/s
+   to about 700 ms at 100/s is **not established**, and nothing was changed to make the assertion
+   pass. It is carried as limitation **P-10** and as the reason **official exit criterion 9 remains
+   UNMET**.
+
+N-1's "at least 500 delivered events" is a **sustained** criterion: a 10 s window cannot deliver
+500 frames through a display path that polls every 500 ms (§2.7), so the spec asserts a burst
+minimum of 50 and **records which minimum it asserted** in its own report
+(`min_samples_asserted`). The budget assertion itself was **not** relaxed.
 
 ### 2.4 The first load run — a 40-second sustained window, kept as the earlier record
 
@@ -253,8 +307,9 @@ has to know which path a throughput figure belongs to; this one says so.
 | # | Outstanding | Why it is not done here |
 |---|---|---|
 | **1** | **The ≥ 300 s soak and the burst, recorded from the manual workflow** (A-3, N-1, N-2, N-3) | Q-8 put them in `phase3-load.yml`, which is `workflow_dispatch` only and has **not been dispatched**. The soak has been run **on the author's machine** with the right shape (§2.2), but the recorded evidence needs its own commit and host. **Official exit criterion 9 stays UNMET** |
-| **1a** | **The burst rate itself** (§2.2a) | The generator reached **77 events/s**, not AD-8 §6.2's **100**. A producer change or an owner decision is needed; neither is authorized here |
-| **1b** | **N-3's recovery-after-the-burst half** | A load mode is fixed per stack, so no run observes the transition out of the burst. It is reported as NOT MEASURED |
+| ~~**1a**~~ | ~~The burst rate itself~~ | **DONE**: the bounded catch-up reaches **97.09 events/s** of AD-8 §6.2's 100, the schedule's exact event count (§2.2a) |
+| ~~**1b**~~ | ~~N-3's recovery-after-the-burst half~~ | **DONE**: **recovered after 5.56 s** of the 10 s objective, with the streams open throughout (§2.2a). The burst's end is a producer re-creation, disclosed as **P-9** |
+| **1c** | **T1 → T6 under the burst exceeds AD-8 §3.1's p95** | **MEASURED and FAILING**: p95 **1226.5 ms** and **1297.5 ms** on two runs, against 1000 ms (§2.3). Undiagnosed, nothing was changed to make it pass, and it is on its own **the** reason criterion 9 cannot be claimed |
 | **2** | **The drills recorded from the manual workflow** (A-6, N-10) | They have now been **run on the author's machine** (§2.5) — R-1 to R-6 with R-7 after each — but the drills job of `phase3-load.yml` is manual and has **not been dispatched**, so the recorded evidence with its own commit and host does not exist yet |
 | **3** | **§6.3's connection storm and slow client** (A-4, N-7) | Asserted at unit level in `degradation.test.ts` (the 20-stream limit, no eviction, no-drain destruction); **not yet driven against a real stack** |
 | **4** | **§3.4's reconnect p95 from each recoverable cause** (A-5, N-4) | 3.5-S met it only partly — the restart cause, not each recoverable cause — and that is unchanged |
@@ -267,20 +322,27 @@ has to know which path a throughput figure belongs to; this one says so.
 
 | # | Limitation |
 |---|---|
-| **P-1** | **The load mode is an environment setting of the ingestion service, not a test-only tool.** AD-12 §3.3 says load generation "lives with the fault tooling, outside every runtime image". It is in the service because the only path that carries per-event throughput — the durable spool and handoff — runs there, and driving it from outside would mean reimplementing the spool. The mode is **off by default**, refuses `peak_b` by name, and logs a warning when it is on. **Recorded here as a deviation from AD-12 §3.3's placement, for the owner's awareness**; it changes no approved default |
+| **P-1** | **The load mode is an environment setting of the ingestion service, not a test-only tool.** AD-12 §3.3 says load generation "lives with the fault tooling, outside every runtime image". It is in the service because the only path that carries per-event throughput — the durable spool and handoff — runs there, and driving it from outside would mean reimplementing the spool. The mode is **off by default**, refuses `peak_b` by name, and logs a warning when it is on. **The owner APPROVED this narrow placement exception on 5 December 2026**, strictly off by default; it changes no approved default |
 | **P-2** | **Drill R-4 does not move a clock.** The container's clock cannot be changed without a privilege this stack deliberately withholds, so late events are injected instead. The drill says so in its own output |
 | **P-3** | **`observation_breaker_state` is declared and never set**, and so are AD-2's buffer metrics. §1.2 lists every such metric |
 | **P-4** | **The metrics surface has no authentication.** It is a second listener on the container's own loopback, not published and not proxied, so a scrape must come from inside the container; it answers two paths, takes no parameter and changes no state. Publishing it would be **Gate 4** |
 | **P-5** | **The handoff counters are reported on `/ready`, not as §7.1 metrics**, because the same event also arrives on the poll path and adding it to `observation_events_total` would double-count it |
 | **P-8** | **The three Phase 3 flags could not be enabled on the OIDC pilot stack at all** until this milestone: `OBSERVATIONS_HANDOFF`, `CONTEXT_CLAIMS` and `REVIEW_QUEUE` each required the **inline** `DATABASE_URL`, while that stack blanks it and passes `DATABASE_URL_FILE` so no credential reaches `docker inspect` (AD10-D9). The backend exited 1 with "REVIEW_QUEUE=on requires DATABASE_URL". They now check the **resolved** value. The correction only widens what is accepted, and a flag with no database in either form is still refused — both halves are asserted. **Found by S5's first CI run**, which is the only place the secret-file form is used |
-| **P-7** | **The burst mode reached 77 of AD-8 §6.2's 100 events/s** on the author's host (§2.2a). The shortfall is the producer's, not the pipeline's, and it is recorded as a failing assertion rather than smoothed over |
+| **P-7** | ~~The burst mode reached 77 of AD-8 §6.2's 100 events/s.~~ **Closed**: the bounded catch-up reaches **97.09 events/s** (§2.2a). What remains of it: `max_catchup` is **16** on a load mode, so a loop period above 16 burst intervals (640 ms) would still drop the oldest sequences and count them. Nothing observed came near that |
+| **P-9** | **The burst's end is a producer re-creation, not an in-process rate change.** A load mode is fixed for the life of a process, so `e2e/p3_load.py` re-creates the ingestion service alone on the D-24 rate to end the burst. The streams stay open and the spool's named volume keeps the backlog, so the drain is real; but the interval includes the producer's own restart, and a figure of 5.56 s must be read with that in it |
+| **P-10** | **T1 → T6 exceeds AD-8 §3.1's 1000 ms p95 under the 100 events/s burst** — 1226.5 ms and 1297.5 ms on two runs (§2.3). **Undiagnosed.** T5 → T6 is 1.4–1.5 ms, so it is not the browser's render; the event is already about 0.7 s old at T5. The sustained mode holds comfortably at 236.5 ms. **Criterion 9 stays UNMET because of this** |
+| **P-11** | **One earlier T6 run was voided by the host, not by the system**: a 300 s sustained run reported p99 17 533 ms with a matching 17 291 ms clock-agreement spike and `net::ERR_NETWORK_IO_SUSPENDED` — Windows suspended network I/O mid-run. The run was **discarded and repeated with sleep inhibited**; only the repeat is reported. A figure from a host that went to sleep is not a measurement |
 | **P-6** | **R-5's restore loses the observations accepted after the dump**, by construction. Observations have **no recovery-point objective** in v1 (AD-8 §8.1); the drill reports the loss rather than implying it |
 
 ---
 
 ## 4. Non-claims
 
-- **3.7-S is not reached**, and **official exit criterion 9 is not met**.
+- **3.7-S is not reached**, and **official exit criterion 9 is not met.** The sustained soak, the
+  burst, the burst recovery and T1→T6 under load have all now been run, and **one required budget
+  fails**: T1 → T6 under the 100 events/s burst, at p95 1226.5 ms and 1297.5 ms against AD-8
+  §3.1's 1000 ms (§2.3, **P-10**). Criterion 9 is **not** claimed, and the recorded evidence still
+  has to come from `phase3-load.yml`, which **has never been dispatched**.
 - **Official exit criterion 5 is not claimed**: its exposed-pilot half is **3.7-L** behind
   **Gate 4**, which needs **E-8**, an external security review that **D-26 §1.1** says solo
   approval cannot substitute for.

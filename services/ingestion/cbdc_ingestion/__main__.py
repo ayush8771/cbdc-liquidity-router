@@ -26,7 +26,8 @@ def run(settings: Settings) -> int:
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     service = IngestionService(settings.seed, case_id=settings.case_id,
                                spool_dir=settings.spool_dir,
-                               pair_interval_ms=settings.pair_interval_ms)
+                               pair_interval_ms=settings.pair_interval_ms,
+                               max_catchup=settings.max_catchup)
     if settings.uses_load_mode:
         # Phase 3.7-S (S2), owner decision Q-2. Logged at start-up, because a
         # run's report must state its rate (AD-12 §3.3 "Reporting"), and because

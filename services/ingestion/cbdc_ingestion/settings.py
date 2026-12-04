@@ -55,6 +55,15 @@ LOAD_MODES = {
     "sustained": 200,
     "peak_a": 40,
 }
+
+# How many due sequences one generator call may emit per pair (Phase 3.7-S, S2).
+# `off` keeps the D-24 bound of 1, so the default path is unchanged. A load mode
+# raises it because `due()` emits at most this many per pair per call, which
+# otherwise caps the achievable rate at one event per pair per loop iteration:
+# the first peak_a run reached 77 of AD-8 §6.2's 100 events/s for exactly that
+# reason. 16 covers a loop period of 16 intervals (640 ms at the burst interval)
+# and keeps the work per call bounded, which AD-1 §3.4 requires.
+LOAD_CATCHUP = {"off": 1, "sustained": 16, "peak_a": 16}
 DEFAULT_LOAD_MODE = "off"
 
 DEFAULT_SEED = 20261125
@@ -90,6 +99,11 @@ class Settings:
     def pair_interval_ms(self) -> int:
         """The generator's per-pair interval for this mode. 2 000 ms by default."""
         return LOAD_MODES[self.load_mode]
+
+    @property
+    def max_catchup(self) -> int:
+        """Due sequences one generator call may emit per pair. 1 by default."""
+        return LOAD_CATCHUP[self.load_mode]
 
     @property
     def events_per_second(self) -> float:

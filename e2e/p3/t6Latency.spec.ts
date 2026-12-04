@@ -31,6 +31,14 @@ import { analystToken, signIn, watchBrowser } from "../tests/helpers";
  */
 
 const SOAK_SECONDS = Number(process.env.E2E_SOAK_SECONDS ?? 300);
+// Phase 3.7-S: the synthetic load mode the stack was built with, recorded in the report so a
+// T1-to-T6 figure is never read without the rate it was measured at. "off" is the D-24 2/s.
+const LOAD_MODE = process.env.E2E_LOAD_MODE ?? "off";
+// AD-8 §6.2 authorizes the 100/s burst for up to 10 s. N-1's "at least 500 delivered events over
+// at least 300 s" is a SUSTAINED criterion: a 10 s window cannot deliver 500 frames through a path
+// that polls every 500 ms, so asserting it on a burst would fail the assertion, not the system.
+const BURST = LOAD_MODE === "peak_a";
+const MIN_SAMPLES = BURST ? 50 : 500;
 const T5_T6_BUDGET_MS = 250;        // AD-8 §3.2
 const T1_T6_BUDGET_MS = 1000;       // AD-8 §3.1
 const FIRST_SNAPSHOT_BUDGET_MS = 500;   // AD-8 §3.4, to arrival
@@ -162,6 +170,8 @@ test("@t6 T5-to-T6 render latency stays inside the AD-8 §3.2 budget", async ({ 
     const report = {
       measured: "T5 (stream message decoded) to T6 (commit that showed it), browser monotonic clock",
       soak_seconds: SOAK_SECONDS,
+      load_mode: LOAD_MODE,
+      min_samples_asserted: MIN_SAMPLES,
       messages: samples.length,
       rendered: rendered.length,
       p50_ms: percentile(deltas, 50),
@@ -204,12 +214,13 @@ test("@t6 T5-to-T6 render latency stays inside the AD-8 §3.2 budget", async ({ 
 
     // A soak that saw too few messages is not evidence (AD-8 §3.1 asks for at
     // least 500 delivered events over at least 300 s).
-    expect(rendered.length).toBeGreaterThan(50);
+    expect(rendered.length).toBeGreaterThan(BURST ? 20 : 50);
     expect(report.p95_ms).toBeLessThanOrEqual(T5_T6_BUDGET_MS);
-    // AD-8 §3.1 asks for at least 500 delivered events over at least 300 s.
-    expect(report.t1_to_t6_measured.samples).toBeGreaterThanOrEqual(500);
+    // AD-8 §3.1 asks for at least 500 delivered events over at least 300 s; on a burst the
+    // window itself cannot deliver that many, which MIN_SAMPLES records rather than hides.
+    expect(report.t1_to_t6_measured.samples).toBeGreaterThanOrEqual(MIN_SAMPLES);
     expect(report.t1_to_t6_measured.p95_ms!).toBeLessThanOrEqual(T1_T6_BUDGET_MS);
-    expect(report.t1_to_t6_lower_bound.samples).toBeGreaterThan(50);
+    expect(report.t1_to_t6_lower_bound.samples).toBeGreaterThan(BURST ? 20 : 50);
     expect(report.t1_to_t6_lower_bound.p95_ms!).toBeLessThanOrEqual(T1_T6_BUDGET_MS);
     expect(report.first_snapshot_to_arrival.samples).toBeGreaterThan(0);
     expect(report.first_snapshot_to_arrival.p95_ms!).toBeLessThanOrEqual(FIRST_SNAPSHOT_BUDGET_MS);

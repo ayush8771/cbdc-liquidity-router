@@ -1,6 +1,7 @@
 name: phase3-load
 
-# Phase 3.7-S slice S2 and S4: the synthetic load and soak run (AD-8 §6.2, §9 N-1, N-2, N-3,
+# Phase 3.7-S slices S2 and S4: the synthetic load and soak run, the T1-to-T6 render measurement
+# under load, (AD-8 §6.2, §9 N-1, N-2, N-3,
 # N-13; official exit criterion 9) and AD-8 §8.3's recovery drills R-1 to R-7 (N-10).
 #
 # Owner decisions of 4 December 2026:
@@ -122,6 +123,62 @@ jobs:
             docker compose -p "$p" down --volumes --remove-orphans || true
           done
           rm -rf "$RUNNER_TEMP/cbdc-load" || true
+
+  # AD-8 §3.1's T1-to-T6 figure, measured UNDER the authorized load modes rather than at the
+  # D-24 2 events/s. 3.5-S measured T1 to T6 on an idle stack; a render budget that only holds
+  # when nothing is happening is not evidence for criterion 9, so the same browser probe is run
+  # against a sustained stack and against a burst stack. The 500-sample minimum is a SUSTAINED
+  # criterion and the spec records which minimum it asserted (`min_samples_asserted`).
+  t6-under-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tool versions
+        run: |
+          docker version --format 'docker engine {{.Server.Version}}'
+          docker compose version
+          python3 --version
+          node --version
+
+      - name: Install the Playwright browser
+        run: |
+          set -euo pipefail
+          cd e2e
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: T1-to-T6 under the sustained load mode, 300 s
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_t6_latency.py --only soak --load-mode sustained --soak-seconds 300             --root "$RUNNER_TEMP/cbdc-t6-sustained"
+
+      - name: T1-to-T6 under the 100 events/s burst, 10 s
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_t6_latency.py --only soak --load-mode peak_a --soak-seconds 10             --root "$RUNNER_TEMP/cbdc-t6-burst"
+
+      - name: Upload the T6 reports as evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-t6-under-load-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cbdc-t6-*/t6-reports/*.json
+          if-no-files-found: warn
+
+      - name: Tear down any stack left behind
+        if: always()
+        run: |
+          projects="$(docker compose ls --all --format json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(e["Name"] for e in json.load(sys.stdin) if e["Name"].startswith("cbdc-p3s-")))' || true)"
+          for p in $projects; do
+            docker compose -p "$p" down --volumes --remove-orphans || true
+          done
+          rm -rf "$RUNNER_TEMP"/cbdc-t6-* || true
 
   # AD-8 §8.3's recovery drills. No drill had ever been run in this project before 4 December
   # 2026; they are here rather than in `tests` for the same reason as the soak, and because R-5
