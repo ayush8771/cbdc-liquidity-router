@@ -30,6 +30,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -40,6 +41,29 @@ REPO = Path(__file__).resolve().parents[3]
 CSRF_HEADER = "X-Requested-With"  # middleware/requestGuards.ts REQUIRED_CSRF_HEADER
 QUARANTINE = "/api/rt/v1/review/quarantine"
 QUEUE = "/api/rt/v1/review/queue"
+
+
+def wait_out_edge_limit(what: str, call, attempts: int = 4, delay_s: float = 45.0):
+    """Runs `call`, retrying while the EDGE refuses it as rate limited.
+
+    The Nginx limiter's `cbdc_auth` zone is keyed on the client address, and behind Docker's NAT
+    every request in this job shares one (AD-10 §5.3.1). The step before this one deliberately
+    floods that zone to show the limit works, so the first login or admin call here can arrive on
+    a depleted budget and get a 429. That is the limiter doing its job, not a defect, so it is
+    WAITED OUT rather than worked around: nothing here raises the limit, disables it or bypasses
+    the edge.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return call()
+        except SystemExit as error:
+            text = str(error)
+            if ("429" not in text and "503" not in text) or attempt == attempts:
+                raise
+            print(f"INFO {what}: the edge limiter refused it ({text[:80]}); waiting {delay_s:.0f} s "
+                  f"(attempt {attempt} of {attempts - 1})", flush=True)
+            time.sleep(delay_s)
+    raise SystemExit(f"{what}: still refused by the edge limiter")
 
 
 def sign_in(origin: str, user_id: str, password: str) -> smoke.Client:
@@ -105,6 +129,8 @@ def main() -> int:
     parser.add_argument("--submitter-id", default="u-analyst-1", help="must equal a seeded User.id with role analyst")
     parser.add_argument("--password", default="SmokeOnly-Pw-123")
     parser.add_argument("--skip-user-setup", action="store_true", help="the realm users already exist")
+    parser.add_argument("--settle-seconds", type=float, default=0.0,
+                        help="wait this long first, for the edge limiter's budget to refill (see wait_out_edge_limit)")
     parser.add_argument("--wait-seconds", type=float, default=180)
     args = parser.parse_args()
     origin = args.origin.rstrip("/")
@@ -113,20 +139,25 @@ def main() -> int:
         print(f"FAIL the stack did not answer at {origin}/healthz", file=sys.stderr)
         return 2
 
+    if args.settle_seconds > 0:
+        print(f"INFO waiting {args.settle_seconds:.0f} s for the shared edge limiter's budget to refill", flush=True)
+        time.sleep(args.settle_seconds)
+
     if not args.skip_user_setup:
         with open(args.admin_password_file, encoding="utf-8") as handle:
             admin_password = handle.read().strip()
-        token = smoke.admin_token(origin, args.admin_user, admin_password)
+        token = wait_out_edge_limit("the admin token", lambda: smoke.admin_token(origin, args.admin_user, admin_password))
         # Q-6: a plain realm user. No realm role, no group, no claim of authority is created.
         for user in (args.reviewer_id, args.submitter_id):
-            smoke.ensure_realm_user(origin, args.realm, token, user, args.password)
+            wait_out_edge_limit(f"creating {user}",
+                                lambda u=user: smoke.ensure_realm_user(origin, args.realm, token, u, args.password))
 
     envelope = synthetic_announcement()
     event_id = envelope["event_id"]
     item = f"/api/rt/v1/review/items/{event_id}/decision"
 
-    reviewer = sign_in(origin, args.reviewer_id, args.password)
-    submitter = sign_in(origin, args.submitter_id, args.password)
+    reviewer = wait_out_edge_limit("the reviewer's login", lambda: sign_in(origin, args.reviewer_id, args.password))
+    submitter = wait_out_edge_limit("the submitter's login", lambda: sign_in(origin, args.submitter_id, args.password))
 
     # --- R8: the role comes from the seeded row, never from the token -----------------
     status, payload = get(reviewer, origin, "/api/v1/auth/me")

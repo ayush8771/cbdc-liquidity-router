@@ -208,6 +208,13 @@ jobs:
       # its negative control, together with D-2's refusal of the reviewer at intake and the P-10
       # opaque reference. --skip-user-setup is NOT passed: this harness creates its own two realm
       # users, which carry no realm role, no group and no claim of authority (Q-6).
+      #
+      # --settle-seconds, for the same reason the rate-check step above uses it: the edge limiter's
+      # `cbdc_auth` zone is keyed on the client address, every request in this job shares one
+      # behind Docker's NAT, and the step before this one deliberately floods it. The first run of
+      # this step failed with "could not create the realm user: HTTP 429" — the limiter working as
+      # designed. The depletion is waited out, never raised or bypassed, and the harness also
+      # retries a 429 on its own setup calls.
       - name: The review routes on the OIDC session-cookie path (S5; closes 3.6-S L-4)
         timeout-minutes: 15
         run: |
