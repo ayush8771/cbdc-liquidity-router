@@ -375,11 +375,9 @@ def main(argv=None) -> int:
     except p3.HarnessError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    tokens = json.loads((Path(state["work"]) / "smoke-tokens.json").read_text(encoding="utf-8"))
-    ctx = sp.make_ctx(state) if hasattr(sp, "make_ctx") else None
-    if ctx is None:
-        print("error: the stream probe exposes no context factory", file=sys.stderr)
-        return 1
+    # make_ctx reads the stack's own token file and the shared message schemas, so every check
+    # below goes through the same validated client the stream probe uses.
+    ctx = sp.make_ctx(state)
     status = 1
     try:
         run_drills(ctx, only, Path(state["work"]))
@@ -397,7 +395,6 @@ def main(argv=None) -> int:
             print(f"report: {args.out}")
         if owned and not args.keep:
             p3.cleanup(state, args.root)
-        del tokens
     return status
 
 
