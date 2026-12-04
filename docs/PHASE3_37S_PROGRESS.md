@@ -1,0 +1,147 @@
+# Phase 3.7-S — implementation progress and evidence so far
+
+**Status: v1.0, 4 December 2026. 3.7-S is NOT reached, and no exit is claimed.** This is the
+working record of what the granted 3.7-S scope has produced so far, on branch
+`feature/phase3-target-b`. The authorization is `docs/PHASE3_37S_AUTHORIZATION.md` **v1.1
+(GRANTED)**, whose §7.1 records the owner's decisions **Q-1 to Q-9** of 4 December 2026. Nothing
+here replaces that document's §3 acceptance criteria, §4 exclusions, §8 non-claims or §9
+limitations; all of them stand.
+
+**All four capability gates remain CLOSED.** Operation is **synthetic-only** in the private
+development environment (D-16). The **D-24 defaults are unchanged**: the generator and
+`GET /v1/latest` are still the service default, and every flag this milestone adds is **off in a
+default build** — `OBSERVABILITY` off, `CBDC_INGESTION_LOAD_MODE` at the approved 2 events/s,
+`OBSERVATIONS_HANDOFF`, `CONTEXT_CLAIMS`, `OBSERVATIONS_ROUTE_STATUS` and `REVIEW_QUEUE` off,
+`VITE_T6_PROBE` harness-only, `ppoProjected` disabled and the OpenAPI files **DRAFT**. **No PR,
+no `main` merge, no deployment.** **No privilege, role, trigger or schema change was made**, and
+**S6 (TLS and HSTS) was not implemented**: Q-3 deferred it to 3.7-L behind Gate 4.
+
+---
+
+## 1. What is implemented, slice by slice
+
+| Slice | State | Where |
+|---|---|---|
+| **S1 — observability (C-16)** | **Implemented.** AD-8 §7.1's catalogue as real instruments; §7.2 enforced at the declaration and by a surface scan; §7.3's thirteen alerts as rule definitions with their windows and responder actions; a loopback-only metrics surface with `/metrics` and an observation-path `/ready` | `services/backend/src/metrics/`, `src/metrics/port.ts`, `test/unit/metricsSurface.test.ts`, `test/unit/metricsAlerts.test.ts` |
+| **S3 — resilience and degradation (AD-9)** | **Implemented as tests.** AD-9 §3.1–§3.3 at their exact boundaries on the frames the real hub writes, with fake clocks; backpressure, coalescing and no-drain destruction; graceful shutdown with all 20 streams blocked | `services/backend/test/unit/degradation.test.ts` |
+| **S2 — load and soak (criterion 9)** | **Implemented; one real run recorded below.** The authorized load modes, the driver, and a manually triggered workflow | `services/ingestion/cbdc_ingestion/settings.py`, `generator.py`, `service.py`, `tests/test_load_mode.py`, `e2e/p3_load.py`, `.github/workflows/phase3-load.yml` |
+| **S4 — backup, restore and drills (C-17)** | **Implemented; NOT YET RUN.** A PostgreSQL-consistent dump and restore needing no new role, and drills R-1 to R-6 with R-7 asserted after each | `infra/scripts/db_backup.py`, `e2e/p3_drills.py`, `infra/scripts/tests/test_db_backup.py`, `tests/test_p3_drills.py` |
+| **S5 — OIDC security verification** | **Implemented; verified by CI, not on the author's machine.** The three review routes on the session-cookie path, closing 3.6-S **L-4** | `infra/testing/oidc_smoke/run_review_checks.py`, `.github/workflows/phase3-oidc-smoke.yml` |
+| **S6 — TLS and HSTS** | **NOT implemented.** Q-3 deferred it; **E-7** and limitation **M-7** stay open | — |
+
+### 1.1 How the instruments reach the observation module
+
+The instrument interface lives at `services/backend/src/metrics/port.ts`, deliberately **outside**
+`src/observations/`. The observation module reports through that type and imports no registry,
+exposition format or surface; nothing on the metrics side imports an observation module back. So
+the **AD-6 B-3** graph gains no edge in either direction, the "nothing but `app.ts` and
+`server.ts` imports `observations/`" rule is untouched, and with `NO_INSTRUMENTS` — the default —
+the D-24 behaviour is byte-for-byte what it was. `test/unit/observationIsolation.test.ts` passes
+unchanged.
+
+### 1.2 Which §7.1 metrics are wired, and which are declared only
+
+**A-1 asks that the metrics exist.** They all do, with their HELP and TYPE lines. Which of them
+can actually move in 3.7-S is a different question, and it is answered here so that no reader
+mistakes an absent series for a measured zero:
+
+| Wired and moving | Declared only, and why |
+|---|---|
+| `observation_events_total`, `observation_quarantine_total`, `observation_segment_latency_ms` (T1-T2, T3-T4), `observation_source_delay_ms`, `observation_delivery_latency_ms`, `observation_source_status`, `observation_value_age_ms`, `observation_freshness_state`, `stream_connections`, `stream_reconnects_total`, `stream_rejections_total`, `stream_backpressure_events_total`, `stream_coalesced_updates_total`, `stream_destroyed_no_drain_total` | `observation_breaker_state` — the AD-5 §7.4 breaker is in the **ingestion adapter path**, which is off by default and publishes no status field (AD-8 §5.1). `observation_buffer_*`, `observation_restart_gap_marker` — **AD-2's producer buffer is not implemented** (X-4, X-11). `observation_adapter_faults_total` — the adapter path again. `stream_connect_duration_ms` — the connect interval is measured by the T6 probe, not in the server. `stream_newest_dropped_total` and `observation_unaccounted_total` are **defect counters that must stay zero**, and did |
+
+`observation_delivery_latency_ms` is **T1 to the wire (T5)**, stated in its own help text.
+**T5 to T6 is the browser's** and is measured only by `e2e/p3_t6_latency.py`. The two are never
+added together, and no figure here is presented as an end-to-end T1-to-T6 number.
+
+---
+
+## 2. Measured so far
+
+### 2.1 Test counts, on this machine
+
+| Suite | Command | Result |
+|---|---|---|
+| Backend unit | `node --import tsx --test test/unit/*.test.ts` | **2321 passed**, 0 failed, 0 skipped (2300 before this milestone) |
+| Ingestion | `cd services/ingestion ; python -m pytest -q` | **1560 passed** |
+| Harness and compose | `cd infra/scripts ; python -m pytest tests -q` | **627 passed** before S4; `test_db_backup.py` (11) and `test_p3_drills.py` (17) pass |
+| AD-6 B-3 boundaries | `python infra/scripts/check_import_boundaries.py --require-observation-module` | **rules hold** |
+| T-7 / T-8 guards | `python e2e/p3_safeguards.py protected` / `text` | **PASS**: 475 changes since `28da68f`, none in a protected path beyond the authorized ones; 149 UI and status files, no forbidden phrase |
+
+### 2.2 The first load run — a 40-second sustained window
+
+Run on the author's Windows machine, Docker Engine as installed there, commit at the time of the
+run, seed `20261125` (the `CBDC_INGESTION_SEED` default), one disposable stack:
+
+```
+python e2e/p3_load.py --mode sustained --seconds 40 --sample-seconds 10
+```
+
+| Figure | Value |
+|---|---|
+| Producer rate reached | **19.88 events/s** over 40 s (801 events), against the mode's 20/s |
+| Arrival latency (T1 → an SSE client) | p50 **132.3 ms**, p95 **230.4 ms**, p99 **238.1 ms**, max **278.8 ms**, over **1032** update frames |
+| AD-8 §3.2 segments | T1-T2 p95 **4.8 ms** (budget 50), T3-T4 p95 **240.2 ms** (budget 300) |
+| G-1 defect counter | `observation_unaccounted_total` **0** |
+| G-2 defect counter | `stream_newest_dropped_total` **0** |
+| G-1 identity on the handoff path | received **1616** = accepted + late + duplicates + conflicts + refused **1616**; **0** position gaps |
+| Assertions | **13 of 13 held** |
+
+**What this is not.** It is **40 seconds, not AD-8 N-1's ≥ 300 s window**, so **official exit
+criterion 9 is not met by it**. It is a **single host with no competing load — not a production
+number**. The latency figure is **arrival** latency, AD-8 §2.3.1's narrower interval, **not T1 to
+T6**. And it is **synthetic throughout**: *streaming pipeline exercised with synthetic events
+only; no live source integrated* (scope §6).
+
+### 2.3 A finding worth recording: the poll path has its own ceiling
+
+At 20 events/s produced, the SSE consumers received about **26 update frames a second across
+three streams**, roughly **8.6/s per stream**. That is not a defect and not a loss: the D-24
+display path polls `GET /v1/latest` every 500 ms and that endpoint carries **at most one current
+event per pair**, so the *display* path cannot exceed about **8 events/s per consumer** whatever
+the producer does. Everything above that is **G-2 coalescing**, which is counted
+(`stream_coalesced_updates_total`) and is expected, not loss.
+
+**So AD-8 §6.2's 20/s envelope is carried by the durable handoff path, not by the poll path**, and
+that is where the per-event accounting identity is asserted. A reader of criterion 9's evidence
+has to know which path a throughput figure belongs to; this one says so.
+
+---
+
+## 3. What remains before a 3.7-S exit could even be proposed
+
+| # | Outstanding | Why it is not done here |
+|---|---|---|
+| **1** | **The ≥ 300 s sustained soak and the 10 s burst, recorded from the manual workflow** (A-3, N-1, N-2, N-3) | Q-8 put them in `phase3-load.yml`, which is `workflow_dispatch` only and has **not been dispatched**. **Official exit criterion 9 stays UNMET** until it is |
+| **2** | **Drills R-1 to R-7 actually run** (A-6, N-10) | `e2e/p3_drills.py` exists and its static checks pass, but **no drill has been run**: the drills job of `phase3-load.yml` is manual too. **No drill has ever been run in this project**, and that is still true |
+| **3** | **§6.3's connection storm and slow client** (A-4, N-7) | Asserted at unit level in `degradation.test.ts` (the 20-stream limit, no eviction, no-drain destruction); **not yet driven against a real stack** |
+| **4** | **§3.4's reconnect p95 from each recoverable cause** (A-5, N-4) | 3.5-S met it only partly — the restart cause, not each recoverable cause — and that is unchanged |
+| **5** | **A-10: one Compose run with every 3.4-S / 3.5-S / 3.6-S feature on at once** | Not run. 3.4-S **L-7** recorded it as never done, and it still is |
+| **6** | **A-2's alert firing on a live stack** (N-9) | The rules and their negative controls are unit-tested, which is what Q-4 asks for; nothing has fired against a running stack |
+| **7** | **S5 verified in CI** | The harness is written and wired into `phase3-oidc-smoke.yml`; the run on this commit is the evidence, and it had not completed when this document was written |
+| **8** | **The 3.7-S exit record itself** | A-11 needs CI green on the branch, and the exit record needs every figure with its window, sample size, rate, host and commit |
+
+### 3.1 Limitations this work carries, in addition to the authorization's §9
+
+| # | Limitation |
+|---|---|
+| **P-1** | **The load mode is an environment setting of the ingestion service, not a test-only tool.** AD-12 §3.3 says load generation "lives with the fault tooling, outside every runtime image". It is in the service because the only path that carries per-event throughput — the durable spool and handoff — runs there, and driving it from outside would mean reimplementing the spool. The mode is **off by default**, refuses `peak_b` by name, and logs a warning when it is on. **Recorded here as a deviation from AD-12 §3.3's placement, for the owner's awareness**; it changes no approved default |
+| **P-2** | **Drill R-4 does not move a clock.** The container's clock cannot be changed without a privilege this stack deliberately withholds, so late events are injected instead. The drill says so in its own output |
+| **P-3** | **`observation_breaker_state` is declared and never set**, and so are AD-2's buffer metrics. §1.2 lists every such metric |
+| **P-4** | **The metrics surface has no authentication.** It is a second listener on the container's own loopback, not published and not proxied, so a scrape must come from inside the container; it answers two paths, takes no parameter and changes no state. Publishing it would be **Gate 4** |
+| **P-5** | **The handoff counters are reported on `/ready`, not as §7.1 metrics**, because the same event also arrives on the poll path and adding it to `observation_events_total` would double-count it |
+| **P-6** | **R-5's restore loses the observations accepted after the dump**, by construction. Observations have **no recovery-point objective** in v1 (AD-8 §8.1); the drill reports the loss rather than implying it |
+
+---
+
+## 4. Non-claims
+
+- **3.7-S is not reached**, and **official exit criterion 9 is not met**.
+- **Official exit criterion 5 is not claimed**: its exposed-pilot half is **3.7-L** behind
+  **Gate 4**, which needs **E-8**, an external security review that **D-26 §1.1** says solo
+  approval cannot substitute for.
+- **No gate passes.** All four stay **CLOSED**.
+- **No measurement here is a production number**, and no figure from the synthetic path says
+  anything about routing quality.
+- **No real network fault has been exercised**; the live-transport set — TLS handshake failure,
+  DNS failure, socket reset, redirect following, A-9 T-5 egress — stays outstanding.
+- **No knowledge is written. Gate 2 stays CLOSED**, and ScrapeGraphAI and C-13 stay unapproved.
