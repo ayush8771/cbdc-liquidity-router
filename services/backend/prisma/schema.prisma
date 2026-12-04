@@ -17,6 +17,12 @@ datasource db {
 enum Role {
   viewer
   analyst
+  /// Phase 3.6-S, owner decision D-3. AD10-D18 allows `reviewer` "only with
+  /// AD-11", and AD-11 is an approved document since 3 December 2026. The role
+  /// is read from the seeded User row, never from an IdP claim (D-27 R8,
+  /// AD10-D18), so no IdP-driven authorization is introduced. It grants
+  /// exactly one thing: deciding a quarantined synthetic item.
+  reviewer
 }
 
 enum TransactionStatus {
@@ -346,4 +352,137 @@ model ContextClaim {
   items       Json
 
   @@unique([requestKind, recordId])
+}
+
+// ---- Phase 3.6-S (AD-12 Part B, AD-11 P-4/P-5/P-10; AD-1 §2.2 C-11, C-12) ----
+//
+// Synthetic-only. Every row on these three tables is a synthetic announcement
+// or bank-holiday item and its review. Real observed data must NOT be admitted
+// on this path: AD11-D5's table-or-schema + role separation is NOT implemented,
+// so synthetic and observed are distinct by query, not by privilege, exactly as
+// 3.4-S exit L-5 records.
+//
+// All three are append-only by PRIVILEGE, not by convention: cbdc_app holds
+// SELECT and INSERT and no UPDATE or DELETE (infra/scripts/db-roles.sql), which
+// `npm run db:roles:verify` asserts against a live database. There is no
+// retention job and no deletion privilege (D-5; AD11-D13 — the pilot never
+// erases).
+
+/// AD-11 P-4 (AD-1 §2.2 C-11): the DURABLE quarantine store. Valid envelopes
+/// withheld pending human review. Distinct from the ingestion service's
+/// in-memory withholding, which stores no payload and is unchanged.
+///
+/// A quarantined item is NEVER served as a value (AD-4 §6): there is no read
+/// path to it but the review queue, and the review module imports nothing from
+/// routing, mappers, the inference client, observations or the knowledge layer.
+model QuarantinedEvent {
+  /// The envelope's own event_id (AD-4 §2), so a redelivery is one row.
+  eventId         String   @id @db.Uuid
+  /// "announcement" or "bank_holiday" in this slice; a CHECK constraint holds
+  /// the pair, because the review flow must never accept an fx_rate value.
+  eventType       String
+  subject         String
+  sourceId        String
+  /// AD-4 §6's reason. REVIEW_REQUIRED for every unreviewed announcement or
+  /// extracted item; a CHECK constraint holds the closed set.
+  reason          String
+  payloadHash     String
+  sourceTimestamp DateTime? @db.Timestamptz(3)
+  /// The accepted envelope, verbatim. Never rendered as HTML and never put in
+  /// a model prompt (AD-4 §4): announcement text is untrusted plain text.
+  envelope        Json
+  /// AD-4 §3.2's class, taken from the validated envelope. Fixed "synthetic"
+  /// by a CHECK constraint: this table may hold nothing else (E-x3).
+  provenanceClass String   @default("synthetic")
+  /// The authenticated intake submitter. A reviewer may never be the submitter
+  /// (D-2, AD11-D9), which the intake route enforces by refusing the reviewer
+  /// role outright — so there is no self-review and no waiver path in code
+  /// (AD10-D19).
+  submittedBy     String
+  insertedAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([insertedAt])
+}
+
+/// AD-11 P-5 (AD-1 §2.2 C-12): review records. Append-only. An approval and a
+/// refusal are both a NEW row (AD11-D4); nothing is ever updated or deleted,
+/// and the privilege split is what enforces that.
+///
+/// `outcome = approved` means DISPLAY ONLY (AD-4 §6). It is NOT knowledge and
+/// it writes nothing to the knowledge layer: that needs Gate 2, which is
+/// CLOSED. There is no code path from this table to data/knowledge/.
+model ReviewRecord {
+  id                 String   @id @default(uuid()) @db.Uuid
+  /// The P-4 item reviewed. Deliberately NO foreign key: AD11-D12 requires a
+  /// review record to outlive its evidence, so a row whose evidence is gone
+  /// resolves as "deleted by retention" rather than failing at read time.
+  quarantineEventId  String   @db.Uuid
+  /// AD11-D12 option (b): a non-payload digest of the evidence, so the
+  /// decision stays verifiable after the evidence is gone. The payload itself
+  /// is never copied here.
+  evidenceDigest     String
+  /// "approved" or "refused", held by a CHECK constraint.
+  outcome            String
+  /// AD11-D3: the OPAQUE mapped reviewer reference — the enrolment row's id in
+  /// ReviewerIdentity. Never a name, an email, an issuer or an IdP subject.
+  reviewerRef        String   @db.Uuid
+  /// The reviewer's free-text reason, bounded and ASCII-only.
+  reason             String
+  /// On approval, the id of the new superseding event (AD-4 §6). Null on a
+  /// refusal: a refusal supersedes nothing and is recorded, with no write.
+  supersedingEventId String?  @db.Uuid
+  decidedAt          DateTime @default(now()) @db.Timestamptz(3)
+
+  /// One decision per item. The constraint -- not a prior read -- is what makes
+  /// that safe when two decisions arrive at once: the second gets a 409.
+  @@unique([quarantineEventId])
+  @@index([decidedAt])
+}
+
+/// AD-11 P-10: reviewer identities — the append-only mapping from an
+/// authenticated (issuer, subject) to the opaque reference P-5 stores (AD11-D3,
+/// AD-4 §2: an opaque internal ID, never a name or email).
+///
+/// UNIQUENESS AND DEACTIVATION, resolved before the migration (owner request).
+/// AD-11 P-10 says "append-only mapping; deactivation is a new row", which a
+/// plain UNIQUE(issuer, subject) makes impossible: a deactivation row could
+/// never be inserted. A unique index restricted to the active rows does not
+/// work either, because with no UPDATE privilege the earlier active row stays,
+/// so the deactivation would never take effect.
+///
+/// The resolution: rows are of two KINDS, and the uniqueness is PARTIAL.
+///   * `kind = "enrolment"` — at most ONE per (issuer, subject), ever,
+///     enforced by a partial unique index. Its `id` IS the stable opaque
+///     reference, random and not derived from the subject, so it can never be
+///     brute-forced back to an IdP subject the way a UUIDv5 of it could.
+///   * `kind = "deactivation"` — any number, each naming the enrolment row it
+///     revokes in `supersedesRef`.
+/// A reviewer is active iff an enrolment row exists for the subject and no
+/// deactivation row names it. That is decided by a query over append-only
+/// rows, needs no UPDATE, and is deterministic under concurrency.
+///
+/// Known limit, deliberate: because the enrolment index is unique over ALL
+/// enrolment rows, a deactivated reviewer cannot be re-enrolled — a second
+/// enrolment is refused by the database. Re-enrolment is out of 3.6-S scope;
+/// it would need an approved change (a generation column in the index).
+///
+/// Enrolment happens on first use: an authenticated user holding the `reviewer`
+/// role with no enrolment row gets one inserted. That needs INSERT and SELECT
+/// and no new role or script.
+model ReviewerIdentity {
+  id             String   @id @default(uuid()) @db.Uuid
+  /// "enrolment" or "deactivation", held by a CHECK constraint.
+  kind           String
+  /// The IdP issuer and subject. Under D-27 R8 the ROLE still comes from the
+  /// seeded User row and never from an IdP claim, so this is identity only,
+  /// never authorization.
+  issuer         String
+  subject        String
+  userId         String
+  /// Set on a deactivation row only: the enrolment row id it revokes.
+  supersedesRef  String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([issuer, subject])
+  @@index([supersedesRef])
 }

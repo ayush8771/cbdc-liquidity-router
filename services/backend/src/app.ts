@@ -33,6 +33,13 @@ import { observationStream } from "./observations/route.js";
 import { routeStatusProducer } from "./routeStatus/producer.js";
 import { createContextClaim } from "./contextClaims/route.js";
 import { CLAIM_RATE_LIMIT, CLAIM_RATE_WINDOW_MS, MAX_BODY_BYTES, type ContextClaimStore } from "./contextClaims/port.js";
+import { quarantineIntake, reviewDecision, reviewDeps, reviewQueue } from "./review/routes.js";
+import {
+  MAX_BODY_BYTES as REVIEW_MAX_BODY_BYTES,
+  REVIEW_RATE_LIMIT,
+  REVIEW_RATE_WINDOW_MS,
+  type ReviewStore,
+} from "./review/port.js";
 import type { RouteStatusPort } from "./routeStatus/port.js";
 import type { StreamHub } from "./observations/streamHub.js";
 
@@ -78,6 +85,14 @@ export interface AppOptions {
    * existing 404 handler, as any unknown path does.
    */
   contextClaims?: ContextClaimStore;
+  /**
+   * Phase 3.6-S (AD-12 Part B §6; AD-11 P-4/P-5/P-10). Undefined leaves all
+   * three review routes unmounted, which is the D-24 default: the paths then
+   * fall through to the existing 404 handler, as any unknown path does. The
+   * server provides a store only when REVIEW_QUEUE=on, so the feature is off
+   * by default and the D-24 behaviour is unchanged.
+   */
+  review?: ReviewStore;
   /**
    * Phase 3.2 cookie sessions (contract v0.5). Without it the app keeps the
    * v0.4 development bearer check, unchanged, on every protected route.
@@ -285,6 +300,44 @@ export function createApp(options: AppOptions = {}): Express {
       claimLimit,
       jsonBody(`${MAX_BODY_BYTES}b`),
       createContextClaim(options.contextClaims),
+    );
+  }
+
+  // Phase 3.6-S (AD-12 Part B §6), outside API contract v0.4 and API_ROUTES.
+  // Same mounting order and the same reasoning as the context-claims route
+  // above: `authenticated` is 401 first, the app-wide originGuard has already
+  // decided Origin and CSRF by method and prefix before any body is read, then
+  // the per-user limit, then the body, then the handler's role, item and
+  // duplicate checks.
+  //
+  // This module is a THIRD side, like context claims. It reaches the database
+  // and nothing else: it imports no routing, mapper, inference-client,
+  // observation, memory or knowledge module, so AD-6 B-3's graph gains no path
+  // and there is no function here that could write a fact. A knowledge-layer
+  // write needs Gate 2, which is CLOSED.
+  if (options.review !== undefined) {
+    const reviewLimit: RequestHandler = oidc
+      ? rateLimit({ limit: REVIEW_RATE_LIMIT, windowMs: REVIEW_RATE_WINDOW_MS, securityLog: options.securityLog })
+      : (_req, _res, next) => next();
+    // reviewDeps wraps the security log, so a logging fault cannot turn one of
+    // these 403s into a 500 (D-27 C4; AD-11 Part A §3).
+    const deps = reviewDeps({ store: options.review, securityLog: options.securityLog });
+    // Intake refuses the reviewer role, which is how D-2's reviewer-is-never-
+    // the-submitter rule is enforced: structurally, with no waiver path.
+    app.post(
+      "/api/rt/v1/review/quarantine",
+      authenticated,
+      reviewLimit,
+      jsonBody(`${REVIEW_MAX_BODY_BYTES}b`),
+      quarantineIntake(deps),
+    );
+    app.get("/api/rt/v1/review/queue", authenticated, reviewQueue(deps));
+    app.post(
+      "/api/rt/v1/review/items/:eventId/decision",
+      authenticated,
+      reviewLimit,
+      jsonBody(`${REVIEW_MAX_BODY_BYTES}b`),
+      reviewDecision(deps),
     );
   }
 

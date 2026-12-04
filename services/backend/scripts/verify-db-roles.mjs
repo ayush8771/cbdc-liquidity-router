@@ -25,6 +25,19 @@ const userId = process.env.CBDC_VERIFY_USER_ID ?? "u-analyst-1";
 
 const prisma = new PrismaClient({ datasourceUrl: url });
 const SESSION_ID = "f".repeat(64);
+// Phase 3.6-S fixtures. Fixed UUIDs, and the four inserts that must be ALLOWED
+// carry ON CONFLICT DO NOTHING, so a re-run behaves identically: these tables
+// are append-only, so nothing can be cleaned up between runs, and what is under
+// test is the privilege and the CHECK constraints -- a CHECK violation still
+// raises, while a repeat of the same row does not.
+const QUARANTINE_ID = "3a6c0001-0000-4000-8000-00000000d601";
+const REVIEWER_REF = "3a6c0002-0000-4000-8000-00000000d602";
+/** A column it is safe to name in an UPDATE that must be refused. */
+const UPDATABLE = {
+  QuarantinedEvent: "reason",
+  ReviewRecord: "reason",
+  ReviewerIdentity: "kind",
+};
 const results = [];
 
 /** Runs one statement and records whether it was allowed. */
@@ -108,6 +121,94 @@ try {
     "denied",
     'UPDATE "Explanation" SET "id" = "id" WHERE false',
   );
+  // ---- Phase 3.6-S: P-4, P-5 and P-10 (AD-11; owner decisions D-4, D-5) ----
+  // SELECT and INSERT, and NOTHING else, so all three are append-only by
+  // PRIVILEGE. These checks are the live evidence for acceptance test A-5 and
+  // for the claim that a decision can never be edited or erased.
+  for (const table of ["QuarantinedEvent", "ReviewRecord", "ReviewerIdentity"]) {
+    await attempt(`SELECT ${table}`, "allowed", `SELECT 1 FROM "${table}" LIMIT 1`);
+    // WHERE false touches no row: the privilege is what is under test, not the
+    // data, so these run safely against a populated database.
+    await attempt(`UPDATE ${table}`, "denied", `UPDATE "${table}" SET "${UPDATABLE[table]}" = "${UPDATABLE[table]}" WHERE false`);
+    await attempt(`DELETE ${table}`, "denied", `DELETE FROM "${table}" WHERE false`);
+  }
+  // The intake and the decision must actually work on this role, or the
+  // feature is dead on the OIDC path while passing on the owner-role dev path
+  // -- the gap the 3.5-S2 ContextClaim grant closed.
+  await attempt(
+    "INSERT QuarantinedEvent",
+    "allowed",
+    `INSERT INTO "QuarantinedEvent"("eventId", "eventType", subject, "sourceId", reason, "payloadHash", envelope, "submittedBy")
+     VALUES (${q(QUARANTINE_ID)}::uuid, ${q("announcement")}, ${q("announcement.PHL")}, ${q("synthetic.announcements")},
+             ${q("REVIEW_REQUIRED")}, ${q("0".repeat(64))}, ${q("{}")}::jsonb, ${q(userId)})
+     ON CONFLICT DO NOTHING`,
+  );
+  await attempt(
+    "INSERT ReviewerIdentity enrolment",
+    "allowed",
+    `INSERT INTO "ReviewerIdentity"(id, kind, issuer, subject, "userId")
+     VALUES (${q(REVIEWER_REF)}::uuid, ${q("enrolment")}, ${q("cbdc.user")}, ${q(`verify-${REVIEWER_REF}`)}, ${q(userId)})
+     ON CONFLICT DO NOTHING`,
+  );
+  await attempt(
+    "INSERT ReviewRecord",
+    "allowed",
+    `INSERT INTO "ReviewRecord"(id, "quarantineEventId", "evidenceDigest", outcome, "reviewerRef", reason)
+     VALUES (gen_random_uuid(), ${q(QUARANTINE_ID)}::uuid, ${q("1".repeat(64))}, ${q("refused")}, ${q(REVIEWER_REF)}::uuid, ${q("verify-db-roles")})
+     ON CONFLICT DO NOTHING`,
+  );
+  // One decision per item: the unique index, not a prior read, is what makes
+  // two concurrent decisions safe.
+  await attempt(
+    "ReviewRecord one decision per item",
+    "denied",
+    `INSERT INTO "ReviewRecord"(id, "quarantineEventId", "evidenceDigest", outcome, "reviewerRef", reason)
+     VALUES (gen_random_uuid(), ${q(QUARANTINE_ID)}::uuid, ${q("1".repeat(64))}, ${q("refused")}, ${q(REVIEWER_REF)}::uuid, ${q("again")})`,
+  );
+  // A refusal supersedes nothing, and an approval must name its superseding
+  // event (AD-4 §6). Both halves of the CHECK are asserted.
+  await attempt(
+    "ReviewRecord approval needs supersedes",
+    "denied",
+    `INSERT INTO "ReviewRecord"(id, "quarantineEventId", "evidenceDigest", outcome, "reviewerRef", reason)
+     VALUES (gen_random_uuid(), gen_random_uuid(), ${q("2".repeat(64))}, ${q("approved")}, ${q(REVIEWER_REF)}::uuid, ${q("no supersedes")})`,
+  );
+  // P-4 is synthetic-only and holds no displayable value type.
+  await attempt(
+    "QuarantinedEvent refuses fx_rate",
+    "denied",
+    `INSERT INTO "QuarantinedEvent"("eventId", "eventType", subject, "sourceId", reason, "payloadHash", envelope, "submittedBy")
+     VALUES (gen_random_uuid(), ${q("fx_rate")}, ${q("EUR/USD")}, ${q("synthetic.fx")}, ${q("REVIEW_REQUIRED")},
+             ${q("0".repeat(64))}, ${q("{}")}::jsonb, ${q(userId)})`,
+  );
+  await attempt(
+    "QuarantinedEvent refuses real provenance",
+    "denied",
+    `INSERT INTO "QuarantinedEvent"("eventId", "eventType", subject, "sourceId", reason, "payloadHash", envelope, "submittedBy", "provenanceClass")
+     VALUES (gen_random_uuid(), ${q("announcement")}, ${q("announcement.PHL")}, ${q("real.x")}, ${q("REVIEW_REQUIRED")},
+             ${q("0".repeat(64))}, ${q("{}")}::jsonb, ${q(userId)}, ${q("real")})`,
+  );
+  // P-10's partial unique index: one enrolment per subject, ever, while a
+  // deactivation row can always be inserted (schema.prisma explains why).
+  await attempt(
+    "ReviewerIdentity one enrolment per subject",
+    "denied",
+    `INSERT INTO "ReviewerIdentity"(id, kind, issuer, subject, "userId")
+     VALUES (gen_random_uuid(), ${q("enrolment")}, ${q("cbdc.user")}, ${q(`verify-${REVIEWER_REF}`)}, ${q(userId)})`,
+  );
+  await attempt(
+    "ReviewerIdentity deactivation is a new row",
+    "allowed",
+    `INSERT INTO "ReviewerIdentity"(id, kind, issuer, subject, "userId", "supersedesRef")
+     VALUES (gen_random_uuid(), ${q("deactivation")}, ${q("cbdc.user")}, ${q(`verify-${REVIEWER_REF}`)}, ${q(userId)}, ${q(REVIEWER_REF)}::uuid)
+     ON CONFLICT DO NOTHING`,
+  );
+  // D-5: retention enforcement is deferred, so NO role may delete these rows.
+  // cbdc_retention is granted nothing on them -- structurally, by the file's
+  // opening REVOKE ALL and the absence of any later GRANT -- so there is no
+  // separate connection to check here. The DELETE checks above already prove
+  // that the application role cannot remove a quarantined item or a decision.
+
   // No schema changes, and no access to Prisma's migration bookkeeping.
   await attempt("CREATE TABLE", "denied", "CREATE TABLE cbdc_verify_should_fail (x int)");
   await attempt("SELECT _prisma_migrations", "denied", 'SELECT 1 FROM "_prisma_migrations" LIMIT 1');

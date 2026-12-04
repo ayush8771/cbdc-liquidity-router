@@ -6,7 +6,11 @@ import { readFileSync } from "node:fs";
 // Problem messages name fields and entry positions only. They never echo
 // file contents, because the file holds token hashes.
 
-export type Role = "viewer" | "analyst";
+// `reviewer` is Phase 3.6-S (owner decision D-3; AD10-D18 permits it "only
+// with AD-11", approved 3 December 2026). Under D-27 R8 the role is read from
+// the seeded User row and never from an IdP claim, in dev mode and under OIDC
+// alike, so no IdP-driven authorization is introduced.
+export type Role = "viewer" | "analyst" | "reviewer";
 
 export interface DevUser {
   userId: string;
@@ -20,7 +24,7 @@ export interface DevTokensResult {
   problems: string[];
 }
 
-const ROLES: readonly string[] = ["viewer", "analyst"];
+const ROLES: readonly string[] = ["viewer", "analyst", "reviewer"];
 const ENTRY_FIELDS: readonly string[] = ["userId", "email", "role", "tokenSha256"];
 const SHA256_HEX = /^[0-9a-fA-F]{64}$/;
 const EXAMPLE_TEST_EMAIL = /^[^@\s]+@([A-Za-z0-9-]+\.)*example\.test$/i;

@@ -1,8 +1,17 @@
-# Phase 3.6-S — PROPOSED implementation authorization (synthetic-only)
+# Phase 3.6-S — implementation authorization (synthetic-only)
 
-**Status: v1.0, 4 December 2026 — PROPOSED. NOT APPROVED. No code, test, migration, privilege
-change, role, schema or deployment is authorized by this document.** Prepared under **D-26** (solo
-governance: no independent human review) on branch `feature/phase3-target-b`.
+**Status: v1.1, 4 December 2026 — GRANTED by the project owner.** The five §5 decisions were
+answered as recorded in **§8**, and slices **S1 to S4 are implemented** on branch
+`feature/phase3-target-b` (**§9**). The body below §7 is the authorization as proposed and is
+unchanged apart from this status block and the new §8 and §9, so what was granted is substantially
+what was read.
+
+**3.6-S is NOT complete and NO exit is claimed.** No exit record exists, the milestone has not
+exited, and §7's non-claims all stand. Prepared under **D-26** (solo governance: no independent
+human review).
+
+**v1.0, 4 December 2026 — PROPOSED.** Prepared under **D-26** on branch
+`feature/phase3-target-b`.
 
 **All four capability gates remain CLOSED (D-18).** **Gate 2** governs every knowledge-layer write
 and **Gate 3** every provider and every site; neither moves. Operation is **synthetic-only** in the
@@ -182,3 +191,142 @@ rule**; **no FX release workflow**; **no retention enforcement**; and under **D-
 here is **solo and unconfirmed** — a waiver is never independent confirmation, and `confirmed:
 false` stays unimplemented (**E-14**). **Milestones 3.7, 3.3-L, 3.4-L, 3.5-L and 3.6-L stay
 unauthorized.**
+
+---
+
+## 8. The owner's decisions, 4 December 2026 (GRANTED)
+
+| # | Decision as granted |
+|---|---|
+| **D-1** | **The bounded synthetic scope of §3 is APPROVED**, with §3's exclusions E-x1 to E-x9 and §6's acceptance criteria. |
+| **D-2** | **The generator submits; the human reviewer is a distinct principal. No self-review and no waiver.** Implemented **structurally**, not as an after-the-fact comparison: the intake route **refuses the `reviewer` role outright**, so a reviewer cannot submit at all and therefore can never decide an item they submitted. **No waiver exists, none is recorded, and there is no waiver path in the code** (AD10-D19), which a source-level test asserts. AD11-D9 is satisfied without invoking its waiver clause. |
+| **D-3** | **The dedicated `reviewer` role is APPROVED.** AD10-D18 permits `reviewer` "only with AD-11", and AD-11 has been an approved document since 3 December 2026. The role is read from the seeded `User` row and **never from an IdP claim** (D-27 **R8**, AD10-D18), so **no IdP-driven authorization is introduced** and no claim allowlist was needed — §5's D-3 anticipated one, and it turned out not to be required. `reviewer` grants exactly one thing: deciding a quarantined synthetic item. It does **not** grant `ppoProjected`, which stays analyst-only under Gate 1. |
+| **D-4** | **The three additive tables are APPROVED, with the minimum privileges: `SELECT, INSERT` and nothing else.** No UPDATE, no DELETE, so all three are append-only **by privilege**. `cbdc_retention` is granted **nothing** on them. SELECT is genuinely needed, unlike on `ContextClaim`: a reviewer reads the queue and the item, and the P-10 mapping is read to resolve the opaque reference. |
+| **D-5** | **Retention enforcement is DEFERRED.** AD11-D6's values stay recorded in AD-11 §8 and unimplemented; no deletion job and no deletion privilege exist (AD11-D13 — the pilot never erases). |
+
+### 8.1 `ReviewerIdentity` uniqueness and deactivation — resolved before the migration
+
+AD-11 P-10 requires an "append-only mapping" where "deactivation is a new row". Two obvious
+schemas both fail:
+
+- **`UNIQUE (issuer, subject)`** makes deactivation **impossible**: the new row cannot be inserted.
+- **A unique index restricted to the *active* rows** never takes **effect**: with no UPDATE
+  privilege the earlier active row remains, so the deactivation changes nothing.
+
+**The resolution: two row kinds and a PARTIAL unique index.**
+
+- `kind = 'enrolment'` — at most **one per (issuer, subject), ever**, enforced by
+  `CREATE UNIQUE INDEX ... WHERE "kind" = 'enrolment'`. Its `id` **is** the stable opaque reviewer
+  reference P-5 stores. It is a random UUID, not derived from the subject, so unlike a UUIDv5 of
+  `(issuer, subject)` it cannot be brute-forced back to an IdP subject.
+- `kind = 'deactivation'` — names the enrolment it revokes in `supersedesRef`, with its own partial
+  unique index so "active" is a single `EXISTS` test rather than a count two concurrent revocations
+  could skew. CHECK constraints hold each kind to its own shape.
+- A reviewer is **active** iff an enrolment row exists and no deactivation row names it: a query
+  over append-only rows, needing no UPDATE and deterministic under concurrency.
+
+**Enrolment happens on first use**, so no new role, script or seeding step was added.
+
+**Known limit, deliberate and recorded:** because the enrolment index is unique over **all**
+enrolment rows, a deactivated reviewer **cannot be re-enrolled** — a second enrolment is refused by
+the database. Re-enrolment is out of 3.6-S scope and would need an approved change (a generation
+column in the index).
+
+---
+
+## 9. What is implemented on this branch
+
+**Commands run, and their outcomes.** Every figure below is measured, not projected.
+
+| Command | Result |
+|---|---|
+| `cd services\ingestion ; python -m pytest -q` | **1535 passed** |
+| `cd services\backend ; npm test` | **2249 passed, 0 failed** |
+| `cd services\backend ; npx tsc -p tsconfig.json --noEmit` | clean |
+| `python -m pytest tests/` | **193 passed, 9 warnings** (the known `pct_change` FutureWarnings) |
+| `python infra\testing\a4_demo\run_demo.py` | **30/30 checks across 6 scenarios** |
+| `python infra\testing\a4_demo\run_fixture_demo.py` | 12 fixture cases and the breaker sequence, **RESULT: OK (0 failing)** |
+| `bash scripts/verify-36s-privileges.sh` | **43/43 privilege checks as specified, RESULT: OK**, twice in a row |
+
+### 9.1 The live privilege evidence (D-4)
+
+`scripts/verify-36s-privileges.sh` starts a **disposable PostgreSQL 18 container**, applies **every
+committed migration** with `prisma migrate deploy`, applies `infra/scripts/db-roles.sql` as the
+owner, and runs `npm run db:roles:verify` as **`cbdc_app`**. It removes the container on exit and
+touches no existing database. Measured, 4 December 2026:
+
+- **43/43 privilege checks as specified, RESULT: OK** — the 23 that existed before, unchanged, plus
+  **20 new ones**. The new checks prove, against a real database: `SELECT` allowed and `UPDATE` and
+  `DELETE` **denied (42501)** on all three tables; `INSERT` allowed on all three; one decision per
+  item **denied (23505)**; an approval without a superseding event **denied (23514)**; an `fx_rate`
+  and a `real` provenance class in the quarantine store **denied (23514)**; a second enrolment per
+  subject **denied (23505)**; and a deactivation row **allowed**.
+- The migration applied cleanly, so `ALTER TYPE "Role" ADD VALUE 'reviewer'` is confirmed safe
+  inside the migration transaction on PostgreSQL 18.
+- A **second** run gives the same result, so the verifier is re-runnable against a database the
+  first run already wrote to — which matters, because these tables cannot be cleaned up.
+
+### 9.2 Files
+
+| Area | Files |
+|---|---|
+| **S1** generator | `services/ingestion/cbdc_ingestion/announcements.py`, `services/ingestion/tests/test_announcements.py` |
+| **S2–S4** backend | `services/backend/src/review/{port,validate,store,routes}.ts`, `services/backend/test/unit/review.test.ts` |
+| Schema and migration | `services/backend/prisma/schema.prisma`, `prisma/migrations/20261204160000_phase36s_review_queue/migration.sql`, `test/unit/migration.test.ts` |
+| Role and privileges | `services/backend/src/config/devTokens.ts`, `infra/scripts/db-roles.sql`, `services/backend/scripts/verify-db-roles.mjs`, `scripts/verify-36s-privileges.sh` |
+| Wiring | `services/backend/src/app.ts`, `src/server.ts`, `src/config/config.ts` |
+
+### 9.3 Three deviations from §3 and §4, each deliberate
+
+1. **No `AuditLog` row is written** (§4's M-5 is withdrawn). AD-11 §3 makes **P-5 itself** the audit
+   of decisions, and AD-11 Part A §3 sets the precedent that the Phase 3 tables write **no**
+   `AuditLog` row, so contract §6 and Q19 stay unchanged. A refusal is recorded as a **`SecurityEvent`
+   `authz_refused`**, a value the existing CHECK constraint already allows, so no migration touched
+   `SecurityEvent`. Writing `AuditLog` would also have required the reviewer to exist in `User` with
+   that table's `Restrict` foreign key, coupling a review to a Phase 2 table for no gain.
+2. **The P-10 key is the principal, not the IdP subject.** AD11-D3 maps an authenticated
+   `(iss, sub)`; under D-27 **R8** the IdP subject is *already* mapped to a seeded `User.id` before
+   any authorization happens, and the role is read from that row. So the mapping is keyed
+   `("cbdc.user", User.id)` and **the IdP subject is deliberately not copied into P-10** — one fewer
+   place holding it, and the reference survives an IdP subject change.
+3. **The intake does not recompute `payload_sha256`.** It checks the hash is well-formed. The RFC
+   8785 canonicalizer lives in `observations/canonical.ts`, and AD-6 **B-3**'s import boundary —
+   asserted by `test/unit/observationIsolation.test.ts` — forbids the review module from importing
+   it; moving it to a neutral module would be a refactor of approved 3.4-S and 3.5-S code, which
+   this slice is not authorized to make. Carried in the source as
+   `shortcut: <the limit>, <when to upgrade>`.
+
+### 9.4 Acceptance criteria against §6
+
+A-1 to A-13 are all covered. A-10 is covered by the **root** suite's
+`tests/test_stage1e.py::test_generator_cap_matches_knowledge_base_cap`, which still passes among the
+193; it is deliberately **not** re-run from the backend suite, which must need no Python.
+
+### 9.5 Two things found while implementing, both fixed
+
+- **A throwing security log turned a 403 into a 500.** `sessionStore.ts` requires every factory
+  taking a `SecurityLog` to wrap it in `neverThrows`, and the first version did not. Caught by its
+  own test; fixed by `reviewDeps()`, which wraps once so no handler can forget. Authorization now
+  fails **closed** on top of fail-open logging, as D-27 **C4** requires.
+- **AD-10 §6 case (a) is no longer empty — disclosed, not solved.** D-27 recorded that case (a)
+  (a database-backed privileged mutation to make atomic with its security-event write) was empty
+  "only while AD10-D18 and R8 hold". D-3 changes AD10-D18's state, so a review decision is now such
+  a mutation. **AD10-D14 / AD11-D10's definer function is NOT implemented (E-5)**, so a decision's
+  P-5 insert and a refusal's `SecurityEvent` write are **not atomic**. This is a disclosed gap, it
+  is not closed by this slice, and it belongs to whoever next revisits AD10-D14.
+
+### 9.6 What this still does not do
+
+Everything in §7 stands. In particular: **no gate passes**, **no knowledge is written**, **no real
+announcement, site, provider, credential, transport or egress is involved**, **no extraction tool
+is evaluated** (C-13 and ScrapeGraphAI stay unapproved), **no capacity or latency evidence** exists
+and **exit criterion 9 stays UNMET**, **AD11-D5's privilege-level provenance separation stays
+unimplemented** (synthetic and observed are distinct by query and a CHECK constraint, not by
+privilege — 3.4-S exit L-5), the **second-reviewer rule** and the **quarantined-FX release
+workflow** stay out of scope, **retention is unenforced**, and under **D-26** every approval here is
+**solo and unconfirmed** — a waiver is never independent confirmation, and `confirmed: false` stays
+unimplemented (**E-14**).
+
+**No exit record exists and 3.6-S is not complete.** Milestones 3.7, 3.3-L, 3.4-L, 3.5-L and 3.6-L
+stay unauthorized. The work stays on `feature/phase3-target-b`: **no PR, no `main` merge, no
+deployment.**

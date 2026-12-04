@@ -5,6 +5,7 @@ import { ConfigError, isLoopbackHost, loadConfig, type Config } from "./config/c
 import { createDatabaseProbe } from "./db/health.js";
 import { disconnectPrismaClient, getPrismaClient } from "./db/prisma.js";
 import { createPrismaContextClaimStore } from "./contextClaims/store.js";
+import { createPrismaReviewStore } from "./review/store.js";
 import { createPrismaComparisonStore } from "./db/comparisons.js";
 import { createPrismaDashboardRepository } from "./db/dashboard.js";
 import { createPrismaExplanationStore } from "./db/explanations.js";
@@ -99,6 +100,11 @@ const handoff =
 const contextClaims =
   config.contextClaims !== true || prisma === undefined ? undefined : createPrismaContextClaimStore(prisma);
 
+// Phase 3.6-S (AD-12 Part B §6): only with REVIEW_QUEUE=on, and only with a
+// database for the P-4, P-5 and P-10 tables. Off by default, so a D-24 default
+// run registers no review route at all.
+const review = config.reviewQueue !== true || prisma === undefined ? undefined : createPrismaReviewStore(prisma);
+
 const routeStatusPort =
   config.observations?.routeStatus !== true || observations === undefined ? undefined : createRouteStatusPort();
 routeStatusPort?.subscribe((entry) => {
@@ -153,6 +159,7 @@ const server = createApp({
   observationStreams: observations?.hub,
   routeStatusPort,
   contextClaims,
+  review,
 }).listen(PORT, HOST);
 
 server.once("listening", () => {

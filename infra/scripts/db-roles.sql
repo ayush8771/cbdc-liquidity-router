@@ -92,6 +92,30 @@ GRANT UPDATE ("engineResponse") ON "Explanation" TO cbdc_app;
 -- working on the owner-role dev path -- the gap this grant closes.
 GRANT INSERT ON "ContextClaim" TO cbdc_app;
 
+-- Phase 3.6-S (AD-11 P-4, P-5, P-10; AD-1 §2.2 C-11, C-12), owner decision
+-- D-4: the MINIMUM the review flow needs, and nothing more.
+--
+-- SELECT and INSERT, with NO UPDATE and NO DELETE on any of the three, so all
+-- three are append-only by PRIVILEGE (AD11-D4: a decision is always a new row;
+-- AD11-D13: the pilot never erases). SELECT is genuinely required here, unlike
+-- on ContextClaim: a reviewer reads the queue and the item being decided, and
+-- the P-10 mapping is read to resolve the opaque reviewer reference. So these
+-- tables use Prisma's ordinary reads, while the inserts still go through
+-- createMany so a duplicate is a count rather than an exception.
+--
+-- Owner decision D-5: retention enforcement is DEFERRED. cbdc_retention is
+-- deliberately given NOTHING on these tables, so no role in the system can
+-- delete a quarantined item or a review record. AD11-D6's retention values are
+-- recorded in AD-11 §8 and are not implemented.
+--
+-- Synthetic-only (E-x3). AD11-D5's table-or-schema + role separation of
+-- synthetic from observed data is NOT implemented: these rows are held apart
+-- from observed data by query and by a CHECK constraint, not by privilege,
+-- exactly as 3.4-S exit L-5 records. Real observed data must not be admitted
+-- on this path, which the intake validator enforces by requiring all four
+-- AD-4 §3.2 synthetic markers.
+GRANT SELECT, INSERT ON "QuarantinedEvent", "ReviewRecord", "ReviewerIdentity" TO cbdc_app;
+
 -- cbdc_retention: the 3.7 retention job. Created now, used by nothing yet.
 -- Never a Phase 2 business record.
 GRANT SELECT, DELETE ON "Session", "SecurityEvent" TO cbdc_retention;

@@ -65,6 +65,19 @@ const FOURTH_ADDITIONS = [/\n\/\/ ---- Phase 3\.4-S1: durable observation events
 const SIXTH_ADDITIONS = [/\n\n\/\/\/ AD-11 P-6 [\s\S]*?\nmodel ContextClaim \{[\s\S]*?\n\}/];
 const SIXTH_MANUAL_EDITS_START = "-- Manual edits: Prisma has no CHECK constraint.";
 
+// What the seventh migration added to schema.prisma (Phase 3.6-S: AD-11 P-4,
+// P-5 and P-10, plus the `reviewer` enum value for owner decision D-3). The
+// model block sits at the end of the file; the enum value does not, so it is
+// stripped separately.
+const SEVENTH_ADDITIONS = [/\n\n\/\/ ---- Phase 3\.6-S \(AD-12 Part B[\s\S]*$/];
+
+// The `reviewer` enum value sits near the TOP of schema.prisma, inside the Role
+// enum, so unlike every other addition it is not swept up by a rule that runs
+// to the end of the file. Every snapshot below predates the seventh migration,
+// so every one of them has to remove it.
+const SEVENTH_ENUM_ADDITION = [/\n  \/\/\/ Phase 3\.6-S, owner decision D-3\.[\s\S]*?\n  reviewer\n/];
+const SEVENTH_MANUAL_EDITS_START = "-- Manual edits. Prisma expresses neither a CHECK constraint";
+
 const migrationDirs = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name)
@@ -90,27 +103,38 @@ function schemaWithout(name: string, ...groups: RegExp[][]): string {
 
 /** The schema as it was before the second migration. */
 function previousSchemaFile(): string {
-  return schemaWithout("schema.previous.prisma", THIRD_ADDITIONS, SECOND_ADDITIONS);
+  return schemaWithout("schema.previous.prisma", SEVENTH_ENUM_ADDITION, THIRD_ADDITIONS, SECOND_ADDITIONS);
 }
 
 /** The schema as it was after the second migration and before the third. */
 function secondSchemaFile(): string {
-  return schemaWithout("schema.second.prisma", THIRD_ADDITIONS);
+  return schemaWithout("schema.second.prisma", SEVENTH_ENUM_ADDITION, THIRD_ADDITIONS);
 }
 
 /** The schema as it was after the third migration and before the fourth. */
 function thirdSchemaFile(): string {
-  return schemaWithout("schema.third.prisma", FOURTH_ADDITIONS);
+  return schemaWithout("schema.third.prisma", SEVENTH_ENUM_ADDITION, FOURTH_ADDITIONS);
 }
 
 /** The schema as it was after the fourth migration and before the fifth. */
 function fourthSchemaFile(): string {
-  return schemaWithout("schema.fourth.prisma", SIXTH_ADDITIONS, FIFTH_ADDITIONS);
+  return schemaWithout(
+    "schema.fourth.prisma",
+    SEVENTH_ENUM_ADDITION,
+    SEVENTH_ADDITIONS,
+    SIXTH_ADDITIONS,
+    FIFTH_ADDITIONS,
+  );
 }
 
 /** The schema as it was after the fifth migration and before the sixth. */
 function fifthSchemaFile(): string {
-  return schemaWithout("schema.fifth.prisma", SIXTH_ADDITIONS);
+  return schemaWithout("schema.fifth.prisma", SEVENTH_ENUM_ADDITION, SEVENTH_ADDITIONS, SIXTH_ADDITIONS);
+}
+
+/** The schema as it was after the sixth migration and before the seventh. */
+function sixthSchemaFile(): string {
+  return schemaWithout("schema.sixth.prisma", SEVENTH_ENUM_ADDITION, SEVENTH_ADDITIONS);
 }
 
 function migrateDiff(from: string[], to: string[]): string {
@@ -130,14 +154,15 @@ function migrateDiff(from: string[], to: string[]): string {
 }
 
 describe("prisma migrations", () => {
-  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, then Phase 3.5-S2, in order", () => {
-    assert.equal(migrationDirs.length, 6);
+  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, then Phase 3.6-S, in order", () => {
+    assert.equal(migrationDirs.length, 7);
     assert.match(migrationDirs[0]!, /^\d{14}_init$/);
     assert.match(migrationDirs[1]!, /^\d{14}_failure_code_fee_cost_usd$/);
     assert.match(migrationDirs[2]!, /^\d{14}_phase32_session_security_event$/);
     assert.match(migrationDirs[3]!, /^\d{14}_phase34s1_observation_replay$/);
     assert.match(migrationDirs[4]!, /^\d{14}_phase34s4_handoff_cursor_provenance$/);
     assert.match(migrationDirs[5]!, /^\d{14}_phase35s2_context_claims$/);
+    assert.match(migrationDirs[6]!, /^\d{14}_phase36s_review_queue$/);
   });
 
   it("locks the provider to postgresql", () => {
@@ -234,7 +259,7 @@ describe("prisma migrations", () => {
     assert.ok(start > 0, "the requestKind and trustLevel CHECK constraints are missing");
     const generated = migrateDiff(
       ["--from-schema-datamodel", fifthSchemaFile()],
-      ["--to-schema-datamodel", "prisma/schema.prisma"],
+      ["--to-schema-datamodel", sixthSchemaFile()],
     );
     const header = committed.indexOf("-- CreateTable");
     assert.equal(committed.slice(header, start).trimEnd(), generated.trimEnd());
@@ -330,5 +355,104 @@ describe("prisma migrations", () => {
     assert.ok(
       migrationSql(migrationDirs[1]!).includes(`CHECK ("failureCode" IS NULL OR "status" = 'failed')`),
     );
+  });
+
+  // ---------------------------------------------- Phase 3.6-S (D-1 to D-5)
+
+  it("the seventh migration matches Prisma's generated SQL, followed by its manual edits", () => {
+    const committed = migrationSql(migrationDirs[6]!);
+    assert.ok(committed.startsWith("-- Phase 3.6-S (S2, S3), authorized in"), "the authorization header is missing");
+    const start = committed.indexOf(SEVENTH_MANUAL_EDITS_START);
+    assert.ok(start > 0, "the CHECK constraints and partial unique indexes are missing");
+    const generated = migrateDiff(
+      ["--from-schema-datamodel", sixthSchemaFile()],
+      ["--to-schema-datamodel", "prisma/schema.prisma"],
+    );
+    const header = committed.indexOf("-- AlterEnum");
+    assert.ok(header > 0, "the enum value for owner decision D-3 is missing");
+    assert.equal(committed.slice(header, start).trimEnd(), generated.trimEnd());
+  });
+
+  it("the seventh migration only adds, and touches no Phase 2, Phase 3.2 or role object", () => {
+    const sql = migrationSql(migrationDirs[6]!)
+      .split("\n")
+      .filter((line) => !line.startsWith("--"))
+      .join("\n");
+    assert.doesNotMatch(sql, /(DROP|DELETE|TRUNCATE|RENAME)/i);
+    assert.doesNotMatch(sql, /UPDATE\s+"/i, "no row is rewritten");
+    // Exactly the three new AD-11 tables, and no ALTER TABLE on anything else:
+    // the only ALTERs are the CHECK constraints on the new tables themselves.
+    assert.deepEqual(
+      [...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]),
+      ["QuarantinedEvent", "ReviewRecord", "ReviewerIdentity"],
+    );
+    for (const table of new Set([...sql.matchAll(/ALTER TABLE "(\w+)"/g)].map((m) => m[1]))) {
+      assert.ok(
+        table === "QuarantinedEvent" || table === "ReviewRecord" || table === "ReviewerIdentity",
+        `the seventh migration alters ${table}`,
+      );
+    }
+    // E-12 stays bounded: no role, no privilege change, no trigger, no view,
+    // no definer function and no separate schema. AD-11 Part A remains the
+    // only database enforcement in effect, and the GRANTs live in
+    // infra/scripts/db-roles.sql, which is applied separately and idempotently.
+    assert.doesNotMatch(sql, /CREATE (ROLE|VIEW|FUNCTION|TRIGGER|SCHEMA)|GRANT|REVOKE/i);
+    // The one enum value owner decision D-3 authorizes, and nothing else.
+    assert.deepEqual(
+      [...sql.matchAll(/ADD VALUE '(\w+)'/g)].map((m) => m[1]),
+      ["reviewer"],
+    );
+  });
+
+  it("holds the review tables to their closed sets and to one decision per item", () => {
+    const sql = migrationSql(migrationDirs[6]!);
+    // P-4 is synthetic-only and carries no displayable value type.
+    assert.ok(sql.includes(`CHECK ("eventType" IN ('announcement', 'bank_holiday'))`));
+    assert.ok(sql.includes(`CHECK ("provenanceClass" = 'synthetic')`));
+    // AD-4 §6's closed reason set.
+    assert.match(sql, /CHECK \("reason" IN \('FUTURE_SOURCE_TIMESTAMP', 'VALUE_OUT_OF_RANGE', 'VALUE_JUMP', 'REVIEW_REQUIRED'\)\)/);
+    // AD11-D4: an approval names its superseding event, a refusal names none.
+    assert.ok(sql.includes(`CHECK ("outcome" IN ('approved', 'refused'))`));
+    assert.match(sql, /"outcome" = 'approved' AND "supersedingEventId" IS NOT NULL/);
+    assert.match(sql, /"outcome" = 'refused' AND "supersedingEventId" IS NULL/);
+    assert.match(sql, /CREATE UNIQUE INDEX "ReviewRecord_quarantineEventId_key"/);
+  });
+
+  it("resolves P-10 uniqueness with a PARTIAL index, so a deactivation can still be inserted", () => {
+    // The resolution the owner asked for before the migration. A plain
+    // UNIQUE(issuer, subject) would make AD-11 P-10's "deactivation is a new
+    // row" impossible, and an index restricted to the ACTIVE rows could never
+    // take effect without an UPDATE privilege this role must not hold.
+    const sql = migrationSql(migrationDirs[6]!);
+    assert.ok(sql.includes(`CHECK ("kind" IN ('enrolment', 'deactivation'))`));
+    assert.match(
+      sql,
+      /CREATE UNIQUE INDEX "ReviewerIdentity_enrolment_key"\s+ON "ReviewerIdentity"\("issuer", "subject"\) WHERE "kind" = 'enrolment';/,
+    );
+    assert.match(
+      sql,
+      /CREATE UNIQUE INDEX "ReviewerIdentity_deactivation_key"\s+ON "ReviewerIdentity"\("supersedesRef"\) WHERE "kind" = 'deactivation';/,
+    );
+    // A deactivation must name the enrolment it revokes; an enrolment must not.
+    assert.match(sql, /"kind" = 'enrolment' AND "supersedesRef" IS NULL/);
+    assert.match(sql, /"kind" = 'deactivation' AND "supersedesRef" IS NOT NULL/);
+    // No UNIQUE over all rows of (issuer, subject): that is the whole point.
+    assert.doesNotMatch(sql, /CREATE UNIQUE INDEX[^;]*"ReviewerIdentity"\("issuer", "subject"\);/);
+  });
+
+  it("adds no foreign key, so a review record can outlive its evidence", () => {
+    // AD11-D12, and AD-6 §6.1: nothing here may block, delay or cascade a
+    // routing record's write, and a P-5 row whose P-4 evidence is gone must
+    // read as "deleted by retention" rather than fail.
+    //
+    // Comment lines are stripped first: the header explains at length why
+    // there is no foreign key and why a dangling reference must read as
+    // unknown, so scanning the prose would match the explanation rather than
+    // the SQL.
+    const sql = migrationSql(migrationDirs[6]!)
+      .split("\n")
+      .filter((line) => !line.startsWith("--"))
+      .join("\n");
+    assert.doesNotMatch(sql, /FOREIGN KEY|REFERENCES/i);
   });
 });

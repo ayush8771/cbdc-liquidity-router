@@ -1,0 +1,294 @@
+// Phase 3.6-S3: the human review queue (AD-12 Part B §6; AD-1 §2.2 C-12).
+//
+// Three routes, all under /api/rt/v1/review, all mounted only when the store is
+// provided — so with the feature off the paths do not exist and fall through to
+// the existing 404 handler, which is the D-24 default.
+//
+//   POST /review/quarantine              intake of a synthetic item   (NOT a reviewer)
+//   GET  /review/queue                   the undecided items          (reviewer only)
+//   POST /review/items/:eventId/decision approve or refuse            (reviewer only)
+//
+// REVIEWER IS NEVER THE SUBMITTER (owner decision D-2; AD11-D9; AD-10 S-11).
+// The rule is enforced by REFUSING THE REVIEWER ROLE AT INTAKE, not by
+// comparing a submitter to a reviewer after the fact. That is deliberate: it
+// makes self-review structurally impossible rather than checked, so there is no
+// self-review path and NO WAIVER PATH IN CODE (AD10-D19), and no owner waiver
+// is created or needed. In the intended flow the submitter is the synthetic
+// generator's harness account; a human reviewer cannot submit at all.
+//
+// Check order, as AD-10 §5.3 and AD-7 §8.1 lay it out. Steps 1 to 4 are
+// middleware composed in app.ts and run BEFORE these handlers, so Origin and
+// CSRF are decided before any body is read:
+//
+//   1 authentication  -> 401
+//   2 Origin          -> 403   (originGuard, by method and prefix)
+//   3 CSRF header     -> 403   (originGuard)
+//   4 rate limit      -> 429   (30/min per user)
+//   5 role            -> 403   below, and a refusal is logged as authz_refused
+//   6 body            -> 422   below
+//   7 item            -> 404   below
+//   8 one per item    -> 409   below, enforced by the P-5 unique index
+//
+// NOTHING HERE WRITES KNOWLEDGE. An approval produces a P-5 row and a
+// superseding event id and stops. A knowledge-layer write needs Gate 2, which
+// is CLOSED (D-4), and this module imports no knowledge, memory, routing,
+// mapper, inference-client or observation module, so there is no function it
+// could call to write one.
+
+import { randomUUID } from "node:crypto";
+import type { RequestHandler } from "express";
+import { ApiError } from "../middleware/errors.js";
+import { neverThrows, type SecurityLog } from "../auth/sessionStore.js";
+import {
+  DEFAULT_QUEUE_LIMIT,
+  MAX_QUEUE_LIMIT,
+  type ReviewStore,
+} from "./port.js";
+import { evidenceDigest, validateDecision, validateIntake } from "./validate.js";
+
+/**
+ * The P-10 mapping's issuer. AD11-D3 maps an authenticated `(iss, sub)` to an
+ * opaque reference; under D-27 R8 the IdP subject is ALREADY mapped to a seeded
+ * `User.id` before any authorization, and the role is read from that row and
+ * never from an IdP claim. So the principal this maps is `User.id`, and the IdP
+ * subject is deliberately NOT copied into P-10 — one fewer place holding it,
+ * and the reference stays stable if the IdP subject ever changes.
+ */
+const PRINCIPAL_ISSUER = "cbdc.user";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+interface Options {
+  readonly store: ReviewStore;
+  readonly securityLog?: SecurityLog;
+}
+
+interface Deps {
+  readonly store: ReviewStore;
+  /** Always wrapped: a logging fault must not turn a 403 into a 500 (D-27 C4). */
+  readonly securityLog: SecurityLog;
+}
+
+/**
+ * Wraps the security log once, here, so no handler below can forget it.
+ * `neverThrows` is the guarantee sessionStore.ts requires of every factory
+ * that takes a SecurityLog: logging is THE one fail-open path, and
+ * authorization must still fail CLOSED on top of it.
+ */
+export function reviewDeps(options: Options): Deps {
+  return { store: options.store, securityLog: neverThrows(options.securityLog) };
+}
+
+/** Step 5 for the two reviewer routes, with the refusal logged (AD-10 S-11). */
+function requireReviewer(deps: Deps, req: Parameters<RequestHandler>[0], action: string): string {
+  const user = req.user;
+  if (user === undefined) throw new ApiError(401, "UNAUTHORIZED", "Authentication is required.");
+  if (user.role !== "reviewer") {
+    // Fail-open logging only (D-27 C4): authorization itself fails CLOSED.
+    deps.securityLog({
+      action: "authz_refused",
+      outcome: "refused",
+      userId: user.userId,
+      requestId: req.requestId,
+      detail: `review: ${action} needs the reviewer role`,
+    });
+    throw new ApiError(403, "FORBIDDEN", "Only a reviewer may act on the review queue.");
+  }
+  return user.userId;
+}
+
+/**
+ * POST /api/rt/v1/review/quarantine — intake (Phase 3.6-S2).
+ *
+ * Refuses the reviewer role outright, which is how D-2 is enforced. Everything
+ * it accepts is synthetic by all four AD-4 §3.2 markers; real observed data
+ * cannot be admitted, because the table has no privilege-level provenance
+ * separation (AD11-D5 unimplemented; 3.4-S exit L-5).
+ */
+export function quarantineIntake(deps: Deps): RequestHandler {
+  return (req, res, next) => {
+    const user = req.user;
+    if (user === undefined) {
+      next(new ApiError(401, "UNAUTHORIZED", "Authentication is required."));
+      return;
+    }
+    // D-2, enforced structurally: a reviewer may never submit, so no reviewer
+    // can ever decide an item they caused to be submitted.
+    if (user.role === "reviewer") {
+      deps.securityLog({
+        action: "authz_refused",
+        outcome: "refused",
+        userId: user.userId,
+        requestId: req.requestId,
+        detail: "review: a reviewer may not submit an item for review",
+      });
+      next(new ApiError(403, "FORBIDDEN", "A reviewer may not submit an item for review."));
+      return;
+    }
+
+    const parsed = validateIntake(req.body);
+    if (!parsed.ok) {
+      next(new ApiError(422, "VALIDATION_ERROR", "Request failed validation.", { errors: parsed.errors }));
+      return;
+    }
+
+    void (async () => {
+      try {
+        const stored = await deps.store.quarantine({ ...parsed.item, submittedBy: user.userId });
+        if (!stored) {
+          // A redelivery of the same event_id keeps its identity (AD-4 §2), so
+          // this is a normal outcome and not an error in the pipeline.
+          next(new ApiError(409, "ITEM_EXISTS", "This event is already quarantined."));
+          return;
+        }
+        res.status(201).json({ eventId: parsed.item.eventId, status: "quarantined", reason: parsed.item.reason });
+      } catch (error) {
+        next(error);
+      }
+    })();
+  };
+}
+
+/**
+ * GET /api/rt/v1/review/queue — the undecided items, oldest first.
+ *
+ * A quarantined item is NEVER served as a value (AD-4 §6): this is the only
+ * read path to one, it is reviewer-only, and the response is plainly a review
+ * queue — the envelope is returned verbatim as DATA, with its text escaped by
+ * JSON encoding and never rendered as HTML (AD-4 §4).
+ */
+export function reviewQueue(deps: Deps): RequestHandler {
+  return (req, res, next) => {
+    let reviewer: string;
+    try {
+      reviewer = requireReviewer(deps, req, "GET /review/queue");
+    } catch (error) {
+      next(error);
+      return;
+    }
+
+    const raw = req.query.limit;
+    let limit = DEFAULT_QUEUE_LIMIT;
+    if (raw !== undefined) {
+      const n = typeof raw === "string" ? Number(raw) : NaN;
+      if (!Number.isSafeInteger(n) || n < 1 || n > MAX_QUEUE_LIMIT) {
+        next(
+          new ApiError(422, "VALIDATION_ERROR", "Request failed validation.", {
+            errors: [`limit: an integer from 1 to ${MAX_QUEUE_LIMIT}`],
+          }),
+        );
+        return;
+      }
+      limit = n;
+    }
+
+    void (async () => {
+      try {
+        const identity = await deps.store.reviewerIdentity(PRINCIPAL_ISSUER, reviewer, reviewer);
+        if (!identity.active) {
+          next(new ApiError(403, "FORBIDDEN", "This reviewer reference has been deactivated."));
+          return;
+        }
+        const items = await deps.store.queue(limit);
+        res.status(200).json({
+          items: items.map((entry) => ({
+            event_id: entry.eventId,
+            event_type: entry.eventType,
+            subject: entry.subject,
+            source_id: entry.sourceId,
+            reason: entry.reason,
+            payload_sha256: entry.payloadHash,
+            quarantined_at: entry.insertedAt.toISOString(),
+            // Verbatim, as data. It is not a value and must not be displayed as
+            // one; `usage: display_only` on the envelope is AD-4's own marker,
+            // and approval permits DISPLAY only, never knowledge (AD-4 §6).
+            envelope: entry.envelope,
+          })),
+          // The reviewer's own opaque reference, so the UI can show whose
+          // decisions are whose without ever holding a name or an email.
+          reviewer_ref: identity.reviewerRef,
+        });
+      } catch (error) {
+        next(error);
+      }
+    })();
+  };
+}
+
+/**
+ * POST /api/rt/v1/review/items/:eventId/decision — approve or refuse.
+ *
+ * Both outcomes are a NEW P-5 row (AD11-D4); nothing is updated or deleted.
+ * An approval records the id of a new superseding event (AD-4 §6) and WRITES
+ * NOTHING ELSE: it emits no envelope onto any stream in this slice, and above
+ * all it writes no fact — that is Gate 2, CLOSED.
+ */
+export function reviewDecision(deps: Deps): RequestHandler {
+  return (req, res, next) => {
+    let reviewer: string;
+    try {
+      reviewer = requireReviewer(deps, req, "POST /review/items/:eventId/decision");
+    } catch (error) {
+      next(error);
+      return;
+    }
+
+    const eventId = req.params.eventId;
+    if (typeof eventId !== "string" || !UUID.test(eventId)) {
+      next(new ApiError(404, "NOT_FOUND", "Unknown resource."));
+      return;
+    }
+    const parsed = validateDecision(req.body);
+    if (!parsed.ok) {
+      next(new ApiError(422, "VALIDATION_ERROR", "Request failed validation.", { errors: parsed.errors }));
+      return;
+    }
+
+    void (async () => {
+      try {
+        const identity = await deps.store.reviewerIdentity(PRINCIPAL_ISSUER, reviewer, reviewer);
+        if (!identity.active) {
+          next(new ApiError(403, "FORBIDDEN", "This reviewer reference has been deactivated."));
+          return;
+        }
+        const item = await deps.store.findItem(eventId);
+        if (item === undefined) {
+          next(new ApiError(404, "NOT_FOUND", "Unknown resource."));
+          return;
+        }
+        // AD11-D12 option (b): a non-payload digest, so the decision stays
+        // verifiable if the evidence is ever removed, without copying the
+        // payload into P-5.
+        const digest = evidenceDigest(item.eventId, item.payloadHash, item.reason);
+        // AD-4 §6: an approval is a NEW event that supersedes the reviewed one.
+        // Its id is minted here and recorded; the event itself is not published
+        // in this slice, and nothing displays it.
+        const supersedingEventId = parsed.outcome === "approved" ? randomUUID() : null;
+
+        const stored = await deps.store.decide({
+          quarantineEventId: item.eventId,
+          evidenceDigest: digest,
+          outcome: parsed.outcome,
+          reviewerRef: identity.reviewerRef,
+          reason: parsed.reason,
+          supersedingEventId,
+        });
+        if (!stored) {
+          next(new ApiError(409, "DECISION_EXISTS", "This item has already been decided."));
+          return;
+        }
+        res.status(201).json({
+          event_id: item.eventId,
+          outcome: parsed.outcome,
+          reviewer_ref: identity.reviewerRef,
+          evidence_digest: digest,
+          superseding_event_id: supersedingEventId,
+          // Said in the response so no caller can mistake what an approval is.
+          effect: "display_only; no knowledge-layer write (Gate 2 is closed)",
+        });
+      } catch (error) {
+        next(error);
+      }
+    })();
+  };
+}

@@ -86,6 +86,13 @@ export interface Config {
    * needs no open stream and no feed.
    */
   contextClaims: boolean;
+  /**
+   * Phase 3.6-S: the AD-12 Part B review queue, OFF unless REVIEW_QUEUE=on, so
+   * the D-24 default build registers none of its three routes. It needs a
+   * database for P-4, P-5 and P-10 and nothing else: no provider, no transport,
+   * no egress and no stream. Synthetic items only.
+   */
+  reviewQueue: boolean;
 }
 
 export const DEFAULTS = {
@@ -250,6 +257,17 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push("CONTEXT_CLAIMS=on requires DATABASE_URL: a claim is stored, so there is nowhere to put it");
   }
 
+  // Phase 3.6-S: the review queue, off by default. It needs a database for the
+  // three append-only tables, and nothing else.
+  const reviewQueueRaw = read("REVIEW_QUEUE");
+  if (reviewQueueRaw !== undefined && !["on", "off"].includes(reviewQueueRaw)) {
+    problems.push('REVIEW_QUEUE must be "on" or "off"');
+  }
+  const reviewQueue = reviewQueueRaw === "on";
+  if (reviewQueue && read("DATABASE_URL") === undefined) {
+    problems.push("REVIEW_QUEUE=on requires DATABASE_URL: a quarantined item and its review are stored");
+  }
+
   // Exactly one mode's settings are read and validated: `dev` never needs an
   // issuer, and `oidc` never reads the token file (contract v0.5 §1).
   let auth: DevAuthConfig | OidcAuthConfig;
@@ -325,6 +343,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     observations:
       observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin, handoff, routeStatus },
     contextClaims,
+    reviewQueue,
   });
 }
 
