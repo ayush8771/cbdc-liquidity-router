@@ -55,6 +55,15 @@ export type AuthContextValue = {
    * It is not part of `api`: that client buffers whole responses and reaches only /api/v1.
    */
   openObservationStream(signal: AbortSignal): Promise<Response>;
+  /**
+   * Sends one displayed-context claim (Phase 3.5-S2, AD-7 §8; AD-11 P-6). Like
+   * `openObservationStream` this is NOT part of `api`: it is a single narrow
+   * capability, so observation code can send a claim without reaching the API
+   * client (AD-6 B-8). It resolves whatever the server answers and never
+   * throws: a claim is advisory, so a failure must stay invisible to the
+   * caller and can never reach a routing path (AD-6 §6.1, T-9).
+   */
+  postContextClaim(body: unknown): Promise<void>;
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

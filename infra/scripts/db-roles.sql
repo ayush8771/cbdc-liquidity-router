@@ -82,6 +82,16 @@ GRANT UPDATE ("engineResponse") ON "RoutingDecision" TO cbdc_app;
 GRANT UPDATE ("engineResponse") ON "Comparison" TO cbdc_app;
 GRANT UPDATE ("engineResponse") ON "Explanation" TO cbdc_app;
 
+-- ContextClaim (AD-11 P-6) is INSERT-only, exactly like SecurityEvent: the
+-- application appends a browser claim and can never read, alter or remove one
+-- (AD11-D13 -- the pilot never erases; 3.5-S2 excludes any read-back). It is
+-- therefore the strictest append-only form, and src/contextClaims/store.ts must
+-- use createMany, not create: Prisma compiles `create` to INSERT ... RETURNING,
+-- which needs SELECT and would fail here. Without this grant the endpoint fails
+-- with "permission denied for table ContextClaim" on the OIDC role path, while
+-- working on the owner-role dev path -- the gap this grant closes.
+GRANT INSERT ON "ContextClaim" TO cbdc_app;
+
 -- cbdc_retention: the 3.7 retention job. Created now, used by nothing yet.
 -- Never a Phase 2 business record.
 GRANT SELECT, DELETE ON "Session", "SecurityEvent" TO cbdc_retention;

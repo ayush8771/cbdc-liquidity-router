@@ -9,7 +9,7 @@ import {
 } from "./types";
 import type { RouteStatus } from "../routeStatus/types";
 import { decodeMessage, type DecodedValue } from "./validate";
-import { recordT6Sample } from "./t6Probe";
+import { recordT6Connect, recordT6Sample, recordT6Snapshot } from "./t6Probe";
 
 /*
  * The observation stream controller (AD-1 v0.5 §3.3, §3.3.1-§3.3.4).
@@ -219,6 +219,8 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
     const gen = generation;
     const controller = new AbortController();
     abortController = controller;
+    // AD-8 S3.4 (AD8-Q9): the attempt's start. A no-op without the harness flag.
+    recordT6Connect(now());
     set({ phase: "connecting", stopReason: null });
     headerTimer = setTimer(() => {
       headerTimer = null;
@@ -304,6 +306,7 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
           lastSeq = decoded.seq;
           const t = now();
           if (decoded.kind === "snapshot") {
+            recordT6Snapshot(t); // AD-8 S3.4 "first snapshot after connect", to arrival
             connProfile = decoded.profile;
             validSince = t;
             backoffIndex = 0;
@@ -335,7 +338,9 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
           }
           // T6 (AD-8 §2.4, AD8-Q9): the arrival time of this message, kept
           // only when the harness flag is on. A no-op otherwise.
-          recordT6Sample(decoded.seq, t);
+          // An update carries exactly one value, so its age is this message's own
+          // age; a snapshot carries four with different ages and gets none.
+          recordT6Sample(decoded.seq, t, decoded.kind === "update" ? decoded.value.ageMs : null);
           if (gen !== generation) return;
         }
         if (overflow) return protocolFault("a data payload exceeded 64 KiB or the parser buffer exceeded 128 KiB");

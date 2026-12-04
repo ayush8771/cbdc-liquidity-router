@@ -37,7 +37,11 @@ function harness(token: string | null = "tok-1") {
 const signedIn = async (h: ReturnType<typeof harness>) => waitFor(() => expect(h.ctx().status).toBe("signedIn"));
 
 describe("AuthContext.openObservationStream (AD-1 §3.3.4)", () => {
-  it("useObservationSession exposes only the status and the stream opener, not the API client", async () => {
+  // Phase 3.5-S2 (authorization §9.1) adds `postContextClaim` as the SECOND
+  // narrow capability. The property under test is unchanged and is the point of
+  // AD-6 B-8: the exposed set is a closed, enumerated list, and `api` is not in
+  // it. A third capability cannot appear without this assertion failing.
+  it("useObservationSession exposes only the status, the stream opener and the claim sender, never the API client", async () => {
     const store = createTokenStore(() => null);
     store.set("tok");
     const fetchImpl = (() => Promise.resolve(new Response(JSON.stringify(TEST_USER), { status: 200 }))) as unknown as typeof fetch;
@@ -52,8 +56,11 @@ describe("AuthContext.openObservationStream (AD-1 §3.3.4)", () => {
       </AuthProvider>,
     );
     await waitFor(() => expect(seen?.status).toBe("signedIn"));
-    expect(Object.keys(seen!).sort()).toEqual(["openObservationStream", "status"]);
+    expect(Object.keys(seen!).sort()).toEqual(["openObservationStream", "postContextClaim", "status"]);
     expect(typeof seen!.openObservationStream).toBe("function");
+    expect(typeof seen!.postContextClaim).toBe("function");
+    expect(seen!).not.toHaveProperty("api");
+    expect(seen!).not.toHaveProperty("signIn");
   });
 
   it("sends a same-origin GET with the bearer token in a header only, and no replay header", async () => {

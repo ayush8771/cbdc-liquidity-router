@@ -201,3 +201,56 @@ disclosed in the exit record.
 | S-3, S-4 | No new code — §7.2 |
 | S-5 | `services/web/src/features/observations/t6Probe.ts`, `services/web/Dockerfile` (`ARG VITE_T6_PROBE=off`), `e2e/p3/t6Latency.spec.ts`, `e2e/p3_t6_latency.py` |
 | Tests | `services/backend/test/unit/routeStatus.test.ts` (7), `services/web/test/observations/routeStatus.test.ts` (10); two existing expectations extended for the new config field and the new header |
+
+---
+
+## 9. Progress and remaining blockers as at 4 December 2026 — **NO exit is proposed**
+
+Work on branch `feature/phase3-target-b`. **3.5-S is NOT reached and no exit record is prepared**:
+§6's requirements are not all met, and the gaps below are the reason. Recorded here so they are not
+re-derived. **All four capability gates remain CLOSED**; D-24 defaults are unchanged;
+`ppoProjected` stays disabled; the OpenAPI files stay **DRAFT**.
+
+### 9.1 Closed since v1.0
+
+| § 6 req | State | Evidence |
+|---|---|---|
+| 2, partly — S-5's **§3.2** T5→T6 figure | **MET** | p95 **1.3 ms** against ≤ 250 ms, 626/626 rendered over 300 s. `docs/phase3-evidence/t6_latency_20261204_141500/` |
+| 2, partly — S-5's **§3.1** T1→T6 | **Measured as a LOWER BOUND only** | p95 **517.9 ms** against ≤ 1000 ms, 605 samples. Composed as *age at receipt + (render − arrival)*, so it omits server-to-browser transit. Roughly 2× headroom on a lower bound is **not** enough to call §3.1 met |
+| 2, partly — S-5's **§3.4** first snapshot | **Inside budget, n = 1** | **64.8 ms** against ≤ 500 ms. A soak opens one connection, so this is not a p95 |
+| 4 — forbidden-wording and label checks as tests, **O-10's label clause** | **MET for displayed observation values** | `services/web/test/observations/wording.test.ts` and the new `o10Labels.test.tsx`: all three `Freshness` states on screen at once, every Label cell non-empty, and a compile-time exhaustiveness check so a new `Freshness` member cannot ship unlabelled |
+| 5 — D-24 defaults, `ppoProjected`, DRAFT OpenAPI | **MET**; **§5's "no privilege change" is now FALSE by grant** | `PHASE3_35S2_AUTHORIZATION.md` §9.2 grants one `GRANT INSERT`. Disclosed, not silent |
+
+Also closed: the **AD-6 T-7/T-8 CI failure**. Two distinct causes, both genuine, neither a guard
+defect, and **T-7 was not weakened or bypassed**:
+
+1. **T-7** — commit `cd0c080` wrote Phase 3 T6 evidence into **`outputs/`**, a protected Phase 1
+   artefact tree. Fixed by moving it to `docs/phase3-evidence/`, which restores `outputs/` to the
+   Phase 2 baseline, so **no T-7 exception was added**.
+2. **T-8** — `RouteStatusIndicator.tsx` carried the phrase "live routing" inside a *disclaimer*.
+   The guard already supports a disclaimer form; the comment did not use it. Fixed by rewording to
+   `must never be described as "live data" or "live routing"`. **No phrase, rule or scope changed.**
+
+### 9.2 Remaining blockers — each needs work or a decision
+
+1. **Reconnect-to-render (AD-8 §3.4) is UNMEASURED.** The probe now records it, but the t6 stack
+   cannot force a recoverable backend-side disconnect: `p3_stack.py` offers `up`, `smoke`, `down`,
+   `run` and `fault`, and `fault` steers the fake *ingestion*, which yields an `outage` status
+   without dropping the browser's stream. **Needs a scoped backend-restart command in the harness.**
+   **N-4**'s other obligation — the real client's reconnect from *each* recoverable cause — is also
+   open.
+2. **First snapshot needs more than one connection** before "p95" means anything.
+3. **Exit criterion 9 stays UNMET.** T6 is now instrumented, which was the stated blocker (**E-3**),
+   but **no load test exists** and AD-8 §6.2's envelope (20 events/s sustained, 100 burst) has never
+   been driven; the measured rate was about 2 events/s. **AD-8 §6.2.1's escalation is untouched.**
+4. **The browser capture path is not exercised end to end.** `PHASE3_35S2_AUTHORIZATION.md` §9.3
+   requirements **6, 7 and 8** are all unmet: no run against a real stack with `CONTEXT_CLAIMS=on`,
+   the `cbdc_app` INSERT path **not verified as that role** against real Postgres, and **AD-6 T-9
+   not shown in the browser**. Unit coverage exists; that is not the same evidence.
+5. **O-10's other reading is still not enforced.** AD-9 §4.3's clause that a *routing* value without
+   a provenance label must be refused is recorded there as **PROPOSED, needs review**, and adopting
+   it "would be a new requirement and may need an approved change". **Nothing here adopts it.**
+6. **3.4-S's P-2 and P-4 tables have the same ungranted-privilege gap** found for `ContextClaim`.
+   §9.2's grant deliberately does **not** touch them. Open.
+7. Unchanged standing items: **E-1 to E-14**, **B-4**, **AD10-D8** (TLS), **AD-12 §3.3** load modes,
+   **AD5-Q6**, the unresolved independent reviews, and **no real network fault** exercised.

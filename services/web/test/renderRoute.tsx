@@ -64,6 +64,7 @@ function fixedSession(
         headers: { Accept: "text/event-stream", ...(status === "signedIn" ? { Authorization: `Bearer ${MOCK_TOKENS[role]}` } : {}) },
         signal,
       }),
+    postContextClaim: async () => {},
   };
 }
 

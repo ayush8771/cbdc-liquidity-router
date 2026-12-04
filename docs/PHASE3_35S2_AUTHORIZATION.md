@@ -1,6 +1,12 @@
 # Phase 3.5-S2 — displayed-context capture (AD6-Q3 / T-9), bounded authorization
 
-**Status: v1.0, 3 December 2026 — GRANTED by the project owner.** This record answers the single
+**Status: v1.1, 4 December 2026 — GRANTED by the project owner.** v1.1 adds **two further
+owner grants** recorded in **§9**: a **fifth change** (the browser half of T-9, through one narrow
+capability, with the AD-6 B-8 lint left intact) and **`GRANT INSERT ON "ContextClaim" TO cbdc_app`**
+with the store switched to `createMany`. §9.2 also **corrects §3 condition 2**, which wrongly stated
+that no privilege change was needed. §9.3 adds three exit requirements, **none of them yet met**.
+
+**v1.0, 3 December 2026 — GRANTED by the project owner.** This record answers the single
 open decision of `docs/PHASE3_35S_AUTHORIZATION.md` §8: the owner **authorized a bounded 3.5-S2
 slice** for displayed context, **including the AD-11 P-6 storage migration and the AD-7 §8 context
 endpoint**, with the instruction to **preserve the AD-10 security controls and the existing
@@ -132,3 +138,97 @@ evidence is produced by this slice. No real network fault is exercised. No provi
 **All four capability gates remain CLOSED.** 3.6, 3.7, 3.3-L, 3.4-L and 3.5-L are **not
 authorized**. A browser claim remains **a claim, not proof** (AD-7 §8), stored at
 `trust_level: browser_claim` and never treated as evidence of what was displayed.
+
+---
+
+## 9. Revision v1.1, 4 December 2026 — two owner grants, recorded BEFORE the code
+
+**Status: v1.1 — GRANTED by the project owner, 4 December 2026**, in session on branch
+`feature/phase3-target-b`, under **D-26** (solo governance, no independent human review). Both
+grants were requested as explicit questions with the alternatives stated, and both answers are
+reproduced below. **All four capability gates remain CLOSED.** Nothing here passes a gate, approves
+a provider, enables egress, admits real observed data or asserts deployment readiness. §4's four
+changes and §4's exclusions stay in force except exactly as amended here.
+
+### 9.1 Grant A — a fifth change: the browser half of T-9
+
+**The problem put to the owner.** §4 authorized **four changes, all server-side**. The endpoint
+therefore had no caller: the browser half of AD6-Q3 / T-9 was unimplemented, so 3.5-S would still
+exit with displayed context unrecorded — the departure §1 exists to avoid. It could not simply be
+written, because **AD-6 B-8's lint forbids it in both directions**: observation code may not import
+`../../api/client`, and other features may not import observation code
+(`services/web/test/observations/isolation.test.ts`). **No module may hold both the displayed
+values and the ability to send**, so capture needed a decision, not just code.
+
+**Alternatives offered:** (a) a narrow capability on `observationSession`; (b) leave T-9
+unimplemented for 3.5-S, as the disclosed departure §8 of the 3.5-S authorization originally
+offered; (c) relax the B-8 lint for a new `features/contextCapture` directory.
+
+**GRANTED: (a).** The owner chose the narrow capability and **rejected (c)**, so **the B-8 lint is
+not relaxed and its enforcement is unchanged**.
+
+| # | Change | Bound |
+|---|---|---|
+| **5** | `postContextClaim(body)` on `AuthContextValue`, implemented in `AuthProvider`, exposed through `auth/observationSession` — the **second** narrow capability, beside `openObservationStream`; and `features/observations/contextCapture.ts`, which builds AD-7 §8's closed `items[]` from the panel's own displayed state and sends one claim per completed record | **One function, one path, one body shape.** Not the API client: observation code still cannot reach a routing request, response, mapper or form. **No lint rule is changed or exempted.** Off unless `VITE_CONTEXT_CLAIMS=on`; a default build minifies the send away. Every failure is swallowed, so no routing path can see it (AD-6 §6.1, T-9) |
+
+**The capture point, and its limit — disclosed as part of the grant.** The owner's stated constraint
+was *preserving routing independence*. A claim names a **persisted v0.4 record id**, and the only
+signal carrying that id **without touching the routing path** is the `route_status` frame (AD-7
+§5.2). Capture therefore triggers on a **completed** route status, never on a submit or a response.
+The consequence, and it is a real one: the rows claimed are those on screen **at completion**, not
+at submission. With the generator's 2 s interval the two normally agree, `captured_at` is
+informational only (AD-7 §8), and `trust_level` is fixed `browser_claim` — **a claim is never proof
+of what was displayed** (§8). A **failed** status is never claimed, because it may have persisted
+no record. At most one claim per record per mount; the **P-6 unique constraint remains the real
+guard** and answers 409.
+
+**Unchanged by Grant A:** no read-back, no `GET`, no list, no UI display of a claim, no history view
+(AD9-C2), no `X-Request-Id` correlation, no retention or erasure job, no contract or OpenAPI change
+(still **DRAFT**), `ppoProjected` still **disabled**.
+
+### 9.2 Grant B — `GRANT INSERT` on `ContextClaim` to `cbdc_app`
+
+**The problem put to the owner.** §3 condition 2 recorded that the new table "is owned by the
+existing application user … so **no privilege changes**". **On inspection that is not what the
+deployment path does.** `infra/scripts/db-roles.sql` begins with
+`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM cbdc_app` and then grants table by table; it names
+no Phase 3 table. So `cbdc_app` holds **nothing** on `ContextClaim`, and the endpoint would fail
+with *permission denied for table ContextClaim* on the **OIDC role path**, while working on the
+owner-role dev path. `services/backend/test/unit/migration.test.ts` enforces that the migration
+contains no `GRANT`, which is why the migration could not and did not close this. **The same latent
+gap exists for 3.4-S's P-2 and P-4 tables**, which are likewise ungranted; this grant does **not**
+address those, and they stay open.
+
+**Alternatives offered:** (a) do not grant, report only; (b) `GRANT SELECT, INSERT`, keeping
+`prisma.create`; (c) `GRANT INSERT` only, switching the store to `createMany`.
+
+**GRANTED: (c)** — the strictest append-only form, matching the **SecurityEvent** precedent.
+
+- `infra/scripts/db-roles.sql`: `GRANT INSERT ON "ContextClaim" TO cbdc_app;` — **the only
+  privilege statement added. No `REVOKE`, no `ALTER ROLE`, no role, schema, trigger, view or
+  definer function; no other table's privileges touched; `cbdc_retention` and `cbdc_seed`
+  unchanged. AD-11 Part A stays the only database enforcement in effect; migration Part C stays
+  unapplied.** `cbdc_app` gains **no** SELECT, UPDATE or DELETE on the table, so a claim can never
+  be read back, altered or erased by the application (**AD11-D13**).
+- `services/backend/src/contextClaims/store.ts`: `create` → `createMany`. Prisma compiles `create`
+  to `INSERT … RETURNING`, which needs SELECT; `createMany` emits a plain `INSERT`. It is called
+  **without `skipDuplicates`**, so the P-6 unique violation still raises P2002 and still becomes
+  the **409**.
+- `isClaimConflict` no longer requires `meta.modelName` on the field-list branch: `createMany`
+  reports the constraint without it on some engines, and the model check above already rejects any
+  other model. A case for that shape is added to `contextClaims.test.ts`.
+
+**Not verified, and recorded as such:** the grant and the `createMany` path have **not** been
+exercised against a real Postgres **as `cbdc_app`**. The 2 201 backend tests cover the conflict
+logic and the route; they do not run under that role. **This is an open item for the exit record**,
+not a closed one.
+
+### 9.3 Exit requirements added by this revision
+
+Beside §7's five, the exit record must show:
+
+6. The browser half sends a claim that the server **accepts** against a real stack with
+   `CONTEXT_CLAIMS=on`, and **no claim at all** with the flag unset.
+7. The `cbdc_app` INSERT path verified **as that role** against real Postgres, including the 409.
+8. **AD-6 T-9 in the browser**: the observation display and the routing result are identical
+   whether a claim was sent, skipped or failed.

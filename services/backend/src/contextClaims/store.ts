@@ -29,12 +29,10 @@ export function isClaimConflict(error: unknown): boolean {
   const { modelName, target } = meta as { modelName?: unknown; target?: unknown };
   if (modelName !== undefined && modelName !== "ContextClaim") return false;
   if (Array.isArray(target)) {
-    return (
-      modelName === "ContextClaim" &&
-      target.length === 2 &&
-      target.includes("requestKind") &&
-      target.includes("recordId")
-    );
+    // `modelName` is not required here: createMany reports the constraint
+    // without it on some engines, and the check above has already rejected any
+    // other model. No other model carries this exact field pair.
+    return target.length === 2 && target.includes("requestKind") && target.includes("recordId");
   }
   return target === CONTEXT_CLAIM_UNIQUE_INDEX;
 }
@@ -54,7 +52,7 @@ export function createPrismaContextClaimStore(prisma: PrismaClient): ContextClai
 
     async insert(claim: ContextClaim): Promise<boolean> {
       try {
-        await prisma.contextClaim.create({
+        await prisma.contextClaim.createMany({
           data: {
             id: randomUUID(),
             requestKind: claim.requestKind,

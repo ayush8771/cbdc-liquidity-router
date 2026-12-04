@@ -25,6 +25,7 @@ function session(status: "signedIn" | "signedOut" = "signedIn"): AuthContextValu
     signOut: () => {},
     api: createApiClient({ getToken: () => null, fetchImpl: () => Promise.reject(new Error("the API client must not be used")) }),
     openObservationStream: (signal) => new Promise<Response>((resolve, reject) => calls.push({ signal, respond: resolve, reject })),
+    postContextClaim: async () => {},
   };
 }
 

@@ -10,6 +10,7 @@ import { Table, type TableColumn } from "../../components/ui/Table";
 import { RouteStatusIndicator } from "../routeStatus/RouteStatusIndicator";
 import { useObservationsFlag } from "./flags";
 import { currentAgeMs, msUntilNextChange, valueFreshness } from "./freshness";
+import { useContextCapture } from "./contextCapture";
 import { recordT6Render } from "./t6Probe";
 import { useObservationStream } from "./useObservationStream";
 import type { ObservationState, ObservationValue, Profile, StopReason } from "./types";
@@ -98,6 +99,9 @@ export function ObservationPanel() {
   const { state, controller } = useObservationStream();
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const now = controller.now();
+  // Phase 3.5-S2: records what this panel is showing against a completed
+  // routing record. Off by default, and it never affects what is rendered.
+  useContextCapture(state, now);
   const { values, profile } = state;
 
   // Re-render when a value crosses a threshold, and at least once a second so ages advance.

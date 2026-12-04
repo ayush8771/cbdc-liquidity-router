@@ -430,6 +430,9 @@ describe("AD-11 P-6: the duplicate is recognised only from its own constraint", 
   it("accepts the (requestKind, recordId) violation, by field list or by index name", () => {
     assert.equal(isClaimConflict({ code: "P2002", meta: { modelName: "ContextClaim", target: ["requestKind", "recordId"] } }), true);
     assert.equal(isClaimConflict({ code: "P2002", meta: { target: "ContextClaim_requestKind_recordId_key" } }), true);
+    // createMany (the INSERT-only path, db-roles.sql) reports the field list
+    // without a modelName on some engines: still the duplicate, still a 409.
+    assert.equal(isClaimConflict({ code: "P2002", meta: { target: ["requestKind", "recordId"] } }), true);
   });
 
   it("rejects any other P2002, so an unrelated conflict is never reported as a duplicate claim", () => {

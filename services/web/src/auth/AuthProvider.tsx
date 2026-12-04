@@ -60,12 +60,18 @@ class ObservationAttempts {
 /** The observation stream's path: the only place it appears (AD-1 v0.5 §3.3.4). */
 const OBSERVATION_STREAM_PATH = "/api/rt/v1/observations/stream";
 
-function observationStreamUrl(): string {
+/** The context-claim path (Phase 3.5-S2; AD-7 §8). The only place it appears. */
+const CONTEXT_CLAIM_PATH = "/api/rt/v1/context-claims";
+
+function ownOriginUrl(path: string): string {
   // As in the API client: resolve against the page's own origin where `fetch` can't take a relative URL.
   return typeof globalThis.location !== "undefined" && globalThis.location.origin !== "null"
-    ? new URL(OBSERVATION_STREAM_PATH, globalThis.location.origin).href
-    : OBSERVATION_STREAM_PATH;
+    ? new URL(path, globalThis.location.origin).href
+    : path;
 }
+
+const observationStreamUrl = () => ownOriginUrl(OBSERVATION_STREAM_PATH);
+const contextClaimUrl = () => ownOriginUrl(CONTEXT_CLAIM_PATH);
 
 type Session = { status: AuthStatus; user: MeResponse | null; notice: SessionNotice | null };
 
@@ -226,6 +232,37 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
     [store, fetchImpl, expire, streams, cookieSession],
   );
 
+  const postContextClaim = useCallback(
+    async (body: unknown): Promise<void> => {
+      const token = store.get();
+      // AD-10 v0.2 §5.1: own origin only, plus the required CSRF header. The
+      // guards run server-side before the body is read (AD-7 §8.1).
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      };
+      if (token && !cookieSession) headers.Authorization = `Bearer ${token}`;
+      try {
+        const response = await (fetchImpl ?? ((input, init) => globalThis.fetch(input, init)))(contextClaimUrl(), {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          credentials: cookieSession ? "same-origin" : "omit",
+          redirect: "error",
+          cache: "no-store",
+        });
+        // A 401 ends the session exactly as any other request's does; every
+        // other status, 409 included, is simply dropped.
+        if (response.status === 401) expire();
+        void response.body?.cancel().catch(() => {});
+      } catch {
+        // A claim is advisory (AD-7 §8): a transport failure is a gap in the
+        // record, never an error anything else can see.
+      }
+    },
+    [store, fetchImpl, expire, cookieSession],
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status: session.status,
@@ -237,8 +274,9 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
       signOut,
       api,
       openObservationStream,
+      postContextClaim,
     }),
-    [session, mode, signIn, startSignIn, signOut, api, openObservationStream],
+    [session, mode, signIn, startSignIn, signOut, api, openObservationStream, postContextClaim],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

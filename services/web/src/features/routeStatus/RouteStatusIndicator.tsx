@@ -4,9 +4,9 @@ import { routeStatusStore } from "./store";
 /*
  * The only reader of the routing-status store (AD-7 §5.2). It shows that a
  * request THIS user submitted — possibly in another tab — has finished, so the
- * dashboard need not be refreshed by hand. It says nothing about observations,
- * nothing about live data or live routing (D-15), and it is not authoritative:
- * the v0.4 record is.
+ * dashboard need not be refreshed by hand. It says nothing about observations
+ * and must never be described as "live data" or "live routing" (D-15); it is
+ * not authoritative either: the v0.4 record is.
  */
 export function RouteStatusIndicator() {
   const items = useSyncExternalStore(routeStatusStore.subscribe, routeStatusStore.getSnapshot);

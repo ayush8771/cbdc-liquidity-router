@@ -37,6 +37,7 @@ function session(): AuthContextValue {
       },
     }),
     openObservationStream: (signal) => new Promise<Response>((resolve) => calls.push({ signal, respond: resolve })),
+    postContextClaim: async () => {},
   };
 }
 
