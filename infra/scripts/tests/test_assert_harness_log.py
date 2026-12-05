@@ -57,8 +57,23 @@ def test_all_required_success_passes_and_absent_optional_is_noted_not_claimed():
 def test_a_failed_workflow_fails_even_when_optional():
     _, failures, _, _ = wf.judge(runs(tests="success", **{"phase2-docker": "success", "phase2-stack": "failure"}))
     assert failures == ["phase2-stack: failure"]
-    _, failures, _, _ = wf.judge(runs(tests="cancelled", **{"phase2-docker": "success"}))
-    assert failures == ["tests: cancelled"]
+
+
+def test_a_cancelled_workflow_is_pending_rather_than_a_misleading_failure():
+    """Changed 5 December 2026 (CI analysis R-1, owner decision 1).
+
+    This used to assert `failures == ["tests: cancelled"]`. A cancellation is a
+    superseded run — a second push cancels the previous commit's runs through
+    their own concurrency group — so reporting it as a failure made a red run
+    that said nothing about the code. It is now **pending**: the gate keeps
+    waiting for a successful run and fails on its timeout.
+
+    **It is still never a pass**, which is the half that matters; the full set
+    of cases is in `test_wait_for_workflows.py`.
+    """
+    finished, failures, pending, _ = wf.judge(runs(tests="cancelled", **{"phase2-docker": "success"}))
+    assert failures == [] and finished is False
+    assert pending[0].startswith("tests: cancelled") and "waiting for a successful run" in pending[0]
 
 
 def test_a_required_workflow_that_is_missing_or_running_is_pending():

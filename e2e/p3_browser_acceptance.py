@@ -47,7 +47,20 @@ def install_preview_bundle(state: dict, root: Path) -> None:
     p3.run(["docker", "cp", f"{out}/.", f"{web}:/usr/share/nginx/html/"])
 
 
-def run_flavour(name: str, root: Path, soak: int, keep: bool, out_dir: Path) -> int:
+def grep_pattern(name: str, only: str = "") -> str:
+    """Playwright's `--grep` for one flavour, optionally narrowed to one test.
+
+    **The flavour's tag always leads**, so a narrowing can only ever select
+    inside this flavour: `@off` tests can never run against the `@on` stack,
+    whatever `--only` says. Added 5 December 2026 (CI optimization R-6), because
+    Playwright stops a flavour at its first failure and a slow machine can fail
+    the 300 s soak on sample count alone, hiding every later test.
+    """
+    tag = f"@{name}\\b"
+    return tag + (f".*{only}" if only else "")
+
+
+def run_flavour(name: str, root: Path, soak: int, keep: bool, out_dir: Path, only: str = "") -> int:
     fault, observations, web_args = FLAVOURS[name]
     state = p3.up(root, None, fault, 0, observations, web_args)
     try:
@@ -58,7 +71,10 @@ def run_flavour(name: str, root: Path, soak: int, keep: bool, out_dir: Path) -> 
                    E2E_PYTHON=sys.executable, E2E_P3_STACK=str(REPO / "infra" / "scripts" / "p3_stack.py"))
         npx = shutil.which("npx") or "npx"
         print(f"\n===== browser acceptance: {name} (project {state['project']}, port {state['port']})", flush=True)
-        return subprocess.run([npx, "playwright", "test", "-c", "playwright.p3.config.ts", "observations.spec.ts", "--grep", f"@{name}\\b"], cwd=REPO / "e2e", env=env).returncode
+        pattern = grep_pattern(name, only)
+        return subprocess.run([npx, "playwright", "test", "-c", "playwright.p3.config.ts",
+                               "observations.spec.ts", "--grep", pattern],
+                              cwd=REPO / "e2e", env=env).returncode
     finally:
         if not keep:
             p3.cleanup(state, root)
@@ -68,6 +84,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--flavours", default=",".join(FLAVOURS))
     ap.add_argument("--soak-seconds", type=int, default=300)
+    ap.add_argument("--only", default="", help="narrow to tests whose title also matches this pattern, inside the flavour's own tag")
     ap.add_argument("--root", type=Path, default=p3.default_root())
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args(argv)
@@ -80,7 +97,7 @@ def main(argv=None) -> int:
         results = {}
         for name in names:
             try:
-                results[name] = run_flavour(name, args.root, args.soak_seconds, args.keep, out_dir)
+                results[name] = run_flavour(name, args.root, args.soak_seconds, args.keep, out_dir, args.only)
             except p3.HarnessError as e:
                 print(f"error: {e}", file=sys.stderr)
                 results[name] = 2

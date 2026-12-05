@@ -31,7 +31,9 @@ def test_jobs_and_runner(wf):
     assert set(wf["jobs"]) == {"contracts", "ingestion-unit", "compose-invariants", "backend-observations", "web-observations",
                                 "nginx-sse", "runtime", "guards", "regression-gate", "acceptance-stack", "acceptance-browser",
                                 # Phase 3.4: the mandatory durable-handoff end-to-end job.
-                                "phase34-handoff-e2e"}
+                                "phase34-handoff-e2e",
+                                # Phase 3.3-L R-4: decides whether the change is documentation only.
+                                "changes"}
     for name, job in wf["jobs"].items():
         assert job["runs-on"] == "ubuntu-24.04", name
         assert job["timeout-minutes"] <= (90 if name.startswith(("acceptance", "regression")) else 20), name
@@ -245,8 +247,8 @@ def test_existing_mandatory_phase3_checks_are_still_wired(wf):
 
 def test_acceptance_jobs_depend_on_the_cheap_checks_and_are_bounded(wf):
     jobs = wf["jobs"]
-    assert set(jobs["acceptance-stack"]["needs"]) == {"contracts", "backend-observations", "web-observations"}
-    assert set(jobs["acceptance-browser"]["needs"]) == {"contracts", "web-observations"}
+    assert set(jobs["acceptance-stack"]["needs"]) == {"changes", "contracts", "backend-observations", "web-observations"}
+    assert set(jobs["acceptance-browser"]["needs"]) == {"changes", "contracts", "web-observations"}
     assert jobs["regression-gate"]["needs"] == ["guards"]
     for name in ("acceptance-stack", "acceptance-browser"):
         for s in steps(jobs[name]):
@@ -366,3 +368,94 @@ def test_the_phase34_e2e_job_cannot_skip_its_prerequisites(wf):
         assert f"test/integration/{suite}.test.ts" in steps, suite
     assert "test_spool_volume_recovery.py" in steps, "the real-container volume check runs"
     assert 'CBDC_REQUIRE_DOCKER: "1"' in open(WORKFLOW, encoding="utf-8").read()
+
+
+# ---------------------------------------------- Phase 3.3-L CI optimizations (R-2, R-3, R-4)
+
+def test_only_the_two_real_stack_jobs_carry_a_condition_and_it_is_the_doc_only_rule(wf):
+    """R-4, and the guarantee it replaces.
+
+    The old assertion was "no job-level condition can skip an acceptance job".
+    It is relaxed for exactly two jobs, by exactly one condition, and the two
+    guard jobs keep the old guarantee: T-7 reads protected paths and T-8 reads
+    the status documents, which is what a documentation change touches.
+    """
+    import phase3_acceptance_gate as gate
+
+    conditioned = {name: job["if"] for name, job in wf["jobs"].items() if "if" in job}
+    gated = {name for name, job in wf["jobs"].items()
+             if job.get("name") in gate.SKIPPABLE_JOBS}
+    assert set(conditioned) == gated == {"acceptance-stack", "acceptance-browser"}
+    for name, condition in conditioned.items():
+        assert condition.replace(" ", "") == "${{needs.changes.outputs.docs_only!='true'}}", (name, condition)
+    for guard in ("guards", "regression-gate"):
+        assert "if" not in wf["jobs"][guard], f"{guard} must never be conditional"
+    for name in gated:
+        assert "changes" in wf["jobs"][name]["needs"], name
+
+
+def test_the_changes_job_uses_the_shared_rule_and_fails_closed(wf):
+    job = wf["jobs"]["changes"]
+    assert job["outputs"] == {"docs_only": "${{ steps.decide.outputs.docs_only }}"}
+    text = run_text(job)
+    # One implementation of the rule, and it is the required gate's own module.
+    assert "phase3_acceptance_gate.py" in text and "--print-doc-only" in text
+    # Anything but a plain true/false is an error, not a silent skip.
+    assert "true|false" in text and "exit 1" in text
+    assert steps(job)[0]["with"]["fetch-depth"] == 0, "the base commit must be present to diff against"
+
+
+def test_the_shared_doc_only_rule_is_narrow_and_fails_closed():
+    import phase3_acceptance_gate as gate
+
+    assert gate.doc_only(["docs/a.md", "README.md", "LICENSE"]) is True
+    assert gate.doc_only([]) is False, "nothing to judge means the stacks run"
+    for not_docs in ("services/web/src/a.ts", ".github/workflows/phase3-observations.yml",
+                     "infra/scripts/p3_stack.py", "e2e/p3/observations.spec.ts",
+                     "contracts/events/x.json", "services/web/README.md", "docs"):
+        assert gate.doc_only(["docs/a.md", not_docs]) is False, not_docs
+
+
+def test_the_stack_jobs_share_a_commit_safe_layer_cache(wf):
+    """R-2: buildx with GitHub's cache, which is keyed by layer content, so a
+    hit can only return a layer this commit would have built itself."""
+    for name in ("acceptance-stack", "acceptance-browser"):
+        uses = [s.get("uses", "") for s in steps(wf["jobs"][name])]
+        assert any(u.startswith("docker/setup-buildx-action@") for u in uses), name
+        assert "P3_BUILD_CACHE=gha" in run_text(wf["jobs"][name]), name
+    import p3_stack
+
+    plain = p3_stack.build_commands({"suffix": "s", "commit": "c", "observations": True})
+    assert all(c[:2] == ["docker", "build"] for c in plain), "the cache is OFF by default"
+
+
+def test_the_playwright_browsers_are_cached_on_the_lockfile(wf):
+    cache = [s for s in steps(wf["jobs"]["acceptance-browser"])
+             if s.get("uses", "").startswith("actions/cache@")]
+    assert len(cache) == 1
+    with_ = cache[0]["with"]
+    assert "ms-playwright" in with_["path"]
+    assert "e2e/package-lock.json" in with_["key"], "a hit can only restore the pinned browser"
+
+
+def test_both_300_second_soaks_are_unchanged(wf):
+    """R-5: the soak lengths are the evidence, and nothing here shortens them."""
+    assert "--soak-seconds 300" in run_text(wf["jobs"]["acceptance-stack"])
+    assert "--soak-seconds 300" in run_text(wf["jobs"]["acceptance-browser"])
+
+
+def test_the_browser_runner_narrowing_can_never_escape_its_flavour():
+    """R-6's `--only`: the flavour tag always leads the pattern, so one
+    flavour's tests can never be run against another flavour's stack."""
+    import p3_browser_acceptance as runner
+
+    for flavour in runner.FLAVOURS:
+        assert runner.grep_pattern(flavour) == f"@{flavour}" + chr(92) + "b"
+        narrowed = runner.grep_pattern(flavour, "fresh, stale, unavailable")
+        assert narrowed.startswith(f"@{flavour}" + chr(92) + "b.*")
+        assert narrowed.endswith("fresh, stale, unavailable")
+        for other in runner.FLAVOURS:
+            if other != flavour:
+                assert f"@{other}" not in narrowed, (flavour, other)
+    # The default is unchanged: no narrowing unless asked for.
+    assert runner.grep_pattern("on", "") == runner.grep_pattern("on")

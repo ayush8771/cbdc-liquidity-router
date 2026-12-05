@@ -201,17 +201,47 @@ def git_commit() -> str:
         return ""
 
 
+def cached_build(cmd: list[str], service: str) -> list[str]:
+    """`cmd` rewritten to use a shared BuildKit layer cache, when one is configured.
+
+    Phase 3.3-L CI optimization **R-2**
+    (docs/PHASE3_CI_OBSERVATIONS_ANALYSIS.md): the same images are built about
+    seven times per CI run across four jobs, each on a fresh runner with nothing
+    shared. `P3_BUILD_CACHE=gha` turns each `docker build` into a
+    `docker buildx build --load` with GitHub's cache as both source and
+    destination, scoped per service so the six images do not evict each other.
+
+    **It is commit-safe by construction.** A BuildKit cache entry is keyed by
+    the *content* of the build context and the instruction that produced it, not
+    by a tag or a branch, so changed sources produce different layers and a hit
+    can only ever return a layer identical to the one this commit would build.
+    `--load` leaves the image in the local store under the same tag, so Compose
+    sees exactly what a plain build would leave.
+
+    **Off by default, and local runs are unchanged**: with the variable unset
+    this returns `cmd` untouched, which is what every developer machine and
+    every existing test sees.
+    """
+    mode = (os.environ.get("P3_BUILD_CACHE") or "").strip().lower()
+    if mode != "gha" or cmd[:2] != ["docker", "build"]:
+        return cmd
+    scope = f"p3s-{service}"
+    return ["docker", "buildx", "build", "--load",
+            "--cache-from", f"type=gha,scope={scope}",
+            "--cache-to", f"type=gha,mode=max,scope={scope}", *cmd[2:]]
+
+
 def build_commands(state: dict) -> list[list[str]]:
     sfx, commit = state["suffix"], state.get("commit", "")
     t = lambda s: image_tag(s, sfx)  # noqa: E731
-    return [
+    return [cached_build(c, c[c.index("-t") + 1].split(":")[0].replace("cbdc-p3s-", "")) for c in [
         ["docker", "build", "-t", t("backend"), "services/backend"],
         ["docker", "build", "--target", "migrate", "-t", t("migrate"), "services/backend"],
         ["docker", "build", "--target", "build", "-t", t("seed"), "services/backend"],
         ["docker", "build", *[a for b in state.get("web_args", ["VITE_OBSERVATIONS=on"]) for a in ("--build-arg", b)], "-t", t("web"), "services/web"],
         ["docker", "build", "-f", "services/inference/Dockerfile", "--build-arg", f"CBDC_GIT_COMMIT={commit}", "-t", t("inference"), "."],
         ["docker", "build", "-t", t("ingestion"), "services/ingestion"],
-    ][: None if state.get("observations", True) else -1]  # the plain stack builds no ingestion image
+    ]][: None if state.get("observations", True) else -1]  # the plain stack builds no ingestion image
 
 
 def container_state(state: dict, service: str) -> str:

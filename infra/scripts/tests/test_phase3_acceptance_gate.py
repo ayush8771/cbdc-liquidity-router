@@ -305,7 +305,12 @@ def test_the_required_jobs_are_exactly_the_four_acceptance_jobs_of_the_observati
     assert set(g.REQUIRED_JOBS) <= names and len(g.REQUIRED_JOBS) == 4 == len(set(g.REQUIRED_JOBS))
     ids = {j["name"]: k for k, j in obs_wf["jobs"].items()}
     assert {ids[n] for n in g.REQUIRED_JOBS} == {"guards", "regression-gate", "acceptance-stack", "acceptance-browser"}
-    assert all("if" not in obs_wf["jobs"][ids[n]] for n in g.REQUIRED_JOBS), "no job-level condition can skip an acceptance job"
+    # Phase 3.3-L R-4: exactly two of the four may carry a condition, and only
+    # the doc-only one. The two guards stay unconditional, and a skipped stack
+    # job is accepted by `evaluate` ONLY under the same rule (tests below).
+    conditioned = {ids[n] for n in g.REQUIRED_JOBS if "if" in obs_wf["jobs"][ids[n]]}
+    assert conditioned == {ids[n] for n in g.SKIPPABLE_JOBS} == {"acceptance-stack", "acceptance-browser"}
+    assert all("if" not in obs_wf["jobs"][ids[n]] for n in g.REQUIRED_JOBS if n not in g.SKIPPABLE_JOBS)
 
 
 def test_the_observations_workflow_triggers_cover_every_protected_path_and_the_gate_itself(obs_wf):
@@ -324,3 +329,55 @@ def test_the_observations_workflow_triggers_cover_every_protected_path_and_the_g
 def test_the_gate_files_exist():
     for f in g.GATE_FILES:
         assert (ROOT / f).is_file(), f
+
+
+# ------------------------------------- Phase 3.3-L R-4: the doc-only exception
+
+def _jobs(stack_conclusion="success"):
+    out = []
+    for name in g.REQUIRED_JOBS:
+        conclusion = stack_conclusion if name in g.SKIPPABLE_JOBS else "success"
+        out.append({"name": name, "status": "completed", "conclusion": conclusion})
+    return out
+
+
+def _run():
+    return [{"name": g.WORKFLOW_NAME, "head_sha": "a" * 40, "status": "completed",
+             "conclusion": "success", "id": 7, "created_at": "2026-12-05T00:00:00Z", "run_attempt": 1}]
+
+
+def test_a_skipped_stack_job_passes_only_when_the_change_is_documentation_only():
+    state, msgs = g.evaluate(_run(), lambda r: _jobs("skipped"), "a" * 40, docs_only=True)
+    assert state == "pass"
+    assert any("skipped, and the change is documentation only" in m for m in msgs), msgs
+    assert g.evaluate(_run(), lambda r: _jobs("skipped"), "a" * 40, docs_only=False)[0] == "fail"
+
+
+def test_the_doc_only_exception_never_excuses_a_guard_or_a_real_failure():
+    # A guard job that did not run is a failure even on a documentation change.
+    jobs = _jobs("skipped")
+    jobs[0]["conclusion"] = "skipped"  # a guard
+    assert g.evaluate(_run(), lambda r: jobs, "a" * 40, docs_only=True)[0] == "fail"
+    # And a stack job that FAILED is a failure, documentation or not.
+    for docs in (True, False):
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            assert g.evaluate(_run(), lambda r: _jobs(conclusion), "a" * 40, docs_only=docs)[0] == "fail", conclusion
+
+
+def test_the_whole_run_still_has_to_have_succeeded():
+    run = _run()
+    run[0]["conclusion"] = "failure"
+    assert g.evaluate(run, lambda r: _jobs("skipped"), "a" * 40, docs_only=True)[0] == "fail"
+
+
+def test_the_doc_only_decision_needs_no_token_but_the_gate_still_does(tmp_path, monkeypatch, capsys):
+    """Least privilege: the `changes` job calls no API, so it is given no token.
+    The gate itself must still refuse to run without one."""
+    event = tmp_path / "event.json"
+    event.write_text('{"before": "%s", "after": "%s"}' % ("0" * 40, "1" * 40), encoding="utf-8")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    args = ["--repo", "o/n", "--event-name", "push", "--event-path", str(event), "--sha", "1" * 40]
+    assert g.main(args + ["--print-doc-only"]) == 0
+    assert capsys.readouterr().out.strip() == "false", "a zero base fails closed"
+    assert g.main(args) == 1
+    assert "GITHUB_TOKEN" in capsys.readouterr().out

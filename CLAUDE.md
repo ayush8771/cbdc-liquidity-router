@@ -51,6 +51,35 @@ expectation. They need no dataset, Docker image, env file, token or network; see
 `infra/testing/a4_demo/README.md`. The ingestion component itself runs on host loopback with
 `cd services\ingestion ; python -m cbdc_ingestion` and is **not** a Compose service.
 
+### Pre-push checks for observation and panel work (added 5 December 2026)
+
+Two suites run **only** in CI by default, and each has caught a regression that the ordinary
+`npm test` could not. Run the one that matches what you changed **before pushing**; both need
+Docker running.
+
+```powershell
+# Backend observation code (replayStore, acceptance, publisher, the handoff):
+#   the integration suite is SKIPPED without a database, so set one.
+cd servicesackend ; $env:DATABASE_URL="postgresql://USER:PW@127.0.0.1:PORT/cbdc" ; node scripts/run-tests.mjs ; cd ..\..
+
+# The observation panel's copy, columns, labels or provenance:
+#   one disposable stack and a real browser, about 7 minutes.
+python e2e\p3_browser_acceptance.py --flavours on
+
+# One test of it, in about a minute. Use this when you know which test your
+# change touches, and ALWAYS when the 300 s soak fails on sample count.
+python e2e\p3_browser_acceptance.py --flavours on --only "fresh, stale, unavailable"
+```
+
+`--soak-seconds` defaults to 300 and **should stay there**: the five-minute streaming test is the
+evidence, and a shorter soak fails its own sample-count assertions.
+
+**Playwright stops a flavour at its first failure**, and a developer machine can fail the soak test
+on **sample count alone** — 25 samples against the 50 it requires was measured on 5 December 2026,
+where CI gets 50. That failure then hides every later test, which is what `--only` is for: it
+narrows **inside** the flavour's own tag, so one flavour's tests can never run against another's
+stack. `docs/PHASE3_CI_OBSERVATIONS_ANALYSIS.md` §6 records what each command caught.
+
 ## Main Stage 1D data splits (verify files exist)
 - `data/processed/stage1d_transactions_train.csv` — 500 rows
 - `data/processed/stage1d_transactions_validation.csv` — 100 rows

@@ -1,8 +1,9 @@
 # `phase3-observations` CI — timing, repeated work and failure causes
 
-**Status: v1.0, 5 December 2026. Analysis and recommendations only.** Prepared under **D-26**.
-**No workflow, script or test was modified for this document**, and nothing here is authorized to
-be applied: §4 is a list of proposals, each with what it must not break.
+**Status: v1.1, 5 December 2026.** §1 to §3 are the analysis, unchanged. **§4's R-1, R-3, R-4 and
+R-6 are now APPLIED**, and R-2 is applied in an **off-by-default** form, under the owner's
+instruction of 5 December 2026; §6 records exactly what was changed and how each was validated.
+**R-5 and R-7 remain advice**: both 300 s soaks are untouched. Prepared under **D-26**.
 
 Evidence: GitHub Actions runs of `phase3-observations.yml` on `feature/phase3-target-b`, 4 and 5
 December 2026 (the twenty most recent), with per-job and per-step timings from the API, and the job
@@ -131,3 +132,106 @@ build: panel on, panel off, preview), or caching Docker images across commits by
 | **N-2** | It covers **`phase3-observations` only**. `tests`, `phase2-docker`, `phase3-oidc-smoke` and `phase3-load` were not analysed, beyond the gate's dependency on the first two |
 | **N-3** | **No coverage, security check or required test is proposed for removal.** R-4 skips two jobs only when nothing they cover changed, and R-1 makes the gate stricter about what counts as a pass, not looser |
 | **N-4** | The §3.3 flake is **recorded, not diagnosed** |
+
+
+## 6. What was applied, 5 December 2026
+
+The owner's instruction: fix the cancelled-run handling, add safe path filtering, add commit-safe
+caching, document and verify the local pre-push commands, and **preserve every test, security
+check, required status and both 300 s soaks**. Nothing in the application changed, and 3.3-L was
+not reopened.
+
+### 6.1 R-1 — a superseded run is no longer a misleading failure
+
+`infra/scripts/wait_for_workflows.py::judge` now reasons over **every** run of a workflow for the
+commit, not only the newest:
+
+| Observed | Verdict |
+|---|---|
+| any run completed `success` | **pass** — a rerun is how this project clears a flake, and it discloses it |
+| otherwise a run queued or in progress | **pending** |
+| otherwise `cancelled`, `stale` or `skipped` | **pending**, with the reason printed; the wait's own timeout turns it into a failure |
+| otherwise `failure`, `timed_out`, `action_required`, `neutral` | **failure**, at once |
+
+**A cancellation is never a pass.** `test_wait_for_workflows.py` (17 cases, new) asserts both
+halves — not a pass *and* not a misleading failure — and that an endlessly cancelled workflow
+**times out as a failure** rather than slipping through. One pre-existing assertion in
+`test_assert_harness_log.py` encoded the old behaviour and was replaced with the new property and
+the reason for the change.
+
+### 6.2 R-4 — documentation-only pushes skip the two real-stack jobs
+
+A new `changes` job decides, and **the rule has one implementation**:
+`phase3_acceptance_gate.py::doc_only` — documentation is `docs/**`, a top-level `*.md`, or
+`LICENSE`, and **anything else makes the stacks run**. It fails closed: an unreadable diff, a new
+branch, a manual run or an empty change list all print `false`.
+
+**The required acceptance gate uses the same function**, and accepts a `skipped` stack job **only**
+under that rule — reading its copy from the **base** commit, so a pull request cannot loosen the
+rule to excuse itself, exactly as the path filter is already protected. A skipped job is reported
+as skipped, never as a pass.
+
+| Preserved | How |
+|---|---|
+| **The guards always run** | `guards` (T-7 protected paths, T-8 wording) and `regression-gate` carry **no condition**, and a test asserts that only the two stack jobs may carry one, and only the doc-only one |
+| A guard that did not run | still a **failure**, even on a documentation change (tested) |
+| A stack job that **failed** | still a **failure**, documentation or not (tested for `failure`, `cancelled`, `timed_out`) |
+| The run as a whole | must still have concluded `success` (tested) |
+
+Validated against real history: the range `e0b61e5..3a7abd3` (the CI analysis document) prints
+**`true`**; `0a7b0d9..138f312` (the S4 code commit) prints **`false`**; `workflow_dispatch` prints
+**`false`**.
+
+### 6.3 R-2 and R-3 — caching, commit-safe and off by default locally
+
+* **R-2:** `p3_stack.py::cached_build` rewrites each `docker build` into
+  `docker buildx build --load --cache-from/--cache-to type=gha,scope=p3s-<service>` **only when
+  `P3_BUILD_CACHE=gha`**, which the two stack jobs set after `docker/setup-buildx-action`. A
+  BuildKit cache entry is keyed by the **content** of the build context, not by a tag or a branch,
+  so a hit can only return a layer this commit would have built itself. With the variable unset —
+  every developer machine, every existing test — the commands are **byte-identical** to before, and
+  a test asserts that.
+* **R-3:** `actions/cache` for `~/.cache/ms-playwright`, keyed on `e2e/package-lock.json`, so a hit
+  can only restore the Chromium that lockfile pins.
+
+### 6.4 R-6 — the two local commands, documented and verified
+
+Documented in `CLAUDE.md` under "Pre-push checks for observation and panel work". **Verified by
+reproduction, not by assertion**: each pre-fix assertion was restored in turn and the documented
+command was run against a real stack and a real browser.
+
+| Failure | Reproduced locally | Same symptom as CI |
+|---|---|---|
+| `observations.spec.ts:79`, the removed panel title | **yes**, `--flavours on` | `expect(locator).toBeVisible() failed`, element not found |
+| `observations.spec.ts:157`, the old column count | **yes**, `--flavours on --only "fresh, stale, unavailable"`, in **40 s** | the same one-element diff, `- Expected - 0 / + Received + 1` |
+
+With the fixes in place the narrow command passes, and the full `--flavours on` run passed **8 of
+8** on `bac3c97`.
+
+**A finding about the command itself, which is why `--only` now exists.** Playwright stops a
+flavour at its **first** failure, and on this machine the 300 s soak test fails on **sample count
+alone** — **25 samples against the 50 it requires**, where CI gets 50 — so every later test is
+hidden and `:157` could not be reached at all by the plain command. `p3_browser_acceptance.py`
+gained `--only`, which narrows **inside** the flavour's own tag, so one flavour's tests can never
+run against another's stack. The default behaviour is unchanged.
+
+### 6.5 Expected saving
+
+| Change | Expected | Confidence |
+|---|---|---|
+| R-4 on a documentation-only push | **~24 job-minutes**, and the wall clock drops from ~14.5 min to about 4 | **High** — the two jobs simply do not run |
+| R-2 shared layer cache | **2–5 job-minutes** on a warm cache | **Low to medium** — within-job layer reuse already absorbs part of the repeat, and the first run after this change populates the cache rather than using it |
+| R-3 Playwright cache | **~0.5 min** per browser job | Medium |
+| R-1 | no time saved; it removes a class of **false red runs** | High |
+
+**Unchanged:** both 300 s soaks, the three browser flavours, the twelve jobs' coverage, every
+security check, and every required status.
+
+## 7. What §6 does not claim
+
+| # | Non-claim |
+|---|---|
+| **N-5** | **The savings are estimates.** The first run with these changes populates the Docker cache rather than reading it, so R-2's benefit appears from the **second** run onwards |
+| **N-6** | **R-4 has not been exercised on a real documentation-only push yet.** It was validated locally against three real commit ranges and by the tests; the first live proof will be the next docs-only commit |
+| **N-7** | **`type=gha` needs the Actions cache backend.** `P3_BUILD_CACHE` is unset everywhere else, so a local or a non-Actions run is unaffected; if the backend is unavailable in CI the build fails loudly rather than silently using a stale layer |
+| **N-8** | **R-5 and R-7 are not applied.** The soak lengths are untouched, and push batching is a habit, not a control |

@@ -131,6 +131,47 @@ defaults:
     shell: bash
 
 jobs:
+  # Phase 3.3-L CI optimization R-4 (docs/PHASE3_CI_OBSERVATIONS_ANALYSIS.md): the two
+  # real-stack jobs are 24 of a run's 37 job-minutes and can affect nothing when a push
+  # changes documents alone. This job decides that, and ONLY that.
+  #
+  # The rule has **one implementation**, `infra/scripts/phase3_acceptance_gate.py`'s
+  # `doc_only`, which the required acceptance gate also uses — from the BASE commit, so a
+  # pull request cannot loosen it to excuse itself. It fails closed: an unreadable diff, a
+  # new branch, a manual run or an empty change list all print `false`, and everything then
+  # runs. **The guards never skip**: T-7 reads protected paths and T-8 reads the status
+  # documents, which is exactly what a documentation change touches.
+  changes:
+    name: what changed (documentation only, or code)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10.11"
+
+      - name: Install PyYAML
+        run: python -m pip install PyYAML==6.0.2
+
+      - name: Decide
+        id: decide
+        run: |
+          set -euo pipefail
+          docs="$(python infra/scripts/phase3_acceptance_gate.py --repo "$GITHUB_REPOSITORY" --event-name "$GITHUB_EVENT_NAME" --event-path "$GITHUB_EVENT_PATH" --sha "$GITHUB_SHA" --print-doc-only)"
+          case "$docs" in
+            true|false) ;;
+            *) echo "::error::the doc-only rule printed $docs"; exit 1 ;;
+          esac
+          echo "documentation only: $docs"
+          echo "docs_only=$docs" >> "$GITHUB_OUTPUT"
+
   contracts:
     name: contracts, hash vectors and import rules
     runs-on: ubuntu-24.04
@@ -705,7 +746,8 @@ jobs:
             infra/scripts/tests/test_p3_noninterference.py \
             infra/scripts/tests/test_p3_stream_probe.py \
             infra/scripts/tests/test_p3_stack.py \
-            infra/scripts/tests/test_fault_ingestion.py
+            infra/scripts/tests/test_fault_ingestion.py \
+            infra/scripts/tests/test_wait_for_workflows.py
 
       - name: No skipped test
         run: python infra/scripts/assert_junit_no_skips.py "$RUNNER_TEMP/p3-guards.xml"
@@ -743,7 +785,11 @@ jobs:
 
   acceptance-stack:
     name: AD-6 T-1, T-2, T-6 and real SSE, limits, faults and shutdown (real stacks)
-    needs: [contracts, backend-observations, web-observations]
+    needs: [changes, contracts, backend-observations, web-observations]
+    # R-4: skipped only when every changed file is documentation. A skipped run
+    # is reported as skipped and is NEVER read as a pass: the required
+    # acceptance gate accepts it only under the same rule, from the base commit.
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -756,6 +802,12 @@ jobs:
           python-version: "3.10.11"
           cache: pip
           cache-dependency-path: infra/scripts/requirements.txt
+
+      - name: Set up Buildx with the shared layer cache
+        uses: docker/setup-buildx-action@v3
+
+      - name: Use the shared layer cache for the stack images
+        run: echo "P3_BUILD_CACHE=gha" >> "$GITHUB_ENV"
 
       - name: Install tooling and name this job's directories
         run: |
@@ -847,7 +899,8 @@ jobs:
 
   acceptance-browser:
     name: Browser acceptance, panel on, off and preview (real stacks)
-    needs: [contracts, web-observations]
+    needs: [changes, contracts, web-observations]
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -866,6 +919,21 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: e2e/package-lock.json
+
+      # R-3: the Playwright browsers, keyed on the lockfile so a cache hit can
+      # only ever restore the Chromium that lockfile names.
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+          restore-keys: playwright-${{ runner.os }}-
+
+      - name: Set up Buildx with the shared layer cache
+        uses: docker/setup-buildx-action@v3
+
+      - name: Use the shared layer cache for the stack images
+        run: echo "P3_BUILD_CACHE=gha" >> "$GITHUB_ENV"
 
       - name: Install tooling and Chromium
         run: |

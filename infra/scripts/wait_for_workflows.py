@@ -25,25 +25,58 @@ REQUIRED = ("tests", "phase2-docker")
 OPTIONAL = ("phase2-integration", "phase2-stack")
 
 
+# A conclusion that says "this run was superseded or stopped", not "the code is
+# bad". A rapid second push cancels the previous commit's runs through their own
+# `concurrency: cancel-in-progress`, and before 5 December 2026 this gate read
+# that cancellation as a failure: a red run that said nothing about the code
+# (docs/PHASE3_CI_OBSERVATIONS_ANALYSIS.md §3.1).
+#
+# **A cancellation is never a pass.** It is treated as "no answer yet", so the
+# gate keeps waiting for a successful run of that workflow on this commit, and
+# fails when the wait runs out. Only `success` on the correct commit satisfies it.
+INCONCLUSIVE = ("cancelled", "stale", "skipped", None)
+
+
 def judge(runs: list, required=REQUIRED, optional=OPTIONAL) -> tuple:
-    """(finished, failures, pending, notes) from workflow runs [{name, status, conclusion}] of one commit. The newest run of a name wins."""
-    latest = {}
+    """(finished, failures, pending, notes) from workflow runs [{name, status, conclusion}] of one commit.
+
+    Per workflow name, over **every** run the API returned for this commit:
+
+    * any run that completed `success` satisfies it — a rerun is how this
+      project clears a flake, and it discloses the rerun;
+    * otherwise a run still queued or in progress means **pending**;
+    * otherwise a `cancelled`, `stale` or `skipped` run means **pending** too:
+      superseded, so there is no answer yet, and never a pass;
+    * otherwise a completed run with any other conclusion — `failure`,
+      `timed_out`, `action_required`, `neutral` — is a **failure**, at once.
+    """
+    by_name = {}
     for r in runs:
-        latest.setdefault(r["name"], r)  # the API lists newest first
+        by_name.setdefault(r["name"], []).append(r)
     failures, pending, notes = [], [], []
     for name in required + optional:
-        r = latest.get(name)
-        if r is None:
+        mine = by_name.get(name)
+        if not mine:
             if name in required:
                 pending.append(f"{name}: not found yet")
             else:
                 notes.append(f"{name}: did not run for this commit (path filter); nothing is claimed for it")
-        elif r["status"] != "completed":
-            pending.append(f"{name}: {r['status']}")
-        elif r["conclusion"] != "success":
-            failures.append(f"{name}: {r['conclusion']}")
-        else:
+            continue
+        if any(r["status"] == "completed" and r["conclusion"] == "success" for r in mine):
             notes.append(f"{name}: success")
+            continue
+        running = [r for r in mine if r["status"] != "completed"]
+        if running:
+            pending.append(f"{name}: {running[0]['status']}")
+            continue
+        superseded = [r for r in mine if r["conclusion"] in INCONCLUSIVE]
+        bad = [r for r in mine if r["conclusion"] not in INCONCLUSIVE]
+        if bad:
+            failures.append(f"{name}: {bad[0]['conclusion']}")
+        else:
+            # Pending, with the reason named: the caller's timeout is what turns
+            # an endlessly superseded workflow into a failure.
+            pending.append(f"{name}: {superseded[0]['conclusion']}, waiting for a successful run")
     return not pending, failures, pending, notes
 
 
@@ -60,7 +93,8 @@ def wait(get_runs, timeout: float, poll: float, clock=time.monotonic, sleep=time
                 print(f"::error::{f}")
             return 1 if failures else 0
         if clock() >= end:
-            print("::error::timed out waiting for: " + "; ".join(pending))
+            # Never a pass: an unfinished or superseded workflow fails here.
+            print("::error::timed out waiting for a successful run of: " + "; ".join(pending))
             return 1
         absent = [p for p in pending if p.endswith("not found yet")]
         if absent and clock() - start >= grace:
