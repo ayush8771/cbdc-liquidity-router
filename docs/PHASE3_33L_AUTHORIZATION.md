@@ -192,7 +192,11 @@ observed data must not be admitted** (3.4-S L-5, 3.6-S L-2, 3.7-S).
 | **R-4** | **The observed-reader credential is injected through a local, git-ignored environment secret**, never in source control, never in an image, never in a document. **Fail closed**: the backend refuses to start if the observed path is configured and the credential is absent, rather than falling back to `cbdc_app`. |
 | **R-5** | **Redirects are not followed.** The client is configured not to follow them; **every 3xx is a recorded fault**, never a value, and the only reachable host is **`data-api.ecb.europa.eu`** (§10). The allowlist is the enforcement, not the client's default. |
 
-**Still outstanding, and required before a grant can be acted on:**
+**All five were resolved on 5 December 2026** — R-1 and R-2 to R-5 at §9.1, and the owner's
+decisions of the same date on **A-7**, the **calendar** and **W-1**. The work is complete and its
+exit record is `PHASE3_33L_EXIT.md`.
+
+**Originally outstanding:**
 
 | # | Requirement |
 |---|---|

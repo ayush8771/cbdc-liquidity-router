@@ -1,2 +1,4 @@
+# The G-9 fetch records are EVIDENCE and are committed. Nothing else here is.
 *
 !.gitignore
+!ecb_single_fetch_*.json

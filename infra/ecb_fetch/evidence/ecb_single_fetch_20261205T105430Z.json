@@ -1,0 +1,53 @@
+{
+  "absence": "expected_absence",
+  "credential": "none: the interface is keyless (Gate 3 V-7)",
+  "deferrals": {
+    "deferred_expected_absence": 1
+  },
+  "fault": null,
+  "grant": "G-9, owner grant of 5 December 2026",
+  "host": "data-api.ecb.europa.eu",
+  "milestone": "3.3-L",
+  "observations": [
+    {
+      "event_type": "fx_rate",
+      "payload": {
+        "base_currency": "EUR",
+        "publication_date": "2026-12-04",
+        "quote_currency": "USD",
+        "rate": "1.0801",
+        "rate_type": "mid"
+      },
+      "source_timestamp": "2026-12-04T15:00:00+00:00",
+      "source_timestamp_basis": "published",
+      "source_timestamp_ms": 1796396400000,
+      "subject": [
+        "EUR",
+        "USD",
+        "mid"
+      ]
+    }
+  ],
+  "requested_publication": "2026-12-04",
+  "requests": [
+    {
+      "host": "data-api.ecb.europa.eu",
+      "path": "/service/data/EXR/D.USD.EUR.SP00.A",
+      "publication": "2026-12-04",
+      "via_proxy": true
+    }
+  ],
+  "requests_today": 1,
+  "response_body_bytes": 133,
+  "response_body_sha256": "19ee5c1a9c344a54646cd448b60f3d3f7b481f78de244d5ce6f381e594733021",
+  "response_content_type": "text/csv",
+  "response_status": 200,
+  "response_truncated": false,
+  "run_at": "2026-12-05T10:54:30.160144+00:00",
+  "series_path": "/service/data/EXR/D.USD.EUR.SP00.A",
+  "source_id": "ecb.fx.reference",
+  "state": "running",
+  "suspended_reason": null,
+  "transport_calls": 1,
+  "via_proxy": true
+}
