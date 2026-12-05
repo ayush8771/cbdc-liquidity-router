@@ -1,6 +1,6 @@
 # Phase 3.7-S — implementation progress and evidence so far
 
-**Status: v1.1, 5 December 2026. 3.7-S is NOT reached, and no exit is claimed.** This is the
+**Status: v1.2, 5 December 2026. 3.7-S is NOT reached. An exit is now PROPOSED, in `docs/PHASE3_37S_EXIT.md`, and granting it is the owner's.** This is the
 working record of what the granted 3.7-S scope has produced so far, on branch
 `feature/phase3-target-b`. The authorization is `docs/PHASE3_37S_AUTHORIZATION.md` **v1.1
 (GRANTED)**, whose §7.1 records the owner's decisions **Q-1 to Q-9** of 4 December 2026. Nothing
@@ -371,6 +371,24 @@ the producer does. Everything above that is **G-2 coalescing**, which is counted
 **So AD-8 §6.2's 20/s envelope is carried by the durable handoff path, not by the poll path**, and
 that is where the per-event accounting identity is asserted. A reader of criterion 9's evidence
 has to know which path a throughput figure belongs to; this one says so.
+
+---
+
+## 2a. The acceptance items completed on 5 December 2026
+
+Recorded in full, with every figure, in **`docs/PHASE3_37S_EXIT.md` (PROPOSED)**. In brief, all on
+commit **`e6582bd`**:
+
+| # | Result |
+|---|---|
+| **A-3** | **`phase3-load.yml` DISPATCHED for the first time**, run **47485192798**: all three jobs green. Sustained 20.00 events/s over 300 s, arrival p95 **221.6 ms** over 7 248 frames, **T1 → T6 p95 217.4 ms over 2 416 samples**; burst **99.01 events/s**, **recovery 1.77 s**, T1 → T6 p95 **48.0 ms**; segments and both defect counters clean; 13/13 and 14/14 |
+| **A-6** | the `drills` job green on the same run: R-1 to R-6 with R-7 after each |
+| **A-4** | **32 checks, 0 failures**: 40 concurrent attempts, the 20-stream ceiling, **no eviction**, slots back in 0.4 s; a non-reading client **destroyed after 237.8 s**, never before the 10 s drain timeout, **C-2 fired**, the neighbour untouched, **no leak** |
+| **A-5** | reconnect-to-render on the **real client to the paint**, per recoverable cause: p95 **14.7 / 18.5 / 7.8 / 17.2 ms**, all ten samples p95 **18.5 ms** of 5 000; the 429 (client **waited 5 010 ms**), the hidden tab and a permanent 401 (**0 attempts in 15 s**) measured and **not counted** |
+| **A-2** | **33 checks** against the shipped `dist/metrics/alerts.js`: nothing fires healthy, **S-1**, **C-1** and **C-2** FIRE on real conditions, S-1 clears, L-1/L-2/F-1 hold, G-1 and G-2 never fire. **Q-1, Q-2, S-2, S-3 and B-1 are recorded as UNREACHABLE with their reasons, not as passes** |
+| **A-10** | **70 passed, 0 failed** with every 3.4-S/3.5-S/3.6-S feature on at once, backend as **`cbdc_app`**, through real Nginx. **3.4-S L-7 is closed.** It needed the owner's minimal handoff grants of 5 December 2026 (`docs/PHASE3_37S_HANDOFF_GRANT.md`) — before them the backend exited 1 with `permission denied for table ObservationHandoffCursor` |
+
+**P-12 and AD11-D5 are preserved as limitations**, and the A-2 gap is a limitation, not a pass.
 
 ---
 
