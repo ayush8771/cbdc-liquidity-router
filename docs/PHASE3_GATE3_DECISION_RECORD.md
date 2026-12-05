@@ -4,6 +4,13 @@
 Nothing in this document approves, authorizes or starts anything.
 **Date:** 5 December 2026. **Branch:** `feature/phase3-target-b`. **Prepared by:** Dev A. **v0.2.**
 
+**SUPERSEDED as a decision document, 5 December 2026: Gate 3 is APPROVED.** The decision is
+`PHASE3_GATE3_APPROVAL.md` v1.0, which resolves D-G3-2, 3, 5 to 9 and 11, makes L-C1 to L-C5
+binding, records waivers W-A and W-B, and completes the wording review. **D-G3-12 and D-G3-13 are
+carried as proposed 3.3-L implementation decisions**, in `PHASE3_33L_AUTHORIZATION.md` §4 — not
+Gate 3 prerequisites. This document stands as the prepared analysis behind that decision; §2.1,
+§3 and §4.2 remain the current reasoning on licensing, timestamps and privileges.
+
 **Owner position recorded, 5 December 2026:** the **informational-use, attribution, freshness,
 scheduled-fetch and private-pilot restrictions are accepted in principle**. That is an in-principle
 acceptance of the §2 conditions and §3's freshness treatment, **not a Gate 3 approval** — the open
