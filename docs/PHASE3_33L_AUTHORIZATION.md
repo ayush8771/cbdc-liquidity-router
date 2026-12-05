@@ -44,7 +44,7 @@ can write a `real` row, and S5 precedes the first provider request.**
 
 | # | Slice | Contents |
 |---|---|---|
-| **S1** | **Registry activation (O-5)** | The `ecb.fx.reference` record from O-3 §4, with **D-G3-10's resolution applied** (`timestamp_basis: published`), **D-G3-11's approved freshness and plausibility values**, `status: active`, `gate3_decision_ref` → `PHASE3_GATE3_APPROVAL.md`, `egress_allowlist: ["data.ecb.europa.eu"]`, `credential_ref: null`. Loaded as **configuration**, validated against a closed schema, **a startup failure if invalid** (AD-5 §2.1), and inert while `ECB_FX_ADAPTER` is off |
+| **S1** | **Registry activation (O-5)** | The `ecb.fx.reference` record from O-3 §4, with **D-G3-10's resolution applied** (`timestamp_basis: published`), **D-G3-11's approved freshness and plausibility values**, `status: active`, `gate3_decision_ref` → `PHASE3_GATE3_APPROVAL.md`, `egress_allowlist: ["data-api.ecb.europa.eu"]` (**corrected**, §10), `credential_ref: null`. Loaded as **configuration**, validated against a closed schema, **a startup failure if invalid** (AD-5 §2.1), and inert while `ECB_FX_ADAPTER` is off |
 | **S2** | **Database provenance isolation** | §4. **Blocking: no `real` row may be written before S2 is applied and asserted** |
 | **S3** | **The scheduled ECB adapter** | §3 |
 | **S4** | **Display, labelling and the W-1 fix** | §5 |
@@ -61,7 +61,7 @@ can write a `real` row, and S5 precedes the first provider request.**
 | **A-4** | **L-C3 integrity**: the published figure is carried as a **decimal string**, unrounded, unscaled, uninverted, never crossed. Plausibility **0.50 to 2.00** rejects a decimal shift or an inverted quote |
 | **A-5** | **Expected absence** (D-G3-8): no publication on a non-publication day is **`expected`**, never an outage; **age keeps running**, so Friday's rate is legitimately stale by Sunday, and **the threshold is not widened to hide weekends**. The calendar is **configuration, not code** |
 | **A-6** | **AD-9's missing state**: the display must distinguish *the source is failing* from *the source published nothing because it was closed*. **AD-9 has no such state today** — 3.3-L must add it, or state in its exit record that it did not and what is shown instead |
-| **A-7** | **Egress** is confined to `data.ecb.europa.eu`, enforced **outside the process too** (AD-5 §12.2). No other host is reachable from the adapter |
+| **A-7** | **Egress** is confined to `data-api.ecb.europa.eu` (§10), enforced **outside the process too** (AD-5 §12.2). No other host is reachable from the adapter |
 | **A-8** | **The hard boundary holds in code**: no ECB value reaches any bridge-liquidity, congestion or capacity field, and no routing or PPO input (AD-6) |
 
 ## 4. S2 — database provenance isolation, and D-G3-12 / D-G3-13
@@ -127,7 +127,7 @@ observed data must not be admitted** (3.4-S L-5, 3.6-S L-2, 3.7-S).
 | **T-1** | **TLS handshake failure** | Recorded as a fault, backoff applied, **no partial or unvalidated value stored**, the previous value's age unchanged |
 | **T-2** | **DNS failure** | As T-1 |
 | **T-3** | **Socket reset mid-response** | As T-1, and a truncated body is a **whole-response rejection** (AD-5 §7.3) |
-| **T-4** | **Redirect following** | **Decide and test the policy explicitly.** A redirect off `data.ecb.europa.eu` is **refused**, by the egress allowlist, not by trust in the client |
+| **T-4** | **Redirect following** | **Decide and test the policy explicitly.** A redirect off `data-api.ecb.europa.eu` is **refused**, by the egress allowlist, not by trust in the client |
 | **T-5** | **A-9 T-5 egress** | The adapter reaches **no** host outside its allowlist |
 | **T-6** | **HTTP error and malformed body** | 4xx, 5xx, HTML instead of data, a plausible-but-wrong payload: each a recorded fault, never a stored value |
 | **T-7** | **S6 TLS/HSTS** | **Not implemented** (3.7-S Q-3; E-7, M-7 open). 3.3-L **states this as a limitation** and does **not** claim it. Outbound TLS verification is nonetheless **mandatory**: certificate validation is **never** disabled, in any environment |
@@ -192,3 +192,24 @@ observed data must not be admitted** (3.4-S L-5, 3.6-S L-2, 3.7-S).
 
 **Gates 1, 2 and 4 remain CLOSED.** **Preserve the D-24 defaults.** **No PR, no merge, no
 deployment.**
+
+## 10. Endpoint correction (5 December 2026, pre-grant)
+
+**The host named in O-3 §4 and in §2's S1 row was wrong.** `data.ecb.europa.eu` is the ECB Data
+Portal's **HTML site and help pages**; the SDMX/REST machine interface is served from
+**`data-api.ecb.europa.eu`** (`https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A`,
+series key `EXR.D.USD.EUR.SP00.A`, as V-5 describes). Verified from the ECB Data Portal API help
+pages, **read as documentation — no rate, dataset or series was fetched** (D-17 observed).
+
+**Applied:** the `endpoint` and `egress_allowlist` in `PHASE3_GATE3_O3_ECB_EVIDENCE.md` §4, and the
+S1 row, **A-7** and **T-4** above, now name `data-api.ecb.europa.eu`. Nothing else changed, and
+**this correction authorizes nothing.**
+
+**Consequences the owner should note before granting:**
+
+- **The allowlist is one host, not two.** `data.ecb.europa.eu` must **not** be added: the adapter
+  has no reason to reach the HTML portal, and widening the allowlist to it would weaken **T-5**.
+- **A redirect from the API host to the portal host is therefore refused** by the allowlist — which
+  is **R-5's answer**, still to be recorded by the owner: **redirects are not followed at all**
+  (`redirect: manual` / `follow_redirects=False`), a 3xx is a recorded fault, never a value.
+- Gate 3's approval is unaffected: it approves the **source**, not a hostname.
