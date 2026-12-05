@@ -1,8 +1,10 @@
 # Phase 3.3-L Authorization — ECB EUR/USD Live Adapter (Bounded)
 
-**Status: `[PREPARED — NOT GRANTED]`.** This document is the authorization request for milestone
-**3.3-L**. **It is not granted until the owner grants it at §9**, and until then **no application
-code, no migration, no role change and no provider contact is authorized.**
+**Status: `[GRANTED]`** by the owner on **5 December 2026** — **G-1 to G-9**, on the §1 scope, the
+§1.1 exclusions and the **binding S1 → S6 order**, with the §9.1 prerequisite resolutions. **The
+§4 privilege migration is NOT applied and NOT approved for application**: it is proposed for the
+owner's review, and **S2, and therefore S3 onwards, wait on that approval**. No role change and no
+provider contact has occurred.
 **Date:** 5 December 2026. **Branch:** `feature/phase3-target-b`. **Prepared by:** Dev A. **v0.1.**
 **Prepared under D-26: no independent human review exists for this document.** §8.
 
@@ -170,15 +172,25 @@ observed data must not be admitted** (3.4-S L-5, 3.6-S L-2, 3.7-S).
 
 | # | To be granted | Owner decision |
 |---|---|---|
-| **G-1** | **Milestone 3.3-S → 3.3-L start**, on the §1 scope and the §1.1 exclusions | ☐ |
-| **G-2** | **S1** registry activation (O-5) | ☐ |
-| **G-3** | **S2 / §4's privilege change — D-G3-13 as §4.2**: the two views, `cbdc_app` narrowed, the new `cbdc_obs_reader_observed` role, and the second credential. **This alters AD-11 Part A and E-12 does not cover it** | ☐ |
-| **G-4** | **D-G3-12 as P-6**: AD11-D11 option (a), `cbdc_app` the writer, for 3.3-L only | ☐ |
-| **G-5** | **S3** the adapter, including **A-6**: add AD-9's missing state, or record its absence | ☐ |
-| **G-6** | **S4** display and the **W-1** fix | ☐ |
-| **G-7** | **S5** transport fault testing, **before the first real request** | ☐ |
-| **G-8** | **S6** acceptance and the exit record | ☐ |
-| **G-9** | **The first provider contact (O-6)** — one fetch, after S5 passes | ☐ |
+| **G-1** | **Milestone 3.3-S → 3.3-L start**, on the §1 scope and the §1.1 exclusions | ☑ **GRANTED** 5 Dec 2026 |
+| **G-2** | **S1** registry activation (O-5) | ☑ **GRANTED** |
+| **G-3** | **S2 / §4's privilege change — D-G3-13 as §4.2**: the two views, `cbdc_app` narrowed, the new `cbdc_obs_reader_observed` role, and the second credential. **This alters AD-11 Part A and E-12 does not cover it** | ☑ **GRANTED in principle, NOT to be applied**: the migration is prepared for review and **applied only on the owner's explicit approval** (§9.1 R-3) |
+| **G-4** | **D-G3-12 as P-6**: AD11-D11 option (a), `cbdc_app` the writer, for 3.3-L only | ☑ **GRANTED** |
+| **G-5** | **S3** the adapter, including **A-6**: add AD-9's missing state, or record its absence | ☑ **GRANTED**, blocked by the S1 → S2 → S3 order until the migration is applied |
+| **G-6** | **S4** display and the **W-1** fix | ☑ **GRANTED** |
+| **G-7** | **S5** transport fault testing, **before the first real request** | ☑ **GRANTED** |
+| **G-8** | **S6** acceptance and the exit record | ☑ **GRANTED** |
+| **G-9** | **The first provider contact (O-6)** — one fetch, after S5 passes | ☑ **GRANTED**, one fetch only, after S5 passes in full |
+
+### 9.1 Prerequisite resolutions — owner decisions of 5 December 2026
+
+| # | Resolution |
+|---|---|
+| **R-1** | **Granted** above. |
+| **R-2** | **`fx_rate` quarantine is NOT released and NOT bypassed.** A **valid** ECB event follows the approved validation path and is never quarantined in the first place; an **invalid or quarantined** event **stays blocked**, with **no automatic release** authorized and **no release workflow implemented**. AD-12 §6.2's quarantined-FX release therefore **stays `[OPEN]`** (3.6-S L-5) and is recorded as a limitation of this milestone, not resolved by it. **Validation is never bypassed**, and an event that fails validation is never stored as a value or displayed. |
+| **R-3** | **The §4 migration is prepared in full for the owner's review and NOT applied.** `PHASE3_33L_S2_MIGRATION_PROPOSAL.md` carries the exact SQL, the verification plan and the rollback. **S2 is applied only on the owner's explicit approval of that document**; until then the standing term holds — **real observed data must not be admitted**. |
+| **R-4** | **The observed-reader credential is injected through a local, git-ignored environment secret**, never in source control, never in an image, never in a document. **Fail closed**: the backend refuses to start if the observed path is configured and the credential is absent, rather than falling back to `cbdc_app`. |
+| **R-5** | **Redirects are not followed.** The client is configured not to follow them; **every 3xx is a recorded fault**, never a value, and the only reachable host is **`data-api.ecb.europa.eu`** (§10). The allowlist is the enforcement, not the client's default. |
 
 **Still outstanding, and required before a grant can be acted on:**
 
