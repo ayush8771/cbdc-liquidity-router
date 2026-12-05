@@ -63,6 +63,8 @@ export interface Config {
   // Optional until PostgreSQL connectivity is implemented; validated whenever it
   // is set. Prisma's command-line tools read DATABASE_URL on their own.
   databaseUrl: string | undefined;
+  /** Phase 3.3-L S2: the read-only `cbdc_obs_reader_observed` connection. Absent by default. */
+  observedReaderUrl: string | undefined;
   inference: {
     url: string;
     mode: InferenceMode;
@@ -205,6 +207,21 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
   const databaseUrl = databaseSecret.value;
   if (databaseUrl !== undefined && !isPostgresUrl(databaseUrl)) {
     problems.push("DATABASE_URL must be a postgresql:// or postgres:// URL with a host");
+  }
+
+  // Phase 3.3-L S2 (M-4): the observed-family reader's connection. Absent by
+  // default, which is the D-24 state — without it an observed event cannot be
+  // classified and the writer fails closed (replayStore.syntheticOnlyLookup),
+  // so nothing falls back to cbdc_app's privileges. A secret, so the _FILE form
+  // is accepted and the value is never logged.
+  const observedReaderSecret = readSecret(env, "OBSERVED_READER_DATABASE_URL");
+  if (observedReaderSecret.problem !== undefined) problems.push(observedReaderSecret.problem);
+  const observedReaderUrl = observedReaderSecret.value;
+  if (observedReaderUrl !== undefined && !isPostgresUrl(observedReaderUrl)) {
+    problems.push("OBSERVED_READER_DATABASE_URL must be a postgresql:// or postgres:// URL with a host");
+  }
+  if (observedReaderUrl !== undefined && databaseUrl === undefined) {
+    problems.push("OBSERVED_READER_DATABASE_URL requires DATABASE_URL: it is a second, read-only connection, not a replacement");
   }
 
   const inferenceUrl = read("INFERENCE_URL") ?? DEFAULTS.inferenceUrl;
@@ -362,6 +379,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
   return deepFreeze({
     bindHost,
     databaseUrl,
+    observedReaderUrl,
     inference: {
       url: inferenceUrl.replace(/\/+$/, ""),
       mode: inferenceMode as InferenceMode,

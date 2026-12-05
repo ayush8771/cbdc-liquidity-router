@@ -1,6 +1,10 @@
 # Phase 3.3-L S2 — the exact privilege migration, for owner approval
 
-**Status: `[PROPOSED — NOT APPLIED]`. v1.1, 5 December 2026.** Branch `feature/phase3-target-b`.
+**Status: `[APPROVED AND APPLIED]`. v1.2, 5 December 2026.** The owner approved **M-1 to M-4**,
+including the corrected `DuplicateLookup` design, on **5 December 2026**; §8 records it. The
+migration, the roles, the views and the code changes are implemented on
+`feature/phase3-target-b`, and the live evidence is `PHASE3_33L_S2_VERIFICATION.md`.
+**No broader privilege than §2's was taken.** Branch `feature/phase3-target-b`.
 Prepared under **D-26**: no independent human review exists for this document.
 
 **v1.1 corrects v1.0's §3.** The owner ruled on 5 December 2026 that **base-table `SELECT` stays
@@ -269,9 +273,10 @@ does not exist.
 
 | # | To be granted | Owner decision |
 |---|---|---|
-| **M-1** | **Apply §2's migration** as written | ☐ |
-| **M-2** | **§3's corrected duplicate check**: base-table `SELECT ("seq")` only, the lookup routed through the provenance views on their authorized roles, and the `event_id` rule made class-aware | ☐ |
-| **M-3** | **§4's code change**, in the same slice: the injected `DuplicateLookup`, two files | ☐ |
-| **M-4** | **§5's credential handling** | ☐ |
+| **M-1** | **Apply §2's migration** as written | ☑ **APPROVED** 5 Dec 2026 |
+| **M-2** | **§3's corrected duplicate check**: base-table `SELECT ("seq")` only, the lookup routed through the provenance views on their authorized roles, and the `event_id` rule made class-aware | ☑ **APPROVED** |
+| **M-3** | **§4's code change**, in the same slice: the injected `DuplicateLookup`, two files | ☑ **APPROVED** |
+| **M-4** | **§5's credential handling** | ☑ **APPROVED** |
 
-**Nothing in this document is applied until §8 is completed.**
+**§8 is complete. Applied under that approval, and no further privilege, role, view, schema or
+contract change was made.**

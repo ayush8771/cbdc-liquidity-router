@@ -16,6 +16,93 @@
 
 export const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+// Phase 3.3-L S2 (owner approval M-1 to M-4, 5 December 2026): AD11-D5
+// provenance isolation by privilege. `cbdc_app` reads the synthetic view and
+// holds `SELECT ("seq")` on the base table for `RETURNING "seq"` alone;
+// `cbdc_obs_reader_observed` reads the observed view and nothing else. **No
+// read in this module names the base table any more** — the privilege, not a
+// predicate, is what withholds the other family.
+export const OBSERVED_VIEW = "ObservationEventObserved";
+export const SYNTHETIC_VIEW = "ObservationEventSynthetic";
+export const OBSERVED_CLASSES: readonly string[] = ["real", "derived"];
+
+/** Which family a provenance class belongs to. Unknown classes are observed:
+ *  the CHECK constraint admits four classes, and treating an unrecognized one
+ *  as synthetic would route a real value to the wrong role. */
+export function isObservedClass(provenanceClass: string): boolean {
+  return OBSERVED_CLASSES.includes(provenanceClass);
+}
+
+/**
+ * The view a replay reader must read, from the classes it asked for.
+ *
+ * `undefined` means "every class the connection may read", which under S2 is
+ * the synthetic family for `cbdc_app` — the privilege decides, so the view is
+ * named accordingly instead of pretending the base table is still readable.
+ * **A request mixing the two families is refused**: no single role can serve
+ * it, and silently serving half of it would under-deliver a replay window.
+ */
+export function viewForClasses(classes: readonly string[] | undefined): string {
+  if (classes === undefined) return SYNTHETIC_VIEW;
+  const observed = classes.filter(isObservedClass);
+  if (observed.length === classes.length && classes.length > 0) return OBSERVED_VIEW;
+  if (observed.length === 0) return SYNTHETIC_VIEW;
+  throw new Error(
+    "a replay reader cannot mix observed and synthetic provenance classes: they are read by " +
+      "different roles under AD11-D5 isolation (3.3-L S2)",
+  );
+}
+
+/**
+ * Looks up a stored event's payload hash **within its own provenance family**,
+ * on the role authorized for that family (proposal §3).
+ *
+ * `undefined` means "not in this family". Because the caller only asks after an
+ * `ON CONFLICT ("eventId") DO NOTHING` insert returned no row — which proves a
+ * row with that `eventId` exists — `undefined` means the row is in the **other**
+ * family, which is a conflict and never a duplicate.
+ */
+export type DuplicateLookup =
+  (eventId: string, provenanceClass: string) => Promise<string | undefined>;
+
+/** Reads one family's view for the hash. The view is the enforcement. */
+async function hashFromView(sql: RawSql, view: string, eventId: string): Promise<string | undefined> {
+  const rows = await sql.$queryRawUnsafe<{ payloadHash: string }>(
+    `SELECT "payloadHash" FROM "${view}" WHERE "eventId" = $1::uuid`,
+    eventId,
+  );
+  return rows[0]?.payloadHash;
+}
+
+/**
+ * The lookup for a writer that can read the synthetic family only, which is
+ * `cbdc_app`'s position. An observed event **fails closed**: without the
+ * observed reader's connection there is no authorized way to classify it, and
+ * guessing `duplicate` would hide a cross-provenance collision.
+ */
+export function syntheticOnlyLookup(sql: RawSql): DuplicateLookup {
+  return async (eventId, provenanceClass) => {
+    if (isObservedClass(provenanceClass)) {
+      throw new Error(
+        `no observed-family reader is configured: an event of class ${provenanceClass} cannot be ` +
+          "classified without OBSERVED_READER_DATABASE_URL (3.3-L S2 §5 rule 2)",
+      );
+    }
+    return hashFromView(sql, SYNTHETIC_VIEW, eventId);
+  };
+}
+
+/**
+ * The full lookup: each family on the role authorized for it. `observed` is the
+ * read-only `cbdc_obs_reader_observed` connection.
+ */
+export function provenanceAwareLookup(app: RawSql, observed: RawSql): DuplicateLookup {
+  return async (eventId, provenanceClass) =>
+    isObservedClass(provenanceClass)
+      ? hashFromView(observed, OBSERVED_VIEW, eventId)
+      : hashFromView(app, SYNTHETIC_VIEW, eventId);
+}
+
 /** The subset of PrismaClient this module uses, so tests can pass a client or a transaction. */
 export interface RawSql {
   $queryRawUnsafe<T = unknown>(sql: string, ...values: unknown[]): Promise<T[]>;
@@ -70,6 +157,7 @@ export async function persistEvent(
   sql: RawSql,
   event: NewObservationEvent,
   conflictRule: ConflictRule = "payload_hash",
+  lookup?: DuplicateLookup,
 ): Promise<PersistResult> {
   const inserted = await sql.$queryRawUnsafe<{ seq: bigint }>(
     `INSERT INTO "ObservationEvent"
@@ -87,13 +175,16 @@ export async function persistEvent(
   );
   const row = inserted[0];
   if (row !== undefined) return { kind: "stored", seq: row.seq };
-  if (conflictRule === "event_id") return { kind: "duplicate" };
 
-  const existing = await sql.$queryRawUnsafe<{ payloadHash: string }>(
-    `SELECT "payloadHash" FROM "ObservationEvent" WHERE "eventId" = $1::uuid`,
-    event.eventId,
-  );
-  return existing[0]?.payloadHash === event.payloadHash ? { kind: "duplicate" } : { kind: "conflict" };
+  // The insert conflicted, so a row with this `eventId` exists. **The lookup
+  // runs before the `event_id` rule's answer, not after it** (3.3-L S2 §3): the
+  // rule decides what a collision *within one family* means, and it must not
+  // answer "duplicate" for a row that is in the other family.
+  const find = lookup ?? syntheticOnlyLookup(sql);
+  const existing = await find(event.eventId, event.provenanceClass ?? "synthetic");
+  if (existing === undefined) return { kind: "conflict" };
+  if (conflictRule === "event_id") return { kind: "duplicate" };
+  return existing === event.payloadHash ? { kind: "duplicate" } : { kind: "conflict" };
 }
 
 export type ReplayPass =
@@ -148,6 +239,10 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
   // The same predicate is used for the oldest-undelivered probe and the row
   // scan, or a withheld class would look like an expired window.
   const classFilter = provenance === undefined ? "" : ` AND "provenanceClass" = ANY($2)`;
+  // 3.3-L S2: the family comes from the privilege, so the reads name the view.
+  // The class filter is kept as well — it still narrows within a family (for
+  // example `synthetic` without `assumed`) and keeps the index in play.
+  const source = viewForClasses(provenance);
   const counters: ReplayCounters = {
     passes: 0,
     delivered: 0,
@@ -196,7 +291,7 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
 
             const [oldestRow] = await tx.$queryRawUnsafe<{ oldest: Date | null }>(
               `SELECT min("insertedAt") AS oldest
-                 FROM "ObservationEvent"
+                 FROM "${source}"
                 WHERE "commitXid" >= $1::xid8${classFilter}`,
               ...(provenance === undefined ? [position] : [position, provenance]),
             );
@@ -215,7 +310,7 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
             const rows = await tx.$queryRawUnsafe<StoredObservationEvent & { commitXid: string }>(
               `SELECT "seq", "commitXid"::text AS "commitXid", "eventId", "subject", "sourceId",
                       "payloadHash", "sourceTimestamp", "insertedAt", "envelope", "provenanceClass"
-                 FROM "ObservationEvent"
+                 FROM "${source}"
                 WHERE "commitXid" >= $1::xid8 AND "commitXid" < $2::xid8${
                   provenance === undefined ? "" : ` AND "provenanceClass" = ANY($3)`}
                 ORDER BY "subject", "commitXid", "seq"`,

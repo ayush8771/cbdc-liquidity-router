@@ -1,5 +1,5 @@
 import { normalizeEvent, type NormalizedEvent, type NormalizeReason } from "./normalize.js";
-import { persistEvent, type ConflictRule, type RawSql } from "./replayStore.js";
+import { persistEvent, type ConflictRule, type DuplicateLookup, type RawSql } from "./replayStore.js";
 
 // Phase 3.4-S2 acceptance: normalization, late-event handling and corrections
 // in front of 3.4-S1's durable store. Authorized by
@@ -42,6 +42,13 @@ export interface AcceptorOptions {
   /** Which same-`event_id` rule applies on this path (owner decision P-4). */
   conflictRule?: ConflictRule;
   horizonMs?: number;
+  /**
+   * Phase 3.3-L S2: the provenance-aware duplicate lookup. Omitted, the writer
+   * can classify its own (synthetic) family only and an observed event fails
+   * closed — which is correct for every D-24 and 3.4-S path, none of which
+   * carries observed data.
+   */
+  duplicateLookup?: DuplicateLookup;
 }
 
 function bucketFor(lagMs: number): LateBucket {
@@ -77,7 +84,7 @@ export function createAcceptor(sql: RawSql, options: AcceptorOptions = {}): Acce
 
     // `event` already carries `provenanceClass` through NormalizedEvent, so the
     // stored column and the envelope can never disagree.
-    const stored = await persistEvent(sql, event, conflictRule);
+    const stored = await persistEvent(sql, event, conflictRule, options.duplicateLookup);
     if (stored.kind !== "stored") {
       count(stored.kind);
       return { kind: stored.kind, eventId: event.eventId };

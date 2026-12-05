@@ -3,7 +3,7 @@ import { createOidcAuth } from "./auth/oidc.js";
 import { createSessionAuth } from "./auth/session.js";
 import { ConfigError, isLoopbackHost, loadConfig, type Config } from "./config/config.js";
 import { createDatabaseProbe } from "./db/health.js";
-import { disconnectPrismaClient, getPrismaClient } from "./db/prisma.js";
+import { disconnectPrismaClient, getObservedReaderClient, getPrismaClient } from "./db/prisma.js";
 import { createPrismaContextClaimStore } from "./contextClaims/store.js";
 import { createPrismaReviewStore } from "./review/store.js";
 import { createPrismaComparisonStore } from "./db/comparisons.js";
@@ -19,7 +19,7 @@ import { createLogger } from "./logger.js";
 import { createAcceptor } from "./observations/acceptance.js";
 import { createHandoffClient } from "./observations/handoffClient.js";
 import { createHandoffRunner } from "./observations/handoffRunner.js";
-import { createHandoffCursor, type RawSql } from "./observations/replayStore.js";
+import { createHandoffCursor, provenanceAwareLookup, type RawSql } from "./observations/replayStore.js";
 import { createRouteStatusPort } from "./routeStatus/port.js";
 import { createObservationService } from "./observations/service.js";
 import { createCollector, createInstruments } from "./metrics/instruments.js";
@@ -53,6 +53,16 @@ const logger = createLogger();
 // One PrismaClient for the whole process, only when DATABASE_URL is set.
 // The server starts even if the database is unreachable; health reports it.
 const prisma = config.databaseUrl === undefined ? undefined : getPrismaClient(config.databaseUrl, logger);
+// Phase 3.3-L S2 (M-3, M-4): the read-only observed-family connection. Absent
+// by default, and absent on every D-24 and synthetic path — those carry no
+// observed data, so the writer's synthetic-only lookup is correct for them and
+// an observed event fails closed rather than being classified as a duplicate.
+const observedReader =
+  config.observedReaderUrl === undefined ? undefined : getObservedReaderClient(config.observedReaderUrl, logger);
+const duplicateLookup =
+  observedReader === undefined || prisma === undefined
+    ? undefined
+    : provenanceAwareLookup(prisma as unknown as RawSql, observedReader as unknown as RawSql);
 const database = createDatabaseProbe(prisma, logger);
 const transactions = prisma === undefined ? undefined : createPrismaTransactionRepository(prisma);
 const transactionPersistence = prisma === undefined ? undefined : createPrismaTransactionPersistence(prisma);
@@ -100,7 +110,7 @@ const handoffClient =
     ? undefined
     : createHandoffClient({
         url: config.observations.url,
-        acceptor: createAcceptor(prisma as unknown as RawSql),
+        acceptor: createAcceptor(prisma as unknown as RawSql, { duplicateLookup }),
         cursor: createHandoffCursor(prisma as unknown as RawSql, "synthetic.fx"),
       });
 const handoff = handoffClient === undefined ? undefined : createHandoffRunner({ logger, client: handoffClient });

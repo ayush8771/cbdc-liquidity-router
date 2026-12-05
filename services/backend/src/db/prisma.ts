@@ -26,11 +26,39 @@ export function getPrismaClient(databaseUrl: string, logger: Logger): PrismaClie
   return client;
 }
 
-/** Disconnects and forgets the client, if one was created. */
+// Phase 3.3-L S2: the observed-family reader is a SECOND connection, on a
+// different role, and `getPrismaClient` deliberately refuses a second URL. It
+// gets its own slot rather than relaxing that refusal — one read-only client,
+// created only when OBSERVED_READER_DATABASE_URL is configured.
+let observedInstance: { client: PrismaClient; databaseUrl: string } | undefined;
+
+export function getObservedReaderClient(databaseUrl: string, logger: Logger): PrismaClient {
+  if (observedInstance !== undefined) {
+    if (observedInstance.databaseUrl !== databaseUrl) {
+      throw new Error("observed reader client already exists for a different OBSERVED_READER_DATABASE_URL");
+    }
+    return observedInstance.client;
+  }
+  const client = new PrismaClient({
+    datasourceUrl: databaseUrl,
+    log: [
+      { emit: "event", level: "warn" },
+      { emit: "event", level: "error" },
+    ],
+  });
+  attachPrismaLogging(client, logger);
+  observedInstance = { client, databaseUrl };
+  return client;
+}
+
+/** Disconnects and forgets the clients, if any were created. */
 export async function disconnectPrismaClient(): Promise<void> {
   const current = instance;
+  const observed = observedInstance;
   instance = undefined;
+  observedInstance = undefined;
   if (current !== undefined) await current.client.$disconnect();
+  if (observed !== undefined) await observed.client.$disconnect();
 }
 
 export interface PrismaEventSource {

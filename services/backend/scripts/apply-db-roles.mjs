@@ -6,9 +6,11 @@
 // DATABASE_URL (or DATABASE_URL_FILE) must name the OWNER connection: this
 // grants privileges, which cbdc_app itself may not do.
 //
-// The three role passwords come from files, never from the environment and
+// The four role passwords come from files, never from the environment and
 // never from the command line:
 //   DB_APP_PASSWORD_FILE, DB_RETENTION_PASSWORD_FILE, DB_SEED_PASSWORD_FILE
+// and, from Phase 3.3-L S2, DB_OBS_READER_PASSWORD_FILE for the observed-family
+// reader role. Four passwords now; the comment above says "three" no longer.
 // Nothing here prints a password, a DATABASE_URL or a statement containing one.
 
 import { readFileSync } from "node:fs";
@@ -88,6 +90,7 @@ async function main() {
     app_password: secretFromFile("DB_APP_PASSWORD_FILE"),
     retention_password: secretFromFile("DB_RETENTION_PASSWORD_FILE"),
     seed_password: secretFromFile("DB_SEED_PASSWORD_FILE"),
+    obs_reader_password: secretFromFile("DB_OBS_READER_PASSWORD_FILE"),
   };
 
   let sql = readFileSync(SQL_PATH, "utf8");

@@ -32,21 +32,27 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cbdc_seed') THEN
         CREATE ROLE cbdc_seed LOGIN;
     END IF;
+    -- Phase 3.3-L S2 (owner approval M-1, 5 December 2026): the observed-family
+    -- reader. Read-only, one view, no base-table privilege of any kind.
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cbdc_obs_reader_observed') THEN
+        CREATE ROLE cbdc_obs_reader_observed LOGIN;
+    END IF;
 END
 $$;
 
 ALTER ROLE cbdc_app PASSWORD :app_password;
 ALTER ROLE cbdc_retention PASSWORD :retention_password;
 ALTER ROLE cbdc_seed PASSWORD :seed_password;
+ALTER ROLE cbdc_obs_reader_observed PASSWORD :obs_reader_password;
 
 -- No role may create objects in the schema; only the owner (migrate) may.
-REVOKE ALL ON SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed;
-GRANT USAGE ON SCHEMA public TO cbdc_app, cbdc_retention, cbdc_seed;
+REVOKE ALL ON SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
+GRANT USAGE ON SCHEMA public TO cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
 
 -- Start from nothing, so a re-run after a privilege change cannot leave a
 -- stale grant behind.
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
 
 -- cbdc_app: read and append only, on the Phase 2 business and audit tables.
 GRANT SELECT, INSERT ON
@@ -159,14 +165,42 @@ GRANT SELECT, INSERT ON "QuarantinedEvent", "ReviewRecord", "ReviewerIdentity" T
 -- existing grant: this block only adds privileges on three existing tables and
 -- one existing sequence.
 --
--- Synthetic-only, and the limitation this does NOT close: **AD11-D5's
--- table-or-schema + role separation of synthetic from observed data is still NOT
--- implemented.** These rows stay held apart from observed data by query and by a
--- CHECK constraint, not by privilege, exactly as 3.4-S exit L-5 and 3.6-S L-2
--- record. This grant gives cbdc_app the same access to a synthetic row and to an
--- observed one, so it neither creates nor closes that isolation; real observed
--- data must not be admitted on this path (D-16, D-17).
-GRANT SELECT, INSERT ON "ObservationEvent" TO cbdc_app;
+-- **Phase 3.3-L S2 closes AD11-D5 for "ObservationEvent" and for that table
+-- only.** Until 5 December 2026 this grant gave cbdc_app the same access to a
+-- synthetic row and to an observed one, which is what 3.4-S exit L-5 and 3.6-S
+-- L-2 record as the gap. The block below replaces it with role separation by
+-- privilege. **It does not extend to any other table**: the 3.6-S review tables,
+-- ContextClaim and the two cursor tables are still held apart by query and by a
+-- CHECK constraint, not by privilege, and real observed data must not be
+-- admitted on any of those paths (D-16, D-17).
+-- Phase 3.3-L S2 REPLACES the whole-table SELECT above with AD11-D5 isolation by
+-- privilege (owner approval M-1 and M-2, 5 December 2026). The boundary falls
+-- BETWEEN the provenance families, so it needs two grantees:
+--
+--   * cbdc_app keeps INSERT, and reads the SYNTHETIC view only.
+--   * cbdc_obs_reader_observed reads the OBSERVED view only, and nothing else.
+--
+-- Base-table SELECT is limited to ("seq"), and that grant exists for
+-- `INSERT ... RETURNING "seq"` alone. **The narrow metadata exception, stated
+-- plainly:** a PostgreSQL column privilege covers every reference to the column,
+-- the WHERE clause included, so cbdc_app cannot run ANY filtered base-table
+-- query -- `SELECT "seq" ... WHERE "eventId" = $1` is denied, because it
+-- references a column it may not read. What the grant does leave readable is
+-- `SELECT "seq" FROM "ObservationEvent"` unfiltered: row COUNT and the seq
+-- values themselves, across both families. That is cardinality and ordering
+-- metadata, never event data -- no subject, rate, timestamp, source, hash,
+-- envelope or provenance class -- and it is the minimum RETURNING needs.
+--
+-- The duplicate check that used to read the base table now goes through the
+-- family's own view on the role authorized for it (proposal section 3), so a
+-- cross-provenance collision reads as a conflict and never as a duplicate.
+GRANT INSERT ON "ObservationEvent" TO cbdc_app;
+GRANT SELECT ("seq") ON "ObservationEvent" TO cbdc_app;
+GRANT SELECT ON "ObservationEventSynthetic" TO cbdc_app;
+
+-- The observed reader: SELECT on one view. No INSERT, UPDATE, DELETE or
+-- TRUNCATE anywhere, no base-table privilege, no sequence, no other table.
+GRANT SELECT ON "ObservationEventObserved" TO cbdc_obs_reader_observed;
 GRANT USAGE ON SEQUENCE "ObservationEvent_seq_seq" TO cbdc_app;
 GRANT SELECT, INSERT ON "ObservationConsumerPosition", "ObservationHandoffCursor" TO cbdc_app;
 GRANT UPDATE ("positionXid", "updatedAt") ON "ObservationConsumerPosition" TO cbdc_app;
@@ -180,4 +214,4 @@ GRANT SELECT, DELETE ON "Session", "SecurityEvent" TO cbdc_retention;
 GRANT SELECT, INSERT, UPDATE ON "User" TO cbdc_seed;
 
 -- Prisma's own migration bookkeeping stays with the owner.
-REVOKE ALL ON "_prisma_migrations" FROM cbdc_app, cbdc_retention, cbdc_seed;
+REVOKE ALL ON "_prisma_migrations" FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;

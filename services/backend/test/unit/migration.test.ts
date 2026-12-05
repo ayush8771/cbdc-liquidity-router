@@ -154,8 +154,8 @@ function migrateDiff(from: string[], to: string[]): string {
 }
 
 describe("prisma migrations", () => {
-  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, then the two Phase 3.6-S migrations, in order", () => {
-    assert.equal(migrationDirs.length, 8);
+  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, the two Phase 3.6-S migrations, then Phase 3.3-L's views, in order", () => {
+    assert.equal(migrationDirs.length, 9);
     assert.match(migrationDirs[0]!, /^\d{14}_init$/);
     assert.match(migrationDirs[1]!, /^\d{14}_failure_code_fee_cost_usd$/);
     assert.match(migrationDirs[2]!, /^\d{14}_phase32_session_security_event$/);
@@ -164,6 +164,33 @@ describe("prisma migrations", () => {
     assert.match(migrationDirs[5]!, /^\d{14}_phase35s2_context_claims$/);
     assert.match(migrationDirs[6]!, /^\d{14}_phase36s_review_queue$/);
     assert.match(migrationDirs[7]!, /^\d{14}_phase36s_review_security_events$/);
+    assert.match(migrationDirs[8]!, /^\d{14}_phase33l_provenance_views$/);
+  });
+
+  // ------------------------------- Phase 3.3-L S2, owner approval M-1
+
+  it("the ninth migration only ADDS two views, and touches no table or privilege", () => {
+    const sql = migrationSql(migrationDirs[8]!)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    const statements = sql.split(";").map((part) => part.trim()).filter((part) => part !== "");
+    assert.equal(statements.length, 2, "two statements: one view each");
+    for (const statement of statements) {
+      assert.match(statement, /^CREATE VIEW "ObservationEvent(Observed|Synthetic)" AS/);
+    }
+    // The privilege half is db-roles.sql's, applied as the owner. A GRANT or a
+    // REVOKE here would run as the migration role and escape that review.
+    for (const forbidden of ["GRANT", "REVOKE", "CREATE ROLE", "ALTER ROLE", "ALTER TABLE",
+                             "DROP", "CREATE TABLE", "CREATE INDEX", "TRIGGER", "SECURITY DEFINER",
+                             "security_invoker"]) {
+      assert.ok(!sql.toUpperCase().includes(forbidden.toUpperCase()),
+        `the views migration must not contain ${forbidden}`);
+    }
+    // One family each, and the two families are disjoint and exhaustive over
+    // the CHECK constraint's four classes.
+    assert.match(sql, /"ObservationEventObserved"[\s\S]*'real', 'derived'/);
+    assert.match(sql, /"ObservationEventSynthetic"[\s\S]*'synthetic', 'assumed'/);
   });
 
   // ------------------- Phase 3.6-S, owner decision D-6 option (i)
