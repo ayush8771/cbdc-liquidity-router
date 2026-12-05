@@ -1,7 +1,13 @@
 # Phase 3.3-L S2 — the exact privilege migration, for owner approval
 
-**Status: `[PROPOSED — NOT APPLIED]`. v1.0, 5 December 2026.** Branch `feature/phase3-target-b`.
+**Status: `[PROPOSED — NOT APPLIED]`. v1.1, 5 December 2026.** Branch `feature/phase3-target-b`.
 Prepared under **D-26**: no independent human review exists for this document.
+
+**v1.1 corrects v1.0's §3.** The owner ruled on 5 December 2026 that **base-table `SELECT` stays
+limited to `"seq"`**, and that the `eventId`/`payloadHash` duplicate check runs **through the
+provenance-specific views, on their authorized roles**. v1.0's three-column widening is
+**withdrawn**. §3 is rewritten, §4's code change is new and §6 gains the four verifications the
+owner named. **S1 is accepted and is not revisited here.**
 
 **Authority.** The owner granted **G-3** on 5 December 2026 *in principle* and ruled under **R-3**
 that this migration is **prepared for review and applied only on explicit approval**. It is the
@@ -21,10 +27,10 @@ binding order, and the ingestion service **refuses at startup** if the ECB sourc
 | # | Change | Kind |
 |---|---|---|
 | 1 | Two views over `ObservationEvent`, one per provenance family | **Additive** |
-| 2 | `REVOKE SELECT ON "ObservationEvent" FROM cbdc_app`, replaced by a **column grant** | **Narrowing** — this is the part that needs the grant |
+| 2 | `REVOKE SELECT ON "ObservationEvent" FROM cbdc_app`, replaced by `SELECT ("seq")` **and nothing else** | **Narrowing** — this is the part that needs the grant |
 | 3 | `GRANT SELECT` on the **synthetic** view to `cbdc_app` only | **Additive** |
 | 4 | A new login role `cbdc_obs_reader_observed`, with `SELECT` on the **observed** view and nothing else | **Additive** |
-| 5 | Three application reads moved from the base table to the views | **Code**, in the same slice |
+| 5 | Every application read moved from the base table to the views, the duplicate check **routed by provenance class to the role authorized for it** | **Code**, in the same slice |
 
 **Not changed, and asserted afterwards:** `INSERT` on `ObservationEvent` stays with `cbdc_app`
 (**P-6 / D-G3-12**: AD11-D11 option (a), the writer unchanged, for 3.3-L only). **No `DELETE`, no
@@ -49,10 +55,10 @@ CREATE VIEW "ObservationEventObserved" AS
 CREATE VIEW "ObservationEventSynthetic" AS
   SELECT * FROM "ObservationEvent" WHERE "provenanceClass" IN ('synthetic', 'assumed');
 
--- 2. cbdc_app loses whole-table SELECT. The column grant below is the ONLY
---    base-table read it keeps. See §3 for why it is three columns, not one.
+-- 2. cbdc_app loses whole-table SELECT. `"seq"` is the ONLY base-table column
+--    it may read, and it exists for `INSERT ... RETURNING "seq"` alone (§3).
 REVOKE SELECT ON "ObservationEvent" FROM cbdc_app;
-GRANT SELECT ("seq", "eventId", "payloadHash") ON "ObservationEvent" TO cbdc_app;
+GRANT SELECT ("seq") ON "ObservationEvent" TO cbdc_app;
 
 -- 3. The synthetic family, and NOT the observed one.
 GRANT SELECT ON "ObservationEventSynthetic" TO cbdc_app;
@@ -78,7 +84,7 @@ REVOKE SELECT ON "ObservationEventObserved" FROM cbdc_obs_reader_observed;
 REVOKE USAGE  ON SCHEMA public FROM cbdc_obs_reader_observed;
 DROP ROLE cbdc_obs_reader_observed;
 REVOKE SELECT ON "ObservationEventSynthetic" FROM cbdc_app;
-REVOKE SELECT ("seq", "eventId", "payloadHash") ON "ObservationEvent" FROM cbdc_app;
+REVOKE SELECT ("seq") ON "ObservationEvent" FROM cbdc_app;
 GRANT  SELECT ON "ObservationEvent" TO cbdc_app;   -- the pre-3.3-L state
 DROP VIEW "ObservationEventSynthetic";
 DROP VIEW "ObservationEventObserved";
@@ -87,44 +93,106 @@ DROP VIEW "ObservationEventObserved";
 Rollback restores privileges exactly. **No data is created, moved or destroyed by either
 direction**, which is why no backup step is listed: there is nothing to restore.
 
-## 3. One decision the owner should see before approving
+## 3. The duplicate check, corrected (owner ruling of 5 December 2026)
 
-**P-4 asks for `SELECT ("seq")` only. Three columns are needed, and here is why.**
+**`SELECT ("seq")` only, and the check goes through the views.** v1.0 proposed widening the column
+grant to `"eventId"` and `"payloadHash"`; that is **withdrawn**.
 
-`replayStore.ts:93` reads back `payloadHash` by `eventId` **after** an `ON CONFLICT DO NOTHING`
-insert returns no row. That read is what distinguishes an **idempotent retry** (`duplicate`) from a
-genuine **`conflict`**. With `SELECT ("seq")` alone, that read fails outright; routed through the
-**synthetic** view it would return nothing for a conflicting **real** row, and the service would
-report a `conflict` where a retry of the same ECB event is in fact a duplicate — turning
-at-least-once delivery with an idempotent effect (3.4-S L-1) into a spurious error.
+**What `SELECT ("seq")` actually permits, which is less than it looks.** A PostgreSQL column
+privilege covers every place the column is *referenced*, the `WHERE` clause included. So
+`SELECT "seq" FROM "ObservationEvent" WHERE "eventId" = $1` is **denied** — it references
+`"eventId"`. `cbdc_app` therefore has **no filtered base-table query at all**: the grant serves
+`INSERT … RETURNING "seq"` and nothing else. That is a stronger boundary than v1.0's, not a
+weaker one.
 
-**Proposed, and exactly within P-4's own clause** *("the column grant widens to exactly those
-columns and no further")*: `"seq"`, `"eventId"` and `"payloadHash"`. **None of them is a value.**
-`payloadHash` is a hash, `eventId` an identifier, `seq` a counter. **No rate, subject, timestamp or
-envelope is readable** by `cbdc_app` on the base table, so AD11-D5's provenance boundary holds for
-every field that carries observed content.
+**The check is routed by the event's own provenance class, to the role authorized for that
+family:**
 
-**The alternative, if the owner prefers the literal `SELECT ("seq")`:** `persist` must then treat a
-no-row insert on a real event as `conflict`, and the exit record must state that an idempotent
-retry of a real event is reported as a conflict. **Dev A recommends the three-column grant.**
+| The event being persisted | Reads | As |
+|---|---|---|
+| `synthetic`, `assumed` | `"ObservationEventSynthetic"` | `cbdc_app`, its existing connection |
+| `real`, `derived` | `"ObservationEventObserved"` | `cbdc_obs_reader_observed`, the read-only connection (§5) |
 
-## 4. The code moved in the same slice (P-4)
+Both read exactly `SELECT "payloadHash" FROM <view> WHERE "eventId" = $1::uuid`.
+
+**Why this classifies correctly, case by case.** The `ON CONFLICT ("eventId") DO NOTHING` insert
+returning no row **proves a row with that `eventId` exists**; the view read then establishes
+**which family it is in**. Those two facts together are enough:
+
+| Case | View read | Classified | Why it is right |
+|---|---|---|---|
+| Same event retried, same family | the row, same hash | **`duplicate`** | Idempotent, as today |
+| Same `eventId`, different payload, same family | the row, different hash | **`conflict`** | The payload-hash rule, as today |
+| Same `eventId`, **other family** | **no row** | **`conflict`** | Existence is established by the conflict, the family by the view: a row invisible to the authorized reader of its own family is in the other one. **A cross-provenance collision can therefore never be read as a duplicate** |
+| No row and no conflict | — | unreachable | The insert would have stored |
+
+**The `event_id` conflict rule becomes class-aware too.** Today it returns `duplicate` on a
+collision **without any read**, which under mixed provenance would call a cross-family collision a
+duplicate — exactly what the owner's third requirement forbids. It now takes the same lookup and
+ignores only the hash comparison: a row **in its own family** is a duplicate; **no row** is a
+conflict. The rule's meaning on its own path — one `event_id` is one event — is unchanged.
+
+**A lookup that fails is never a duplicate.** If the observed connection is absent or errors, the
+error propagates; the event is not stored (the insert already did nothing) and is not reported as
+a duplicate. With `OBSERVED_READER_DATABASE_URL` unset the real path does not start at all (§5
+rule 2).
+
+**Nothing is stored twice in any case.** `ON CONFLICT DO NOTHING` means the first row for an
+`eventId` is kept and never overwritten, whatever the classification.
+## 4. The minimal code change (P-4)
 
 | Site | Today | After |
 |---|---|---|
-| `replayStore.ts:75` | `INSERT … RETURNING "seq"` | **Unchanged.** `INSERT` is untouched; `SELECT ("seq")` covers the `RETURNING` |
-| `replayStore.ts:93` | `SELECT "payloadHash" FROM "ObservationEvent" WHERE "eventId" = $1` | **Unchanged statement**, now served by the three-column grant (§3) |
-| `replayStore.ts:199` | `min("insertedAt") FROM "ObservationEvent"` | Reads `"ObservationEventSynthetic"`, or `"ObservationEventObserved"` on the observed connection |
+| `replayStore.ts:75` | `INSERT … RETURNING "seq"` | **Unchanged.** `SELECT ("seq")` covers the `RETURNING` |
+| `replayStore.ts:93` | `SELECT "payloadHash" FROM "ObservationEvent" WHERE "eventId" = $1` | **Replaced** by the injected lookup below: the same statement against the class's **view**, on that family's role |
+| `replayStore.ts:199` | `min("insertedAt") FROM "ObservationEvent"` | `"ObservationEventSynthetic"`, or `"ObservationEventObserved"` on the observed connection |
 | `replayStore.ts:218` | the replay row read | Same |
 
-**Verified**: `RETURNING` appears on `ObservationEvent` in exactly one place and names `"seq"`
-only (`grep -rn RETURNING services/backend/src`), so no further column is required by a write path.
-`scripts/a1b-probe.mjs` reads and deletes on a throwaway database as a privileged role, not as
-`cbdc_app`; it is a harness, outside this boundary, and is not changed.
+**One new injected function, and one branch in `persistEvent`.** No new module, no class, no
+client pooling of its own:
 
-**The class filter is no longer a predicate the caller chooses.** An observed-only query on the
-observed connection returns zero synthetic rows **because the privilege makes the others
-unreadable** (P-3), not because a `WHERE` clause was passed correctly.
+```ts
+/** Looks up a stored event's payload hash **within its own provenance family**,
+ *  on the role authorized for that family (§3). `undefined` means "not in this
+ *  family", which — the insert having already conflicted — means the other one. */
+export type DuplicateLookup =
+  (eventId: string, provenanceClass: string) => Promise<string | undefined>;
+```
+
+```ts
+// replayStore.ts, replacing the base-table read at :93
+const existing = await lookup(event.eventId, event.provenanceClass ?? "synthetic");
+if (existing === undefined) return { kind: "conflict" };   // other family, or gone
+if (conflictRule === "event_id") return { kind: "duplicate" };
+return existing === event.payloadHash ? { kind: "duplicate" } : { kind: "conflict" };
+```
+
+The `conflictRule === "event_id"` early return currently sits **before** the read; it moves
+**after** it, which is the whole of the class-awareness fix.
+
+```ts
+// the wiring, once: the only place that knows about two connections
+const lookup: DuplicateLookup = async (eventId, provenanceClass) => {
+  const observed = provenanceClass === "real" || provenanceClass === "derived";
+  const conn = observed ? requireObservedReader() : sql;   // fail closed (§5 rule 2)
+  const view = observed ? "ObservationEventObserved" : "ObservationEventSynthetic";
+  const rows = await conn.$queryRawUnsafe<{ payloadHash: string }>(
+    `SELECT "payloadHash" FROM "${view}" WHERE "eventId" = $1::uuid`, eventId);
+  return rows[0]?.payloadHash;
+};
+```
+
+`persistEvent` takes `lookup` as a parameter; `acceptance.ts:80` passes the one the wiring built.
+**Those are the only call sites** (`grep -rn persistEvent services/backend/src`), so the signature
+change reaches two files.
+
+**Verified**: `RETURNING` appears on `ObservationEvent` in exactly one place and names `"seq"`
+only, so no write path needs another column. `scripts/a1b-probe.mjs` runs as a privileged role on
+a throwaway database; it is a harness outside this boundary and is not changed.
+
+**The class filter is no longer a predicate the caller chooses.** An observed-only query returns
+zero synthetic rows **because the privilege makes the others unreadable** (P-3), not because a
+`WHERE` clause was passed correctly.
 
 ## 5. The second credential (R-4)
 
@@ -143,8 +211,8 @@ is asserted, not assumed** (P-2).
 | # | Assertion | Expected |
 |---|---|---|
 | **V-1** | `cbdc_app`: `SELECT * FROM "ObservationEvent"` | **DENIED** — permission denied for column(s) |
-| **V-2** | `cbdc_app`: `SELECT "subject"`, `"envelope"`, `"sourceTimestamp"`, `"insertedAt"`, `"provenanceClass"`, `"commitXid"`, `"sourceId"` from the base table, **each column on its own** | **DENIED**, one by one |
-| **V-3** | `cbdc_app`: `SELECT "seq", "eventId", "payloadHash"` from the base table | **ALLOWED** (§3) |
+| **V-2** | `cbdc_app`: `SELECT "subject"`, `"envelope"`, `"sourceTimestamp"`, `"insertedAt"`, `"provenanceClass"`, `"commitXid"`, `"sourceId"`, `"eventId"`, `"payloadHash"` from the base table, **each column on its own** | **DENIED**, one by one |
+| **V-3** | `cbdc_app`: `SELECT "seq" FROM "ObservationEvent"` | **ALLOWED**; and `SELECT "seq" … WHERE "eventId" = $1` is **DENIED**, because the predicate references a column it may not read (§3) |
 | **V-4** | `cbdc_app`: `SELECT * FROM "ObservationEventObserved"` | **DENIED** |
 | **V-5** | `cbdc_app`: `SELECT * FROM "ObservationEventSynthetic"` | **ALLOWED** |
 | **V-6** | `cbdc_app`: `INSERT INTO "ObservationEvent" … RETURNING "seq"` | **ALLOWED** — P-6, the writer is unchanged |
@@ -158,6 +226,24 @@ is asserted, not assumed** (P-2).
 | **V-14** | **P-3, end to end**: a real row and a synthetic row inserted, then the observed connection reads the observed view | **exactly the real row, zero synthetic rows** |
 | **V-15** | The same, reversed: `cbdc_app` reads the synthetic view | **exactly the synthetic row, zero real rows** |
 | **V-16** | The 3.7-S handoff grants | unchanged: `SELECT, INSERT` on the two cursor tables, the column-scoped cursor `UPDATE`, `USAGE` on the sequence |
+
+### 6.1 The four behaviours the owner named
+
+Each is a test, run against a database with the migration applied, with a **synthetic** row and a
+**real** row present. The first three exercise `persistEvent` end to end; the fourth is pure
+privilege.
+
+| # | Requirement | Test |
+|---|---|---|
+| **R-A** | **Same-event retries remain idempotent** | Persist a synthetic event, persist the identical event again → `duplicate`, `seq` unchanged, one row. Repeat for a **real** event, whose lookup runs on `cbdc_obs_reader_observed` → `duplicate`. Also under **both** conflict rules |
+| **R-B** | **Different-payload conflicts are detected** | Same `eventId`, different `payloadHash`, same family → **`conflict`**, never `duplicate`, and **no second row stored**. Run for synthetic and for real, under the `payload_hash` rule; under the `event_id` rule the same input is a `duplicate` **by that rule's definition**, which the test asserts explicitly rather than leaving ambiguous |
+| **R-C** | **Cross-provenance collisions cannot be misclassified as duplicates** | Store a synthetic event, then persist a **real** event with the **same `eventId`** → **`conflict`** (the observed view shows no row). Then the reverse: a real row first, a synthetic event second → **`conflict`**. Asserted under **both** conflict rules, which is why the `event_id` early return moved after the lookup. **Four cases, each on its own** |
+| **R-D** | **Neither role can read the other family's event data or metadata** | V-1, V-2, V-4, V-9, V-10 above, plus: for **every** column of `ObservationEvent` except `"seq"`, `cbdc_app` is denied on the base table **and** denied through `"ObservationEventObserved"`; and `cbdc_obs_reader_observed` is denied on the base table for **every** column including `"seq"`, and denied on `"ObservationEventSynthetic"`. Asserted column by column, from `information_schema.columns`, so a column added later is covered without editing the test |
+
+**R-C's inference is asserted, not assumed.** The test also checks the premise it rests on: the
+insert really did conflict (no row returned) and the row really is in the other family, read with
+a privileged test connection — so a future change that made the lookup return `undefined` for a
+*missing* row would fail the test rather than silently keep classifying it as a conflict.
 
 **Also asserted, in the test suite rather than live:** the backend refuses to start without
 `OBSERVED_READER_DATABASE_URL` when the observed path is configured (§5 rule 2); the ignore files
@@ -177,14 +263,15 @@ does not exist.
 | **N-4** | **It is not reviewed independently.** D-26; **D-20 is not satisfied** |
 | **N-5** | **No capacity or latency evidence** is produced or claimed (X-8) |
 | **N-6** | It does not change the 3.6-S review tables, `ContextClaim`, or any Phase 2 table |
+| **N-7** | **A duplicate racing an uncommitted first write may be reported as `conflict`, not `duplicate`.** The lookup for a real event runs on a second connection, which cannot see another transaction's uncommitted row; the same is true today within one connection against another writer. **Nothing is stored twice** either way — `ON CONFLICT DO NOTHING` holds — so at-least-once delivery with an idempotent **effect** (3.4-S L-1) is unaffected. Recorded rather than fixed: the fix is a serialized writer, which is AD11-D11's concern and stays open (**N-1**) |
 
 ## 8. Approval requested
 
 | # | To be granted | Owner decision |
 |---|---|---|
 | **M-1** | **Apply §2's migration** as written | ☐ |
-| **M-2** | **§3's three-column grant** (`"seq"`, `"eventId"`, `"payloadHash"`), or the literal `SELECT ("seq")` with §3's consequence recorded | ☐ |
-| **M-3** | **§4's code move**, in the same slice | ☐ |
+| **M-2** | **§3's corrected duplicate check**: base-table `SELECT ("seq")` only, the lookup routed through the provenance views on their authorized roles, and the `event_id` rule made class-aware | ☐ |
+| **M-3** | **§4's code change**, in the same slice: the injected `DuplicateLookup`, two files | ☐ |
 | **M-4** | **§5's credential handling** | ☐ |
 
 **Nothing in this document is applied until §8 is completed.**
