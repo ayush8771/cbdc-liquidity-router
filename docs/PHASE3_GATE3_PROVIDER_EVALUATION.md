@@ -4,6 +4,12 @@
 **Date:** 5 December 2026. **Branch:** `feature/phase3-target-b`. **Author:** Dev A.
 **Version:** v0.1.
 
+**Superseded in part, 5 December 2026.** The owner selected the ECB with **EUR/USD as the only
+proposed direct real pair**, closing **D-G3-1** and **D-G3-4** (option (a)) and dissolving blockers
+**B-G3-4** and **B-G3-9**. The O-3 submission, the V-1 to V-9 verification record and the proposed
+registry record are in `PHASE3_GATE3_O3_ECB_EVIDENCE.md`. This document stands as the O-2 desk
+evaluation; where the two differ on the open decisions, the O-3 package is current.
+
 ## 0. What this document is, and what it is not
 
 This is the **O-2 desk evaluation** of candidate public FX reference-rate providers, prepared
