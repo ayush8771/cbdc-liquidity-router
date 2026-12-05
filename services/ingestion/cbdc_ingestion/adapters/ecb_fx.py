@@ -131,6 +131,15 @@ ABSENCE_EXPECTED = "expected_absence"
 ABSENCE_NONE = "none"
 
 
+class LedgerNotWritable(RuntimeError):
+    """The ceiling ledger cannot be written, so the ceiling cannot be held.
+
+    A refusal at construction, never a warning: counters kept only in memory
+    are the restart bypass, and a real request made against them would spend a
+    provider call this adapter could not account for afterwards.
+    """
+
+
 class CalendarUnknown(RuntimeError):
     """The calendar does not cover a date. A refusal, never an assumption.
 
@@ -343,6 +352,19 @@ class EcbFxAdapter(Adapter):
         self.request_day: Optional[date] = stored.get("request_day")
         self.retries_this_publication = stored.get("retries_this_publication", 0)
         self.fetched_publications: set = set(stored.get("fetched", ()))
+        # A ledger that cannot be WRITTEN is as bad as one that cannot be read:
+        # the counters would advance in memory and vanish on the next start,
+        # which is the bypass again. Proved here, by writing back the state just
+        # loaded, so a read-only mount or an unwritable directory fails **now**,
+        # before any request exists, rather than after one has been spent.
+        if self.ledger is not None:
+            try:
+                self._persist()
+            except OSError as exc:
+                raise LedgerNotWritable(
+                    f"the ECB ceiling ledger is not writable ({exc.__class__.__name__}): "
+                    "refusing to start, because a counter that cannot be stored cannot hold a "
+                    "ceiling across a restart (D-G3-7)") from None
         self.transport_calls = 0
         self.suspended_reason: Optional[str] = None
         self.absence = ABSENCE_NONE
@@ -399,6 +421,27 @@ class EcbFxAdapter(Adapter):
                          request_day=self.request_day,
                          requests_today=self.requests_today,
                          retries_this_publication=self.retries_this_publication)
+
+    def _persist_or_suspend(self) -> None:
+        """Persists after a request has already been made.
+
+        The request is spent either way, so this cannot refuse it retroactively
+        and must not discard a value that was validly fetched. It **suspends**
+        instead: the source stops, so no further request is made against
+        counters that are no longer durable, and the provider's own fault — if
+        there was one — still reaches the caller unmasked.
+
+        shortcut: the suspension itself is process state, so a disk that fills
+        mid-run and a restart together can still refetch one publication. The
+        construction-time writability probe makes that a narrow window — a disk
+        that fills between two runs refuses at startup instead. Closing it
+        needs the suspension stored, which is a store concern, not this
+        adapter's.
+        """
+        try:
+            self._persist()
+        except OSError as exc:
+            self.suspend(f"ceiling_ledger_unwritable_{exc.__class__.__name__}")
 
     def _count(self, name: str) -> None:
         self.deferrals[name] = self.deferrals.get(name, 0) + 1
@@ -474,10 +517,21 @@ class EcbFxAdapter(Adapter):
             self._count(DEFERRED_BACKOFF)
             return ()
 
-        self.transport_calls += 1
+        # The spend is recorded BEFORE the request, so a crash mid-request still
+        # spends it — and if it cannot be recorded, **no request is made**. The
+        # in-memory counter is rolled back so it matches what is on disk, and
+        # the fault is permanent: an unwritable ledger needs an operator, not a
+        # retry loop against the provider.
         self.requests_today += 1
-        # Written BEFORE the request, so a crash mid-request still spends it.
-        self._persist()
+        try:
+            self._persist()
+        except OSError:
+            self.requests_today -= 1
+            raised = AdapterFault(FaultClass.CONTRACT_VIOLATION, "ceiling_ledger_unwritable",
+                                  source_id=self.source_id)
+            self.breaker.record_failure(now_ms)
+            raise raised
+        self.transport_calls += 1
         try:
             response = self._transport.fetch(path=SERIES_PATH, publication=publication.isoformat())
         except AdapterFault as fault:
@@ -503,7 +557,7 @@ class EcbFxAdapter(Adapter):
         self.next_attempt_ms = None
         self.retries_this_publication = 0
         self.fetched_publications.add(publication)
-        self._persist()
+        self._persist_or_suspend()
         return (observation,)
 
     def _on_failure(self, now_ms: int, fault: AdapterFault) -> None:
@@ -524,7 +578,7 @@ class EcbFxAdapter(Adapter):
         if fault.reason in ("rate_limited", "forbidden") or fault.reason.startswith("unexpected_status_4"):
             self.suspend(f"provider_{fault.reason}")
         # The retry counter is a ceiling too: a restart must not reset it.
-        self._persist()
+        self._persist_or_suspend()
 
     def _read(self, response, publication: date, now_ms: int) -> NormalizedObservation:
         """The §7.3 judgement, then the value. No partial acceptance."""

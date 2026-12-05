@@ -96,6 +96,13 @@ export interface Config {
    */
   reviewQueue: boolean;
   /**
+   * Phase 3.4-L S1: admit the one Gate 3-approved real source on the durable
+   * acceptance path. OFF unless OBSERVED_INGEST=on, which is the D-24 state.
+   * It never reaches the in-memory display store, so no real value can be
+   * displayed by turning it on (authorization §3 exclusion 4).
+   */
+  observedIngest: boolean;
+  /**
    * Phase 3.7-S (S1): the AD-8 §7.1 metrics surface. OFF unless
    * OBSERVABILITY=on, so a D-24 default build creates no instrument and opens
    * no second listener. Owner decision Q-7: in-process and LOOPBACK-ONLY, so
@@ -288,6 +295,24 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
 
   // Phase 3.6-S: the review queue, off by default. It needs a database for the
   // three append-only tables, and nothing else.
+  // Phase 3.4-L S1 (authorization §5). Off by default, and on it needs both a
+  // database and the observed reader: without the reader an observed event
+  // cannot be classified and the writer fails closed, so turning this on alone
+  // would store nothing and report a conflict instead.
+  const observedIngestRaw = read("OBSERVED_INGEST");
+  if (observedIngestRaw !== undefined && !["on", "off"].includes(observedIngestRaw)) {
+    problems.push('OBSERVED_INGEST must be "on" or "off"');
+  }
+  const observedIngest = observedIngestRaw === "on";
+  if (observedIngest && databaseUrl === undefined) {
+    problems.push("OBSERVED_INGEST=on requires DATABASE_URL: an observed event is stored, never held in memory");
+  }
+  if (observedIngest && observedReaderUrl === undefined) {
+    problems.push(
+      "OBSERVED_INGEST=on requires OBSERVED_READER_DATABASE_URL: the observed family is classified on its own role (AD11-D5)",
+    );
+  }
+
   const reviewQueueRaw = read("REVIEW_QUEUE");
   if (reviewQueueRaw !== undefined && !["on", "off"].includes(reviewQueueRaw)) {
     problems.push('REVIEW_QUEUE must be "on" or "off"');
@@ -380,6 +405,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     bindHost,
     databaseUrl,
     observedReaderUrl,
+    observedIngest,
     inference: {
       url: inferenceUrl.replace(/\/+$/, ""),
       mode: inferenceMode as InferenceMode,

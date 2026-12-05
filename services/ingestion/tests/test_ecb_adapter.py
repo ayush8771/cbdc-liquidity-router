@@ -31,6 +31,7 @@ from cbdc_ingestion.adapters.ecb_fx import (
     SERIES_PATH,
     CalendarUnknown,
     EcbFxAdapter,
+    LedgerNotWritable,
     TargetCalendar,
     due_publication,
     frankfurt_offset_hours,
@@ -380,6 +381,73 @@ def test_an_unreadable_ledger_refuses_rather_than_resetting_the_counters(tmp_pat
     path.write_text(content, encoding="utf-8")
     with pytest.raises(LedgerUnreadable):
         EcbFxAdapter(calendar=CALENDAR, ledger=CeilingLedger(path))
+
+
+def test_an_unwritable_ledger_refuses_to_start(tmp_path):
+    """Fail closed: counters that cannot be stored cannot hold a ceiling, so the
+    adapter refuses at construction rather than after spending a request."""
+    class Unwritable:
+        def load(self):
+            return {}
+
+        def save(self, **_kwargs):
+            raise PermissionError("read-only file system")
+
+    with pytest.raises(LedgerNotWritable, match="not writable"):
+        EcbFxAdapter(calendar=CALENDAR, ledger=Unwritable())
+
+
+def test_a_ledger_that_fails_before_the_request_makes_no_request():
+    """The spend is recorded before the request. If it cannot be recorded, the
+    request does not happen: a permanent fault, not a retry loop."""
+    class FailsOnSecondSave:
+        def __init__(self):
+            self.saves = 0
+
+        def load(self):
+            return {}
+
+        def save(self, **_kwargs):
+            self.saves += 1
+            # The first save is the construction-time writability probe.
+            if self.saves > 1:
+                raise OSError("no space left on device")
+
+    ledger = FailsOnSecondSave()
+    adapter, _ = make(serving(), ledger=ledger)
+    assert adapter.produce() == ()
+    assert adapter.transport_calls == 0, "no request was made"
+    assert adapter.requests_today == 0, "and none was counted"
+    assert adapter.last_fault is not None
+    assert adapter.last_fault.reason == "ceiling_ledger_unwritable"
+    assert adapter.last_fault.fault_class is FaultClass.CONTRACT_VIOLATION
+    assert adapter.state == "failed_permanent", "an operator must fix storage, not a retry"
+
+
+def test_a_ledger_that_fails_after_the_request_suspends_the_source():
+    """The request is already spent, so the value is kept and the source stops:
+    no further request is made against counters that are no longer durable."""
+    class FailsAfterTwo:
+        def __init__(self):
+            self.saves = 0
+
+        def load(self):
+            return {}
+
+        def save(self, **_kwargs):
+            self.saves += 1
+            # 1 = the probe, 2 = the pre-request spend, 3 = after success.
+            if self.saves > 2:
+                raise OSError("no space left on device")
+
+    adapter, context = make(serving(), ledger=FailsAfterTwo())
+    observations = adapter.produce()
+    assert len(observations) == 1, "a validly fetched value is not discarded"
+    assert adapter.suspended_reason is not None
+    assert adapter.suspended_reason.startswith("ceiling_ledger_unwritable")
+    context.clock.advance_ms(24 * 60 * 60 * 1000)
+    assert adapter.produce() == ()
+    assert adapter.transport_calls == 1, "a suspended source makes no further request"
 
 
 def test_a_missing_ledger_is_a_first_run_not_a_failure(tmp_path):

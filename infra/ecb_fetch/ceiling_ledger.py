@@ -31,7 +31,15 @@ class LedgerUnreadable(RuntimeError):
 
 
 class CeilingLedger:
-    """The adapter's `ledger` seam: `load()` once at construction, `save()` per change."""
+    """The adapter's `ledger` seam: `load()` once at construction, `save()` per change.
+
+    shortcut: no file lock, so two processes sharing one ledger each load a
+    snapshot and overwrite the other's counters — the bypass, by another route.
+    It holds because the one live path, `run_single_fetch.py`, is a single
+    container run by hand. Upgrade it to an exclusive lock (failing closed on a
+    held lock) before anything runs this on a schedule or more than once at a
+    time.
+    """
 
     def __init__(self, path) -> None:
         self.path = Path(path)

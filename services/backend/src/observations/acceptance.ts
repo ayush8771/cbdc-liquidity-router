@@ -49,6 +49,14 @@ export interface AcceptorOptions {
    * carries observed data.
    */
   duplicateLookup?: DuplicateLookup;
+  /**
+   * Phase 3.4-L S1: admit the one Gate 3-approved real source on this path.
+   * **Off by default** (OBSERVED_INGEST absent), which is the D-24 state: the
+   * acceptance path then admits synthetic envelopes only, exactly as 3.4-S
+   * approved. With it on, an observed event also needs `duplicateLookup` —
+   * without one the writer cannot classify its family and fails closed.
+   */
+  allowObserved?: boolean;
 }
 
 function bucketFor(lagMs: number): LateBucket {
@@ -67,7 +75,7 @@ export function createAcceptor(sql: RawSql, options: AcceptorOptions = {}): Acce
   const count = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
 
   async function accept(raw: unknown): Promise<AcceptResult> {
-    const normalized = normalizeEvent(raw);
+    const normalized = normalizeEvent(raw, { allowObserved: options.allowObserved === true });
     if (!normalized.ok) {
       count(`refused.${normalized.reason}`);
       return { kind: "refused", reason: normalized.reason, eventId: normalized.eventId };

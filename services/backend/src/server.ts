@@ -110,7 +110,13 @@ const handoffClient =
     ? undefined
     : createHandoffClient({
         url: config.observations.url,
-        acceptor: createAcceptor(prisma as unknown as RawSql, { duplicateLookup }),
+        // Phase 3.4-L S1: `allowObserved` is off unless OBSERVED_INGEST=on, and
+        // config.ts refuses that flag without the observed reader, so the
+        // duplicate lookup above is always present when it is on.
+        acceptor: createAcceptor(prisma as unknown as RawSql, {
+          duplicateLookup,
+          allowObserved: config.observedIngest,
+        }),
         cursor: createHandoffCursor(prisma as unknown as RawSql, "synthetic.fx"),
       });
 const handoff = handoffClient === undefined ? undefined : createHandoffRunner({ logger, client: handoffClient });

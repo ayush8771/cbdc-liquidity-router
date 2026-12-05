@@ -396,6 +396,18 @@ describe("the Phase 3 flags accept the Compose secret-file form of DATABASE_URL 
       assert.equal(effect[flag], true, `${flag} is not on`);
     });
 
+    it(`${flag} is off when absent, which is the D-24 state`, () => {
+      const env = validEnv({});
+      delete (env as Record<string, unknown>)[flag];
+      const config = loadConfig(env);
+      const effect = {
+        OBSERVATIONS_HANDOFF: config.observations?.handoff ?? false,
+        CONTEXT_CLAIMS: config.contextClaims,
+        REVIEW_QUEUE: config.reviewQueue,
+      };
+      assert.equal(effect[flag], false, `${flag} is not off by default`);
+    });
+
     it(`${flag}=on is still refused with no database in either form`, () => {
       const problems = problemsFor(
         validEnv({ [flag]: "on", DATABASE_URL: undefined, OBSERVATIONS_URL: "http://ingestion:8300" }),
@@ -403,4 +415,54 @@ describe("the Phase 3 flags accept the Compose secret-file form of DATABASE_URL 
       assert.ok(problems.some((p) => p.includes(`${flag}=on requires DATABASE_URL`)), problems.join("; "));
     });
   }
+
+  // Phase 3.4-L S1 (authorization §5, criterion 8). OBSERVED_INGEST is its own
+  // case because it needs TWO things, not one: a database and the observed
+  // reader's connection. Without the reader an observed event cannot be
+  // classified and the writer fails closed, so accepting the flag alone would
+  // store nothing and report a conflict instead.
+  it("OBSERVED_INGEST is off when absent, which is the D-24 state", () => {
+    const env = validEnv({});
+    delete (env as Record<string, unknown>).OBSERVED_INGEST;
+    assert.equal(loadConfig(env).observedIngest, false);
+  });
+
+  it("OBSERVED_INGEST is off when explicitly off", () => {
+    assert.equal(loadConfig(validEnv({ OBSERVED_INGEST: "off" })).observedIngest, false);
+  });
+
+  it("OBSERVED_INGEST rejects any value but on and off", () => {
+    const problems = problemsFor(validEnv({ OBSERVED_INGEST: "true" }));
+    assert.ok(problems.some((p) => p.includes('OBSERVED_INGEST must be "on" or "off"')), problems.join("; "));
+  });
+
+  it("OBSERVED_INGEST=on is refused without the observed reader's connection", () => {
+    const problems = problemsFor(
+      validEnv({ OBSERVED_INGEST: "on", DATABASE_URL: "postgresql://cbdc:pw@postgres:5432/cbdc" }),
+    );
+    assert.ok(
+      problems.some((p) => p.includes("OBSERVED_INGEST=on requires OBSERVED_READER_DATABASE_URL")),
+      problems.join("; "),
+    );
+  });
+
+  it("OBSERVED_INGEST=on is refused with no database at all", () => {
+    const problems = problemsFor(validEnv({ OBSERVED_INGEST: "on", DATABASE_URL: undefined }));
+    assert.ok(
+      problems.some((p) => p.includes("OBSERVED_INGEST=on requires DATABASE_URL")),
+      problems.join("; "),
+    );
+  });
+
+  it("OBSERVED_INGEST=on starts with both connections", () => {
+    const config = loadConfig(
+      validEnv({
+        OBSERVED_INGEST: "on",
+        DATABASE_URL: "postgresql://cbdc:pw@postgres:5432/cbdc",
+        OBSERVED_READER_DATABASE_URL: "postgresql://cbdc_obs_reader_observed:pw@postgres:5432/cbdc",
+      }),
+    );
+    assert.equal(config.observedIngest, true);
+    assert.equal(config.observedReaderUrl, "postgresql://cbdc_obs_reader_observed:pw@postgres:5432/cbdc");
+  });
 });

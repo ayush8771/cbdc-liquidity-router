@@ -1,5 +1,5 @@
 import { pairKey } from "./constants.js";
-import { timestampMs, validateEnvelope, type FxEnvelope, type RejectReason } from "./envelope.js";
+import { timestampMs, validateEnvelope, type FxEnvelope, type RejectReason, type ValidateOptions } from "./envelope.js";
 import type { NewObservationEvent } from "./replayStore.js";
 
 // Phase 3.4-S2 normalization: one validated AD-4 envelope to the storage shape
@@ -25,8 +25,10 @@ export type NormalizeResult =
   | { ok: true; event: NormalizedEvent }
   | { ok: false; reason: NormalizeReason; eventId?: string; quarantineReasons?: readonly string[] };
 
-export function normalizeEvent(raw: unknown): NormalizeResult {
-  const validated = validateEnvelope(raw);
+export function normalizeEvent(raw: unknown, options: ValidateOptions = {}): NormalizeResult {
+  // Phase 3.4-L S1: `options` carries nothing but the observed opt-in, and it
+  // defaults to off, so this stays the 3.4-S path unless a caller says otherwise.
+  const validated = validateEnvelope(raw, options);
   if (!validated.ok) return { ok: false, reason: validated.reason, eventId: validated.eventId };
 
   const event = validated.event;
