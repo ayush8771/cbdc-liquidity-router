@@ -170,6 +170,15 @@ def test_each_departure_from_the_approved_record_is_a_startup_failure(mutation, 
         parse_record(raw)
 
 
+def test_a_derived_record_is_refused_outright():
+    """X-2. `scheduled` is authorized now, so a `derived` record would
+    otherwise load — and skip the real-source assertions, which key on `real`."""
+    raw = the_record()
+    raw["provenance_class"] = "derived"
+    with pytest.raises(RegistryInvalid, match="derived"):
+        parse_record(raw)
+
+
 def test_a_non_null_live_max_age_is_a_startup_failure():
     """"Never Live" is enforced on the record, not left to the display."""
     raw = the_record()

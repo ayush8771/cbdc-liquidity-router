@@ -242,6 +242,13 @@ def parse_record(raw: dict) -> SourceRecord:
              f"transport {transport!r} is not authorized in Phase 3.3-A; only "
              f"{AUTHORIZED_TRANSPORTS} is (authorization §8 items 1 and 2)")
 
+    # 3.3-L X-2 excludes every `derived` value, and `scheduled` is now an
+    # authorized transport: without this a `derived` record would load, and
+    # skip the real-source assertions below, which are keyed on `real`.
+    _require(provenance_class != "derived", source_id,
+             "no derived source is authorized: 3.3-L X-2 forbids crossing, inversion, rescaling "
+             "and every derived value")
+
     # Phase 3.3-L §3 A-7 and §6 T-4/T-5, and the §10 endpoint correction: a real
     # source's outbound reach is checkable from the record alone, before any
     # client exists. Each assertion is raised separately, like the synthetic set.
