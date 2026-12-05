@@ -136,8 +136,61 @@ def _simulated_transport_fx():
 # `test_registry.py::test_every_adapter_subclass_is_in_the_shared_contract_suite`
 # asserts the list is complete against the package's `Adapter` subclasses, so an
 # adapter cannot be shipped with a suite of its own that quietly tests less.
+def _ecb_fx_reference():
+    """Phase 3.3-L's ECB adapter, on a clean in-process script.
+
+    A-1 admits no private suite: the first `real` adapter passes the **same**
+    shared contract suite as the synthetic ones.
+
+    Two test-only substitutions, both deliberate:
+
+    * the transport is the `infra/testing/fake_ecb` script, declaring
+      `in_process_simulation`, so no network is involved here;
+    * the calendar is an explicit fixture covering the suite's clock year
+      (2025), with no closing days listed. The shipped calendar covers 2026 and
+      2027 only, and an uncovered year is a **refusal** by design — the base
+      contract suite is about the state machine, not about the calendar, and
+      `test_ecb_adapter.py` exercises the real one.
+    """
+    import sys
+    from pathlib import Path
+
+    from cbdc_ingestion.adapters.ecb_fx import EcbFxAdapter, TargetCalendar
+
+    root = Path(__file__).resolve().parents[3]
+    scaffold = str(root / "infra" / "testing")
+    if scaffold not in sys.path:
+        sys.path.insert(0, scaffold)
+    from fake_ecb import FakeEcb, FakeResponse, clean_csv  # noqa: E402
+
+    # A dynamic step: the fake serves the publication the adapter asked for, so
+    # the script does not go stale when the suite advances the clock. A fixed
+    # date would be rejected as `wrong_publication_date`, which is the adapter
+    # working, not the suite failing.
+    transport = FakeEcb(steps=[
+        lambda path, publication: FakeResponse(body=clean_csv(publication)),
+    ])
+    return EcbFxAdapter(
+        transport=transport,
+        calendar=TargetCalendar(frozenset(), frozenset({2025})),
+    )
+
+
+# How far the shared suite must advance the clock for an adapter to produce
+# again. A synthetic source produces every couple of seconds; the ECB source
+# publishes **once a day**, and D-G3-7 allows one fetch per publication, so a
+# ten-second advance cannot and must not yield a second value from it.
+RECOVERY_ADVANCE_MS = {"ecb_fx_reference": 24 * 60 * 60 * 1000}
+DEFAULT_RECOVERY_ADVANCE_MS = 10_000
+
+
+def recovery_advance_ms(adapter: Adapter) -> int:
+    return RECOVERY_ADVANCE_MS.get(adapter.describe().adapter_id, DEFAULT_RECOVERY_ADVANCE_MS)
+
+
 ADAPTERS = [
     ("contract_probe", _ContractProbe),
     ("synthetic_fx", _shipped_synthetic_fx),
     ("simulated_transport_fx", _simulated_transport_fx),
+    ("ecb_fx_reference", _ecb_fx_reference),
 ]

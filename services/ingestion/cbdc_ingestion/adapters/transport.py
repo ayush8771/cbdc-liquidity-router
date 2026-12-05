@@ -11,9 +11,10 @@ deliberately the **narrowest** shape that makes the classes reachable.
 - This module imports **no** socket, HTTP, TLS or subprocess module, and names
   no host, port or URL. `tests/test_a4_faults.py` asserts that against `ast`
   import nodes, the same way acceptance criterion 11 guards the scaffold.
-- A transport must declare `kind`, and only **`in_process_simulation`** is
-  admitted (`AUTHORIZED_TRANSPORT_KINDS`). A transport that declared a networked
-  kind is **refused at attachment**, not merely discouraged.
+- A transport must declare `kind`, and only the kinds in
+  `AUTHORIZED_TRANSPORT_KINDS` are admitted. A transport that declared any other
+  kind — `https`, `poll`, `websocket`, nothing at all — is **refused at
+  attachment**, not merely discouraged.
 - Nothing in this package ever *implements* a transport. The implementation a
   test attaches is a scripted, in-process object — `infra/testing/fake_provider/`
   — which lives outside every build context and imports nothing from
@@ -21,11 +22,21 @@ deliberately the **narrowest** shape that makes the classes reachable.
   production package does not import the scaffold and the scaffold does not
   import the production package.
 
-**Adding a networked kind is not a code change, it is an approval.** It needs
-AD-10 (egress and its enforcement, which AD-5 §14 gap 2 records as
-unspecified), A-9's **T-5 per adapter from inside the container including the
-egress allowlist**, and — for anything resembling a real provider — **Gate 3**,
-which does not exist. All four capability gates remain **CLOSED**.
+**Adding a networked kind is not a code change, it is an approval**, and on
+**5 December 2026 exactly one was granted**: `https_egress_allowlisted`, for
+Phase 3.3-L's `ecb.fx.reference`, under the owner's grant **G-5** and **G-7**,
+the Gate 3 approval of that source, and the owner's A-7 decision authorizing
+network-level egress confinement (`infra/compose.ecb-egress.yaml`, AD-10 §12.2,
+which AD-5 §14 gap 2 recorded as unspecified and which that file now specifies
+for this one adapter). **Nothing else was granted**: `https` as a bare kind
+stays refused, every other provider stays unapproved, and **all four capability
+gates remain CLOSED** — Gate 3 is a *source* decision, not a gate.
+
+**The implementation still lives outside this package.** A transport of the new
+kind is injected from `infra/ecb_fetch/`, which is outside every build context,
+so the production package continues to import **no** socket, TLS or HTTP client
+module — `tests/test_boundary.py` asserts that over every module here, and
+3.3-L does **not** relax it.
 
 ---
 
@@ -45,9 +56,12 @@ from typing import Iterable, Mapping, Optional, Protocol, Sequence
 from .faults import AdapterFault, FaultClass
 from .simulation import SIMULATION_TIMING, SimulatedTimingProfile
 
-# The only transport kind this scope admits. **Extending this tuple is an
-# approval question, not a refactor** (AD-10, A-9 T-5, Gate 3).
-AUTHORIZED_TRANSPORT_KINDS = ("in_process_simulation",)
+# The transport kinds this scope admits. **Extending this tuple is an approval
+# question, not a refactor** (AD-10, A-9 T-5, Gate 3). The second entry is the
+# Phase 3.3-L grant of 5 December 2026, for `ecb.fx.reference` alone; the bare
+# kind `https` is deliberately NOT admitted, so a transport must name the
+# allowlisted form to be accepted at all.
+AUTHORIZED_TRANSPORT_KINDS = ("in_process_simulation", "https_egress_allowlisted")
 
 # The simulated wire protocol's major version. An unknown version is a
 # whole-response rejection (AD-5 §7.3), never a best-effort parse.

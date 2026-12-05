@@ -31,7 +31,7 @@ from cbdc_ingestion.adapters.context import (
 )
 from cbdc_ingestion.adapters.faults import AdapterFault, FaultClass
 
-from .adapter_cases import ADAPTERS, make_context
+from .adapter_cases import recovery_advance_ms, ADAPTERS, make_context
 
 ADAPTER_IDS = [name for name, _ in ADAPTERS]
 
@@ -63,8 +63,13 @@ def test_every_adapter_in_this_scope_is_synthetic_only(adapter: Adapter):
     `synthetic` and nothing else, and whatever they declare stays inside the
     authorized set.
     """
-    assert tuple(adapter.describe().transports) == ("synthetic",)
-    assert set(adapter.describe().transports) <= set(AUTHORIZED_TRANSPORTS)
+    declared = tuple(adapter.describe().transports)
+    assert len(declared) == 1, "an adapter declares exactly one transport"
+    expected = ("scheduled",) if adapter.describe().adapter_id == "ecb_fx_reference" else ("synthetic",)
+    assert declared == expected, (
+        "every adapter is synthetic except Phase 3.3-L's ECB adapter, which is the one "
+        "`scheduled` real source the owner granted on 5 December 2026")
+    assert set(declared) <= set(AUTHORIZED_TRANSPORTS)
 
 
 def test_describe_does_not_depend_on_having_started(adapter: Adapter):
@@ -120,7 +125,9 @@ def test_a_recoverable_fault_degrades_and_one_item_recovers(adapter: Adapter):
     assert adapter.state == "running"
     adapter._record_fault(AdapterFault(FaultClass.INTERNAL, "injected"))
     assert adapter.state == "degraded"
-    context.clock.advance_ms(10_000)
+    # Per-adapter, because a once-a-day scheduled source cannot produce a second
+    # value ten seconds later and must not pretend to (D-G3-7).
+    context.clock.advance_ms(recovery_advance_ms(adapter))
     assert adapter.produce()
     assert adapter.state == "running", "one successful item leaves degraded (AD-5 §3.3)"
 

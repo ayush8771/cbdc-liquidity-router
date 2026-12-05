@@ -260,7 +260,16 @@ def test_the_only_files_the_package_reads_are_its_own_registry_records():
     package (§7.4). Asserted so an approved read cannot quietly become a read of
     a mounted path, a config file or a fixture — AD-1 §1 forbids mounting project
     files, and this is the control that would notice."""
-    readers = [path for path in SOURCES if "read_text" in code_only(path)]
-    assert [path.name for path in readers] == ["registry.py"], readers
+    readers = sorted(path.name for path in SOURCES if "read_text" in code_only(path))
+    # Phase 3.3-L adds one reader: the TARGET closing-day calendar, which
+    # D-G3-8 requires to be **configuration, not code**. It is a third file in
+    # the SAME packaged registry directory, so the control's intent is intact.
+    assert readers == ["ecb_fx.py", "registry.py"], readers
     code = code_only(PACKAGE / "adapters" / "registry.py")
     assert "SOURCES_PATH" in code and "ALLOCATIONS_PATH" in code
+    ecb = code_only(PACKAGE / "adapters" / "ecb_fx.py")
+    assert "CALENDAR_PATH" in ecb, "the calendar read goes through the module's own constant"
+    from cbdc_ingestion.adapters.ecb_fx import CALENDAR_PATH
+
+    assert CALENDAR_PATH.parent == PACKAGE / "registry", CALENDAR_PATH
+    assert CALENDAR_PATH.is_file(), "the calendar must ship inside the package"
