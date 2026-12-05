@@ -138,6 +138,38 @@ The existing merged-Compose invariant tests (`compose-invariants` job, `.github/
 | **Backend as a relay** | Inference reaches `backend:4000` on `engine` | The backend calls only fixed `INFERENCE_URL` and `OBSERVATIONS_URL`; **requirement:** no backend route ever fetches a URL taken from a request. Inference holds no token, so `/api/v1` answers 401. Health routes stay public (AD-1 §3.6 residual, same shape) |
 | Backend as the bridge between three networks | Single point keeping networks apart (AD-1 §5 item 2) | Accepted residual (§9) |
 
+#### 3.5.1 Outbound egress for one approved provider — SPECIFIED, 5 December 2026
+
+AD-5 §14 **gap 2** recorded egress enforcement as **unspecified**, which is why
+`adapters/transport.py` admitted no networked transport at all. The owner's
+decision of **5 December 2026** (Phase 3.3-L, decision 1) authorizes **minimal
+private-Compose network-level egress enforcement, scoped to the ECB adapter**,
+and this section is the specification. **It covers one adapter and one host.
+Nothing else in the project gains outbound reach.**
+
+| # | Control | Where |
+|---|---|---|
+| **E-1** | The fetcher runs on a Compose network declared **`internal: true`** — **no gateway**, so a direct outbound connection has nowhere to go and an external name does not resolve. **This is the control that survives a bug, a dependency or an edit to the adapter** | `infra/compose.ecb-egress.yaml`, network `ecb_private` |
+| **E-2** | The **only** service on both networks is a forward proxy that accepts **`CONNECT` and nothing else**, to a host on its allowlist, on **port 443 only**. Everything else is refused `403` and logged | `infra/ecb_fetch/egress_proxy.py` |
+| **E-3** | The allowlist is **one host, `data-api.ecb.europa.eu`**. The `data.ecb.europa.eu` portal host is **not** added: the adapter has no reason to reach it and adding it would weaken T-5 | the proxy's `--allow`, and the registry record's `egress_allowlist` |
+| **E-4** | The proxy **tunnels bytes and cannot read them**, so the client verifies the provider's certificate itself. A terminating proxy would be a man in the middle the client would have to be told to trust — the opposite of T-7, where **outbound TLS verification is mandatory and never disabled** | `egress_proxy.py`, `ecb_https_transport.py::_tls_context` |
+| **E-5** | **Redirects are never followed** (owner decision R-5). Nothing reads `Location`; a 3xx reaches the adapter as a status and `classify_status` refuses it as `redirect_not_allowed`. A redirect off the allowlisted host is refused by **E-1 and E-2**, not by the client's goodwill | `ecb_https_transport.py`, `adapters/response.py` |
+| **E-6** | **No proxy variable** is set in the fetcher's environment, and **no credential** exists: the interface is keyless (Gate 3 V-7) | asserted by E-7 |
+| **E-7** | **Live evidence**, in the shape of `probe_ingestion_isolation.py`: `infra/ecb_fetch/egress_check.py`, run inside the private network. **22/22 checks as specified, RESULT: OK** (5 December 2026) — the proxy reachable; **direct outbound impossible to four off-list hosts and to the allowlisted host itself**; `CONNECT` refused for every off-list host; a plain `GET` refused; ports 80 and 22 refused; a control proxy with a neutral allowlist **admitting what it names and still refusing what it does not**; no proxy variable; no credential | `infra/ecb_fetch/egress_check.py` |
+
+**What E-7 deliberately does not do:** it does **not** contact the ECB to prove
+the allowed path. That property belongs to the proxy, so it is proved against a
+second proxy with a neutral allowlist inside the Compose network. The real
+allowed path is exercised **exactly once**, by the single authorized fetch
+(**G-9**) — the one provider contact this milestone permits.
+
+**Scope limits, stated so they are not read as more than they are.** This is a
+**standalone** Compose file: it extends no existing stack, adds no service to
+one, publishes no port, mounts no project file but the two scripts it runs and
+the adapter package read-only, and touches no database, token or secret. The
+D-24 defaults are unchanged. **It is not a general egress policy for the
+project**, and **AD10-D1's B-4 network design stays open**.
+
 ### 3.6 Runtime acceptance probes and closure evidence
 
 A new inference-side probe, modelled on `infra/scripts/probe_ingestion_isolation.py` (stdin script, `PASS`/`FAIL` lines, missing variable is a FAIL):
