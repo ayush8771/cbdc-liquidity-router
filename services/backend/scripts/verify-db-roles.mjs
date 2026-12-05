@@ -121,6 +121,52 @@ try {
     "denied",
     'UPDATE "Explanation" SET "id" = "id" WHERE false',
   );
+  // ---- Phase 3.7-S: the durable handoff's three tables ----
+  // Owner authorization of 5 December 2026 (docs/PHASE3_37S_HANDOFF_GRANT.md):
+  // the MINIMUM the handoff performs, and nothing else. Before it, the backend
+  // exited 1 at start-up on this role with "permission denied for table
+  // ObservationHandoffCursor", so these checks are the live evidence that the
+  // grant is both sufficient and still narrow.
+  for (const table of ["ObservationEvent", "ObservationConsumerPosition", "ObservationHandoffCursor"]) {
+    await attempt(`SELECT ${table}`, "allowed", `SELECT 1 FROM "${table}" LIMIT 1`);
+    await attempt(`DELETE ${table}`, "denied", `DELETE FROM "${table}" WHERE false`);
+  }
+  // ObservationEvent stays append-only by privilege: no UPDATE at all.
+  await attempt(
+    "UPDATE ObservationEvent",
+    "denied",
+    'UPDATE "ObservationEvent" SET "subject" = "subject" WHERE false',
+  );
+  // The two cursors have a COLUMN-scoped UPDATE. The columns the compare-and-set
+  // depends on are the identities, and they must stay unwritable.
+  await attempt(
+    "UPDATE ObservationConsumerPosition.positionXid",
+    "allowed",
+    'UPDATE "ObservationConsumerPosition" SET "positionXid" = "positionXid" WHERE false',
+  );
+  await attempt(
+    "UPDATE ObservationConsumerPosition.consumerId",
+    "denied",
+    'UPDATE "ObservationConsumerPosition" SET "consumerId" = "consumerId" WHERE false',
+  );
+  await attempt(
+    "UPDATE ObservationHandoffCursor.position",
+    "allowed",
+    'UPDATE "ObservationHandoffCursor" SET "position" = "position" WHERE false',
+  );
+  await attempt(
+    "UPDATE ObservationHandoffCursor.sourceId",
+    "denied",
+    'UPDATE "ObservationHandoffCursor" SET "sourceId" = "sourceId" WHERE false',
+  );
+  // The sequence behind ObservationEvent.seq: without USAGE the INSERT fails,
+  // which is why it is granted by name rather than by a blanket grant.
+  await attempt(
+    "USAGE ObservationEvent_seq_seq",
+    "allowed",
+    `SELECT nextval('"ObservationEvent_seq_seq"')`,
+  );
+
   // ---- Phase 3.6-S: P-4, P-5 and P-10 (AD-11; owner decisions D-4, D-5) ----
   // SELECT and INSERT, and NOTHING else, so all three are append-only by
   // PRIVILEGE. These checks are the live evidence for acceptance test A-5 and

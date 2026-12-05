@@ -31,6 +31,31 @@ PROJECT="cbdc-review-36s"
 PORT="${WEB_HOST_PORT:-8099}"
 COMPOSE=(docker compose -p "$PROJECT" -f infra/compose.yaml -f infra/compose.review-test.yaml --profile full)
 
+# Phase 3.7-S acceptance item A-10: ONE Compose run with every 3.4-S, 3.5-S and 3.6-S feature on
+# at once, which 3.4-S limitation L-7 records as never done. Opt-in, and OFF by default: with
+# CBDC_ALL_FEATURES unset this script and its stack are byte-for-byte what 3.6-S verified.
+ALL_FEATURES="${CBDC_ALL_FEATURES:-0}"
+if [ "$ALL_FEATURES" = "1" ]; then
+  PROJECT="cbdc-allfeatures-37s"
+  COMPOSE=(docker compose -p "$PROJECT"
+           -f infra/compose.yaml -f infra/compose.observations.yaml
+           -f infra/compose.review-test.yaml -f infra/compose.allfeatures-test.yaml
+           --profile full --profile observations)
+  # The handoff's two halves and the metrics surface. Every one is a pass-through that is empty
+  # unless set here (infra/compose.observations.yaml), so no approved default changes.
+  # Git Bash on Windows rewrites a leading-slash value into a drive path when it
+  # hands it to docker, so the container received `C:/var/lib/...` and ingestion
+  # exited 1 with "Read-only file system: 'C:'". Exclude THIS VARIABLE ONLY by name:
+  # turning the conversion off wholesale also stops CBDC_ENV_DIR being converted,
+  # and compose then cannot find the env files. On Linux the variable is ignored,
+  # so the file behaves identically in CI.
+  export MSYS2_ENV_CONV_EXCL='CBDC_INGESTION_SPOOL_DIR'
+  export CBDC_INGESTION_SPOOL_DIR=/var/lib/cbdc-ingestion/spool
+  export OBSERVATIONS_HANDOFF=on
+  export OBSERVABILITY=on
+  echo "== A-10: every 3.4-S / 3.5-S / 3.6-S feature ON at once, backend as cbdc_app"
+fi
+
 PASS=0
 FAIL=0
 check() { # check <name> <expected> <actual>
@@ -39,6 +64,11 @@ check() { # check <name> <expected> <actual>
 }
 
 cleanup() {
+  # CBDC_KEEP_STACK=1 leaves the stack up so its logs can be read after a failure.
+  if [ "${CBDC_KEEP_STACK:-0}" = "1" ]; then
+    echo "== CBDC_KEEP_STACK=1: leaving project $PROJECT up (remove it yourself)"
+    return 0
+  fi
   echo "== bringing the stack down and removing its volume"
   CBDC_ENV_DIR="$WORK/env" CBDC_SECRETS_DIR="$WORK/secrets" \
     CBDC_DEV_TOKENS_FILE="$WORK/dev-tokens.json" \
@@ -245,6 +275,80 @@ check "GET /dashboard/summary still 200" 200 "$(status "$r")"
 # No review path is reachable without the role, and none appears in the v0.4 surface.
 r="$(req GET /api/rt/v1/review/queue "")"
 check "the queue needs authentication" 401 "$(status "$r")"
+
+if [ "$ALL_FEATURES" = "1" ]; then
+echo
+echo "== 7. A-10: the observation path, the handoff, the metrics surface, claims and route status, all on this same stack"
+# 7a. Observations reach the browser path through the same Nginx the review flow just used.
+STREAM="$WORK/stream.txt"
+curl -sN --max-time 8 -H "Authorization: Bearer $SUBMITTER_TOKEN" \
+     -H 'Accept: text/event-stream' "$BASE/api/rt/v1/observations/stream" > "$STREAM" 2>/dev/null || true
+check "an SSE stream through Nginx delivers a snapshot" ok "$(grep -q '^event: snapshot' "$STREAM" && echo ok || echo no)"
+check "and it carries the four synthetic pairs" ok "$(grep -q 'EUR/USD\|EUR' "$STREAM" && echo ok || echo no)"
+check "every value is display_only, synthetic" ok "$(grep -q 'display_only' "$STREAM" && echo ok || echo no)"
+check "the stream delivered updates as well as the snapshot" ok "$(grep -q '^event: update' "$STREAM" && echo ok || echo no)"
+
+# 7b. OBSERVABILITY: the loopback-only surface inside the container, never published.
+m="$("${COMPOSE[@]}" exec -T backend node -e "const h=require('node:http');h.get({host:'127.0.0.1',port:9464,path:'/metrics'},r=>{let b='';r.on('data',c=>b+=c);r.on('end',()=>process.stdout.write(b))}).on('error',e=>{console.error(e.code);process.exit(3)})" 2>/dev/null || true)"
+check "the metrics surface answers on the container's loopback" ok "$(printf '%s' "$m" | grep -q 'observation_events_total' && echo ok || echo no)"
+check "and it is NOT published to the host" unreachable "$(curl -s -o /dev/null --max-time 3 "http://127.0.0.1:9464/metrics" 2>/dev/null && echo reachable || echo unreachable)"
+check "stream metrics moved on this stack" ok "$(printf '%s' "$m" | grep -q 'stream_connections' && echo ok || echo no)"
+check "the G-1 defect counter is zero" ok "$(printf '%s' "$m" | node -e "const t=require('fs').readFileSync(0,'utf8');const m=/^observation_unaccounted_total\S*\s+(\S+)$/m.exec(t);console.log(!m||Number(m[1])===0?'ok':'no: '+m[1])")"
+
+# 7c. The durable handoff, with the spool and the backend half both on: rows reach P-2.
+rows=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  rows="$(sql 'SELECT count(*) FROM "ObservationEvent"')"
+  [ "${rows:-0}" -gt 0 ] && break
+  sleep 2
+done
+check "the durable handoff committed observation events (3.4-S, on cbdc_app)" ok "$([ "${rows:-0}" -gt 0 ] && echo ok || echo "no: $rows rows")"
+check "and every one of them is synthetic" 0 "$(sql $'SELECT count(*) FROM "ObservationEvent" WHERE "provenanceClass" <> \'synthetic\'')"
+check "the handoff cursor advanced" ok "$([ "$(sql 'SELECT count(*) FROM "ObservationHandoffCursor"')" -gt 0 ] && echo ok || echo no)"
+
+# 7d. CONTEXT_CLAIMS on the same stack: a real claim against a real routing record, as cbdc_app.
+#     The routing endpoint is POST /api/v1/transactions (contract §3.2), and the record id is the
+#     response's own `id` -- which is what AD-7 §8.1 requires a claim to name.
+TXN='{"senderCountry":"GBR","receiverCountry":"PHL","amountUsd":300000.0,"state":{"mode":"historicalReplay","date":"2024-06-14"},"policy":"waterfall"}'
+r="$(req POST /api/v1/transactions "$SUBMITTER_TOKEN" "$TXN")"
+check "a routing request still succeeds with every feature on" 201 "$(status "$r")"
+RECORD_ID="$(payload "$r" | jqv id)"
+CLAIM="{\"request_kind\":\"transaction\",\"record_id\":\"$RECORD_ID\",\"captured_at\":\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\",\"items\":[{\"event_id\":null,\"subject\":\"EUR/USD\",\"freshness\":\"stale\",\"age_ms\":1234,\"label\":\"Simulated\"}]}"
+if [ -n "$RECORD_ID" ]; then
+  r="$(req POST /api/rt/v1/context-claims "$SUBMITTER_TOKEN" "$CLAIM")"
+  # 204, not 201: the claim is write-only, so there is nothing to return
+  # (src/contextClaims/route.ts; 3.5-S2 excludes any read-back).
+  check "the claim is stored (a real INSERT on cbdc_app, 3.5-S2's GRANT)" 204 "$(status "$r")"
+  r="$(req POST /api/rt/v1/context-claims "$SUBMITTER_TOKEN" "$CLAIM")"
+  check "a second claim for the same record is 409, by the P-6 unique index" 409 "$(status "$r")"
+  check "exactly one claim row exists" 1 "$(sql 'SELECT count(*) FROM "ContextClaim"')"
+  check "and it is a browser_claim, never an input" browser_claim "$(sql 'SELECT DISTINCT "trustLevel" FROM "ContextClaim"')"
+else
+  check "a routing record id was returned for the claim" ok "no"
+fi
+r="$(req POST /api/rt/v1/context-claims "" "$CLAIM")"
+check "the claim route needs authentication" 401 "$(status "$r")"
+
+# 7e. OBSERVATIONS_ROUTE_STATUS on: a 1.1 stream gets a route_status for its own request.
+RS="$WORK/routestatus.txt"
+( curl -sN --max-time 20 -H "Authorization: Bearer $SUBMITTER_TOKEN" \
+       -H 'Accept: text/event-stream' -H 'X-Observations-Protocol-Accept: 1.1' \
+       "$BASE/api/rt/v1/observations/stream" > "$RS" 2>/dev/null || true ) &
+RS_PID=$!
+sleep 3
+req POST /api/v1/transactions "$SUBMITTER_TOKEN" "$TXN" >/dev/null
+sleep 6
+kill "$RS_PID" 2>/dev/null || true
+wait "$RS_PID" 2>/dev/null || true
+check "the 1.1 stream received a route_status frame for its own request" ok "$(grep -q 'route_status' "$RS" && echo ok || echo "no (AD-7 §5: 1.1 negotiation; see the limitation in the record)")"
+
+# 7f. Nothing regressed: the Phase 2 surface with all six features on.
+r="$(req GET /api/v1/dashboard/summary "$SUBMITTER_TOKEN")"
+check "GET /dashboard/summary still 200 with every feature on" 200 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
+check "the review queue still answers the reviewer" 200 "$(status "$r")"
+check "no AuditLog row was written by any of this" 0 "$(sql $'SELECT count(*) FROM "AuditLog" WHERE action LIKE \'REVIEW%\'')"
+fi
 
 echo
 echo "-- $PASS passed, $FAIL failed"

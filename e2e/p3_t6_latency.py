@@ -21,6 +21,10 @@ What it measures, in two tests against one stack:
   @t6reconnect  section 3.4's reconnect-to-render and first-snapshot figures, over --reconnects real
                 backend restarts. The interval starts where AD-8 starts it -- the backend reachable
                 through the edge proxy, polled at 50 ms on the published port.
+  @t6causes     section 3.4 FROM EACH RECOVERABLE CAUSE of AD-1 section 3.3.2 -- a network error, a
+                5xx, one protocol fault and `offline` -- with the excluded states (a 429 with
+                Retry-After, the hidden tab, a permanent 401) measured and NOT counted. Acceptance
+                item A-5, criterion N-4. In e2e/p3/reconnect.spec.ts.
 
 Reports are printed and written to <root>/t6-output/t6-latency.json and t6-reconnect.json.
 Exit status: 0 when the measurement passed its budget, 1 otherwise, 2 on unusable arguments.
@@ -50,7 +54,7 @@ def main(argv=None) -> int:
     ap.add_argument("--reconnects", type=int, default=8, help="real backend restarts for the section 3.4 figures")
     ap.add_argument("--load-mode", choices=("off", "sustained", "peak_a"), default="off",
                     help="synthetic load mode for the stack under measurement (default: off, the D-24 rate)")
-    ap.add_argument("--only", choices=("soak", "reconnect"), help="run just one of the two tests")
+    ap.add_argument("--only", choices=("soak", "reconnect", "causes"), help="run just one of the three tests")
     ap.add_argument("--root", type=Path, default=p3.default_root())
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args(argv)
@@ -91,7 +95,8 @@ def main(argv=None) -> int:
         # sharing that stack would have its own stream dropped under it.
         # "@t6 " with the trailing space, because --grep is a regex and a bare "@t6" also
         # matches "@t6reconnect": the reconnect test would then run in both phases.
-        phases = [("soak", "@t6 ", "t6-latency.json"), ("reconnect", "@t6reconnect", "t6-reconnect.json")]
+        phases = [("soak", "@t6 ", "t6-latency.json"), ("reconnect", "@t6reconnect", "t6-reconnect.json"),
+                  ("causes", "@t6causes", "t6-causes.json")]
         if args.only:
             phases = [ph for ph in phases if ph[0] == args.only]
         rc = 0
@@ -101,7 +106,8 @@ def main(argv=None) -> int:
                   f"soak {args.soak_seconds}s, reconnects {args.reconnects}, "
                   f"load {args.load_mode})", flush=True)
             step = subprocess.run(
-                [npx, "playwright", "test", "-c", "playwright.p3.config.ts", "t6Latency.spec.ts", "--grep", tag],
+                [npx, "playwright", "test", "-c", "playwright.p3.config.ts",
+             "reconnect.spec.ts" if name == "causes" else "t6Latency.spec.ts", "--grep", tag],
                 cwd=REPO / "e2e",
                 env=env,
             ).returncode

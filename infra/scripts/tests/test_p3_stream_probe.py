@@ -226,7 +226,15 @@ def test_arguments_are_validated():
     assert probe.main(["--project", "cbdc-p3s-00000000", "--only", "nope"]) == 2
     assert probe.main(["--project", "cbdc-p3s-00000000", "--soak-seconds", "1"]) == 2
     assert probe.main(["--project", "cbdc-router"]) == 2  # a foreign project is refused by p3_stack.load_state
-    assert probe.PHASES == ("auth", "soak", "quiet", "limits", "faults", "restart", "sigterm")
+    # Phase 3.7-S added storm, slowclient and alerts (acceptance items A-4 and A-2).
+    assert probe.PHASES == ("auth", "soak", "quiet", "limits", "storm", "slowclient", "alerts",
+                            "faults", "restart", "sigterm")
+    # --load-mode builds a stack with no fake provider, so only the two phases that
+    # need the display path's byte rate rather than fault injection may run on it.
+    assert probe.main(["--up", "--load-mode", "sustained", "--only", "faults"]) == 2
+    # An unknown load mode is argparse's own refusal, which exits rather than returns.
+    with pytest.raises(SystemExit):
+        probe.main(["--up", "--load-mode", "nope", "--only", "storm"])
 
 
 def test_skew_is_read_from_the_streams_own_server_time():

@@ -116,6 +116,62 @@ GRANT INSERT ON "ContextClaim" TO cbdc_app;
 -- AD-4 §3.2 synthetic markers.
 GRANT SELECT, INSERT ON "QuarantinedEvent", "ReviewRecord", "ReviewerIdentity" TO cbdc_app;
 
+-- Phase 3.7-S (AD-11 P-2, P-3; AD-2 R-7, AD-3 H-5), owner authorization of
+-- 5 December 2026, recorded in docs/PHASE3_37S_HANDOFF_GRANT.md: the MINIMUM the
+-- 3.4-S durable handoff needs on cbdc_app, derived from the statements in
+-- src/observations/replayStore.ts and nothing else.
+--
+-- Why it is needed at all: with OBSERVATIONS_HANDOFF=on the backend exits 1 at
+-- start-up on the cbdc_app connection --
+--   P2010 / 42501  permission denied for table ObservationHandoffCursor
+-- from handoffRunner.start() -> handoffClient.start() -> replayStore.load().
+-- So the handoff and the pilot's role split were mutually exclusive until this
+-- grant, which is the gap 3.5-S's exit record disclosed for "3.4-S's P-2 and P-4
+-- tables". Demonstrated by the A-10 run, not predicted.
+--
+-- Statement by statement, which is the whole derivation:
+--   "ObservationEvent"             INSERT ... ON CONFLICT ("eventId") DO NOTHING
+--                                  RETURNING "seq"  -> INSERT and SELECT
+--                                  SELECT "payloadHash" ...                -> SELECT
+--                                  SELECT min("insertedAt"), the replay window  -> SELECT
+--     and `seq` is @default(autoincrement()), so the INSERT also needs USAGE on
+--     its sequence -- line 49 revoked every sequence, which is why it is named
+--     here explicitly rather than by a blanket ALL SEQUENCES grant.
+--   "ObservationConsumerPosition"  INSERT ... ON CONFLICT DO NOTHING        -> INSERT
+--                                  SELECT ... FOR UPDATE NOWAIT   -> SELECT and UPDATE
+--                                  UPDATE SET "positionXid", "updatedAt"
+--   "ObservationHandoffCursor"     SELECT                                   -> SELECT
+--                                  INSERT ... ON CONFLICT DO UPDATE  -> INSERT, UPDATE
+--                                  UPDATE SET "position", "instanceId", "updatedAt"
+--
+-- NO DELETE and NO TRUNCATE on any of the three: nothing in the handoff path
+-- removes a row, and retention of P-2 stays DEFERRED exactly as owner decision
+-- D-5 leaves it for the review tables -- cbdc_retention is given NOTHING here, so
+-- no role in the system can delete an observation event or move a cursor back by
+-- deleting it. The two cursors are the only tables in this system on which
+-- cbdc_app holds UPDATE beyond `Session` and the three `engineResponse` columns,
+-- and the UPDATE is COLUMN-SCOPED to the columns the statements above set, so
+-- `consumerId` and `sourceId` -- the identities the compare-and-set depends on --
+-- cannot be rewritten by the application. "ObservationEvent" itself stays
+-- append-only by privilege: SELECT and INSERT only, no UPDATE at all.
+--
+-- No new role, no schema change, no trigger, no policy and no broadening of any
+-- existing grant: this block only adds privileges on three existing tables and
+-- one existing sequence.
+--
+-- Synthetic-only, and the limitation this does NOT close: **AD11-D5's
+-- table-or-schema + role separation of synthetic from observed data is still NOT
+-- implemented.** These rows stay held apart from observed data by query and by a
+-- CHECK constraint, not by privilege, exactly as 3.4-S exit L-5 and 3.6-S L-2
+-- record. This grant gives cbdc_app the same access to a synthetic row and to an
+-- observed one, so it neither creates nor closes that isolation; real observed
+-- data must not be admitted on this path (D-16, D-17).
+GRANT SELECT, INSERT ON "ObservationEvent" TO cbdc_app;
+GRANT USAGE ON SEQUENCE "ObservationEvent_seq_seq" TO cbdc_app;
+GRANT SELECT, INSERT ON "ObservationConsumerPosition", "ObservationHandoffCursor" TO cbdc_app;
+GRANT UPDATE ("positionXid", "updatedAt") ON "ObservationConsumerPosition" TO cbdc_app;
+GRANT UPDATE ("position", "instanceId", "updatedAt") ON "ObservationHandoffCursor" TO cbdc_app;
+
 -- cbdc_retention: the 3.7 retention job. Created now, used by nothing yet.
 -- Never a Phase 2 business record.
 GRANT SELECT, DELETE ON "Session", "SecurityEvent" TO cbdc_retention;
