@@ -5,7 +5,18 @@ Branch `feature/phase3-target-b`. Authorized by
 `docs/PHASE3_35L_AUTHORIZATION.md` v1.0. Prepared under **D-26**: **no
 independent human review exists, and D-20 is NOT satisfied.**
 
-**All four capability gates remain CLOSED.** **No provider request was made by
+**Gates 1, 2 and 4 remain CLOSED. Gate 3 is APPROVED, and has been since 5
+December 2026, for exactly one source** — `ecb.fx.reference`, EUR/USD,
+`fx_rate`, `scheduled`, `real` (`docs/PHASE3_GATE3_APPROVAL.md`), which is what
+makes the value this milestone displays admissible at all.
+
+*(Correction: v1.0 of this record said "all four capability gates remain
+CLOSED". That was wrong. Gate 3 is not closed, and writing that it was would
+have implied the displayed value had no gate behind it. 3.5-L **passes no
+gate** and **widens Gate 3 by nothing**: the approved source list is still one
+entry, in code, and a second real source would need its own Gate 3 decision.)*
+
+**No provider request was made by
 anything in this milestone.** An exit needs the owner's grant on an exit
 record; this document is the evidence it would be granted on.
 
@@ -36,12 +47,36 @@ cd services\web ; npm test ; cd ..\..
 * **Backend: 2388 pass, 0 fail.** The 14 new tests are
   `test/unit/observedDashboard.test.ts`; 4 more are in `config.test.ts`.
   **The integration pass was SKIPPED — `DATABASE_URL` is unset** (§4, L-6).
-* **Web: the observation suites are 475 pass, 2 fail**, and **both failures are
-  pre-existing**: `controller.test.ts`'s two 131,072-byte malformed-UTF-8 cases
-  fail identically on the unmodified tree (verified by running them on a
-  stashed working tree). The 7 new tests are `test/observations/valueProfile.test.ts`.
+* **Web: the whole suite is 1 831 pass, 4 fail over 1 835 tests**, measured on
+  the complete `npm test`. **The same tree's baseline, with this work stashed,
+  is 1 833 pass, 2 fail over 1 835** — the two `controller.test.ts`
+  131,072-byte malformed-UTF-8 cases, which fail **without** this change too.
+  The extra two failures of the first run were **timeouts in
+  `signIn.test.tsx` and `newTransactionLive.test.tsx`**, neither of which
+  touches observation code, and both passed on the baseline run and on a
+  re-run; this machine is slow enough that the suite's own timeouts are
+  intermittent. **Counts to use: 1 835 tests, 2 reproducible pre-existing
+  failures, no failure attributable to this work.** The narrower
+  `npm test -- test/observations` run is **476 pass, 1 fail** of 477, the one
+  failure again a `controller.test.ts` UTF-8 case. The 7 new tests are
+  `test/observations/valueProfile.test.ts`.
+
+  *(Correction: an earlier version of this record said "the observation suites
+  are 475 pass, 2 fail". That was one narrowed run, reported as if it were the
+  whole suite, and the flaky timeouts were not separated from the reproducible
+  failures. The figures above replace it.)*
 * `npx tsc --noEmit` is clean on both halves.
 * **The documented pre-push browser acceptance run passed: `python e2e\p3_browser_acceptance.py --flavours on`, "on: passed", 8/8 Chromium tests** against one disposable Compose stack, including the **300 s soak** (one connection, always SIMULATED and fresh, no routing call) and the fresh/stale/unavailable/recovery test. `--soak-seconds` was left at its default 300. That stack runs with the **D-24 defaults**, so it is evidence that **nothing in the default path changed**; it does not exercise `OBSERVED_DASHBOARD=on`.
+
+* **The live verification against PostgreSQL and a real browser passed:
+  `bash infra/scripts/observed_dashboard_stack.sh` → `-- 31 passed, 0 failed`,
+  `RESULT: OK`**, including the Chromium test (`1 passed`). Measured:
+  `age_ms=102987224 freshness=fresh rate=1.0801
+  published=2026-12-04T15:00:00.000Z` — 1.19 days, `fresh` on the ECB profile
+  and `unavailable` on the synthetic one. The proposed exit record
+  `docs/PHASE3_35L_EXIT.md` §3 carries the detail. **L-6 of v1.0 is therefore
+  closed**: the reader's statement now runs against a real PostgreSQL 18.6 with
+  the migrations and `db-roles.sql` applied, on the observed role.
 
 Each acceptance criterion of §4 of the authorization has at least one test:
 
@@ -107,7 +142,7 @@ provider request exists on this path.
 | **L-3** | **The refresh is a one-minute poll**, not an event. A value stored between passes appears up to a minute later. ECB publishes once a working day, so this is far inside the source's own cadence — but it is a poll, not a subscription |
 | **L-4** | **A value held in memory is lost on restart** until the next pass. It is re-read from the store, so nothing is permanently lost, but the first snapshot after a restart can show the pair Unavailable for up to one pass |
 | **L-5** | **The second real source problem is refused, not solved.** `profileFor` throws for an unknown source and the value is withheld; a second source needs its own profile and its own approval |
-| **L-6** | **The database integration pass was not run.** `DATABASE_URL` was unset and the available container's credentials were not accessible in this session, so `test/integration/` was skipped — **including `observedStorage.test.ts`**. The new reader has no live-PostgreSQL test: its `DISTINCT ON` statement is proved against a fake connection only. CI's `phase3-observations` jobs run the integration pass |
+| **L-6** | **The Node integration pass was not run locally** (`DATABASE_URL` unset, so `test/integration/` was skipped, `observedStorage.test.ts` included). **CI's `phase3-observations` ran it and passed on `18ffd37`**, and the new reader's statement is now proved against a real PostgreSQL by `infra/scripts/observed_dashboard_stack.sh`, so what remains is only that the Node integration suite itself was not run on this machine |
 | **L-7** | **The stream-level source indicator still describes the synthetic poller only.** Every message declares `source: { source_id: "synthetic.fx", status }`, and the panel's header and its outage notice come from that, so an observed value's own availability is **not** reflected there — only in its row, from its own envelope. Consistent with **3.3-L N-5**: AD-9 still has no display state for "closed, not failing" |
 | **L-8** | **Once the observed family holds a pair, that pair never shows a synthetic value again** in that process, and there is **no withdrawal path**: nothing removes an event from the map. After `ECB_PROFILE.unavailable_after_ms` (7 days) the held value evaluates to Unavailable and the `??` still never falls through, so the row reads **Unavailable indefinitely** while the other three stream normally. With the single captured rate (`source_timestamp` 2026-12-04T15:00:00Z) that is reachable on **11 December 2026** on any instance left running with the flag on. It is deliberate — a silent flip from REAL to SIMULATED on one row would be a false provenance statement — and it is recorded rather than discovered later |
 | **L-9** | **Retention is unenforced** for every table, and no role gained a deletion privilege |
