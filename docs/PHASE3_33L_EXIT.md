@@ -1,11 +1,12 @@
 # Phase 3.3-L exit record — PROPOSED
 
-**Status: `[PROPOSED — NOT GRANTED]`. v1.0, 5 December 2026.** Branch
-`feature/phase3-target-b`. Prepared under **D-26**: **no independent human review exists for this
-document, and D-20 is NOT satisfied.**
+**Status: `[GRANTED — 3.3-L REACHED]`. v1.1, 5 December 2026.** The owner granted **X-1** on
+**5 December 2026**, **strictly within this record's documented scope and its §6 non-claims**: the
+grant covers what §1 to §5 evidence and nothing beyond it. Branch `feature/phase3-target-b`.
+Prepared under **D-26**: **no independent human review exists for this document, and D-20 is NOT
+satisfied.**
 
-**This is a milestone exit record, not a gate.** It asks the owner to grant the 3.3-L exit on the
-evidence below. **Gates 1, 2 and 4 remain CLOSED**, and Gate 3 remains approved for this one source.
+**This is a milestone exit, not a gate.** The grant is on the evidence below and is bounded by it. **Gates 1, 2 and 4 remain CLOSED**, and Gate 3 remains approved for this one source.
 
 **What 3.3-L delivered: the first real-data ingestion path in the project's history** — one
 provider, one pair, one daily figure, inside the private development environment, behind a flag
@@ -137,4 +138,13 @@ unapproved. **No PR, no `main` merge, no deployment.**
 
 | # | To be granted | Owner decision |
 |---|---|---|
-| **X-1** | **Phase 3.3-L exit REACHED**, on §1 to §4's evidence and subject to §6's non-claims | ☐ |
+| **X-1** | **Phase 3.3-L exit REACHED**, on §1 to §5's evidence and subject to §6's non-claims | ☑ **GRANTED** 5 December 2026 |
+
+**What the grant does not extend to.** It is **not** a gate, and it adds nothing to §1's slices:
+**Gates 1, 2 and 4 stay CLOSED**; Gate 3 stays approved for this **one** source; §6's fifteen
+non-claims stand as limitations **of the grant**, not as work promised later in this milestone; and
+**3.3-L is closed to new features**. In particular the grant does **not** claim a real network
+fault (**N-1**), a displayed real value (**N-3**), an end-to-end suspension drill (**N-4**), an
+AD-9 display state (**N-5**), capacity or latency evidence (**N-6**), enforced retention (**N-7**),
+or independent review (**N-14**). **No milestone after 3.3-L is authorized**, and each needs an
+authorization of its own: **3.4-L, 3.5-L, 3.6-L and 3.7-L** are untouched by this grant.
