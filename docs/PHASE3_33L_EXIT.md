@@ -84,8 +84,25 @@ That distinction is the A-5 fix §3 C-6 describes.
 
 ## 5. CI
 
-Recorded at §5.1 on the commit this record is granted against. Any rerun is disclosed with the
-reason, as 3.7-S's flake was.
+**Green on commit `bac3c97`**, the head this record is proposed against: **19 check runs, 15
+success, 4 skipped, 0 failures** — `tests`, `phase2-docker` and `phase3-observations` all success,
+the latter **12/12 jobs**, on **attempt 1**. `phase3-oidc-smoke` does not run on this commit's
+paths; it was **success on `3dc6ba7`**, which is where S2's role verification entered CI with the
+fourth secret and the observed reader's own connection string.
+
+### 5.1 Two earlier failures, disclosed with their cause
+
+Both were **test-side debt from S4's rename**, not defects in behaviour — the browser spec encoded
+the old panel copy and the old column count — and both were found by CI, not by me:
+
+| Commit | Job | Cause | Fix |
+|---|---|---|---|
+| `e9c31e8` | Browser acceptance | `observations.spec.ts:79` asserted the panel title "Simulated FX observations", which **W-1 removed**: a single-provenance heading over a table that may contain a real value is the defect itself | `d60189a`: assert "FX observations" and the per-row badge |
+| `e9c31e8` | AD-6 T-7 gate | It waits on `tests` for the same commit, and that run was **cancelled** when the next push superseded it | none needed; `tests` is success on `228aac9`, `d60189a` and `bac3c97` |
+| `d60189a` | Browser acceptance | `observations.spec.ts:157` asserted an unavailable row has exactly **three** empty cells after the label; S4 added the attribution column, so there are **four** | `bac3c97`: four, with the reason named |
+
+Each fix was verified locally on the full `@on` stack in a real browser before pushing: **8 of 8
+tests passed**, including both of the tests CI had failed.
 
 ## 6. What is **not** claimed
 
