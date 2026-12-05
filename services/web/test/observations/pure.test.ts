@@ -29,7 +29,8 @@ describe("freshness boundaries (AD-1 §3.3.3)", () => {
   it("counts a negative age as 0", () => expect(freshnessOf(-500, profile)).toBe("fresh"));
 
   const value = (over: Partial<ObservationValue> = {}): ObservationValue => ({
-    base: "USD", quote: "INR", rate: "1.2", sourceId: "synthetic.fx", ageAtReceiptMs: 1000, receivedAtMs: 100, unavailable: false, ...over,
+    base: "USD", quote: "INR", rate: "1.2", sourceId: "synthetic.fx", provenanceClass: "synthetic",
+    transport: "synthetic", ageAtReceiptMs: 1000, receivedAtMs: 100, unavailable: false, ...over,
   });
   it("advances age by elapsed monotonic time only", () => {
     expect(valueFreshness(value(), profile, 100 + 5000)).toBe("fresh"); // age 6000

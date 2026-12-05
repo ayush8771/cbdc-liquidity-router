@@ -13,16 +13,80 @@ import { currentAgeMs, msUntilNextChange, valueFreshness } from "./freshness";
 import { useContextCapture } from "./contextCapture";
 import { recordT6Render } from "./t6Probe";
 import { useObservationStream } from "./useObservationStream";
-import type { ObservationState, ObservationValue, Profile, StopReason } from "./types";
+import type {
+  ObservationState,
+  ObservationValue,
+  Profile,
+  ProvenanceClass,
+  ProvenancePresentation,
+  StopReason,
+} from "./types";
 
-/** Visible text. "Simulated" is always shown as SIMULATED; nothing here says live, real or market (AD-4 §8, AD-6 T-8). */
+/**
+ * Visible text. Nothing here says live or market (AD-4 §8, AD-6 T-8).
+ *
+ * **Phase 3.3-L S4 fixes W-1.** `simulated: "SIMULATED"` used to be applied to
+ * every row from a constant, so a **real** ECB rate would have been labelled
+ * SIMULATED — the inverse of AD-4 §8.1 and a false provenance statement. The
+ * per-row label now comes from `PRESENTATION[value.provenanceClass]`, and the
+ * only way to render a row is to have read its class from the envelope.
+ *
+ * The panel-level copy stays, because the **panel** is still primarily the
+ * synthetic four-pair view; a row of another provenance carries its own label,
+ * its own attribution and its own disclaimer (D-5: mixed provenance is
+ * explicit, with no shared heading that misstates either).
+ */
 export const OBSERVATION_COPY = {
-  title: "Simulated FX observations",
-  description: "Synthetic FX rates from a local generator. The values are deliberately unrealistic.",
+  title: "FX observations",
+  description: "Synthetic FX rates from a local generator, labelled per row. Real values carry their source and its disclaimer.",
   context: "Observations are shown for context. They do not affect routing.",
   simulated: "SIMULATED",
   unavailable: "Unavailable",
+  mixed: "Each row is labelled with the provenance of its own value.",
 } as const;
+
+/**
+ * How each provenance class is presented (3.3-L S4, owner decision 3).
+ *
+ * For `real`, Gate 3's **binding** conditions: **L-C1** attribution plus the
+ * value's timestamp, **L-C2** the ECB disclaimer **by reference** and
+ * "Reference rate — information only, not a transactable price". **D-4**:
+ * `neverLive` is true for both classes, so no row can ever be labelled Live
+ * whatever its age.
+ */
+export const PRESENTATION: Record<ProvenanceClass, ProvenancePresentation> = {
+  synthetic: {
+    label: "SIMULATED",
+    title: "Simulated value",
+    description: "Synthetic FX rate from a local generator. The value is deliberately unrealistic.",
+    attribution: null,
+    informationOnly: null,
+    disclaimerHref: null,
+    neverLive: true,
+  },
+  real: {
+    label: "REAL",
+    title: "Published reference rate",
+    description: "A published daily reference rate, shown for information only.",
+    attribution: "Source: ECB statistics",
+    informationOnly: "Reference rate — information only, not a transactable price",
+    disclaimerHref: "https://www.ecb.europa.eu/services/disclaimer/html/index.en.html",
+    neverLive: true,
+  },
+};
+
+/**
+ * The presentation for one row, or `null` when the row carries no value.
+ *
+ * **There is no default.** A row whose class the panel does not know is shown
+ * as unavailable rather than guessed at: labelling an unknown provenance would
+ * be the W-1 defect again, in the other direction.
+ */
+export function presentationFor(value: ObservationValue): ProvenancePresentation | null {
+  const provenance = value.provenanceClass;
+  if (provenance === null) return null;
+  return PRESENTATION[provenance] ?? null;
+}
 
 const STOP_TEXT: Record<StopReason, string> = {
   unauthenticated: "Observations stopped: your session has ended.",
@@ -70,18 +134,50 @@ function columns(): TableColumn<Row>[] {
     {
       key: "label",
       header: "Label",
-      cell: (r) =>
-        r.freshness === "unavailable" ? (
-          <Badge tone="tag">{OBSERVATION_COPY.unavailable}</Badge>
-        ) : (
-          <Badge tone={r.freshness === "stale" ? "warning" : "tag"}>
-            {r.freshness === "stale" ? `${OBSERVATION_COPY.simulated} · stale` : OBSERVATION_COPY.simulated}
+      cell: (r) => {
+        const presentation = presentationFor(r.value);
+        // No value, or a provenance this panel does not know: unavailable, not
+        // a guessed label (W-1).
+        if (r.freshness === "unavailable" || presentation === null) {
+          return <Badge tone="tag">{OBSERVATION_COPY.unavailable}</Badge>;
+        }
+        return (
+          <Badge tone={r.freshness === "stale" ? "warning" : "tag"} title={presentation.title}>
+            {r.freshness === "stale" ? `${presentation.label} · stale` : presentation.label}
           </Badge>
-        ),
+        );
+      },
     },
     { key: "age", header: "Age", numeric: true, cell: (r) => (r.freshness === "unavailable" || r.age === null ? "" : formatAge(r.age)) },
     { key: "source", header: "Source", cell: (r) => (r.freshness === "unavailable" ? "" : r.value.sourceId) },
-    { key: "transport", header: "Transport", cell: (r) => (r.freshness === "unavailable" ? "" : "synthetic") },
+    // From the envelope, not a constant: `synthetic` or `scheduled`.
+    { key: "transport", header: "Transport", cell: (r) => (r.freshness === "unavailable" ? "" : r.value.transport) },
+    {
+      key: "attribution",
+      header: "Attribution",
+      cell: (r) => {
+        const presentation = presentationFor(r.value);
+        if (r.freshness === "unavailable" || presentation === null || presentation.attribution === null) return "";
+        // L-C1 and L-C2, per row: attribution, the information-only statement
+        // and the disclaimer by reference. Shown with the value, not in a
+        // footnote that could be scrolled away from it.
+        return (
+          <span className="text-xs text-ink-secondary">
+            {presentation.attribution}
+            {" · "}
+            {presentation.informationOnly}
+            {presentation.disclaimerHref === null ? null : (
+              <>
+                {" · "}
+                <a href={presentation.disclaimerHref} target="_blank" rel="noreferrer noopener" className="underline">
+                  ECB disclaimer
+                </a>
+              </>
+            )}
+          </span>
+        );
+      },
+    },
   ];
 }
 
@@ -124,13 +220,16 @@ export function ObservationPanel() {
   const sourceOutage = state.source?.status === "outage";
 
   return (
-    <Card aria-label="Simulated FX observations" data-testid="observation-panel">
+    <Card aria-label="FX observations" data-testid="observation-panel">
       <CardHeader
         title={OBSERVATION_COPY.title}
         description={OBSERVATION_COPY.description}
         actions={
           <>
-            <Badge tone="tag">{OBSERVATION_COPY.simulated}</Badge>
+            {/* The panel-level badge states the mixed case rather than one
+                provenance: a single SIMULATED badge over a table containing a
+                real value is the W-1 defect at panel level. */}
+            <Badge tone="tag" title={OBSERVATION_COPY.mixed}>Per-row provenance</Badge>
             <Button
               variant="secondary"
               size="sm"
@@ -169,7 +268,7 @@ export function ObservationPanel() {
 
       {rows.length > 0 ? (
         <Table
-          caption="Simulated FX observations"
+          caption="FX observations, labelled per row by provenance"
           columns={columns()}
           rows={rows}
           getRowKey={(r) => r.pair}

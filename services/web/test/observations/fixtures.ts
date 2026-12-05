@@ -50,6 +50,39 @@ export function makeEvent(base: string, quote: string, rate = "1.2345", over: Ob
   };
 }
 
+/**
+ * Phase 3.3-L S4: the ECB source's profile and a **real** envelope, for the
+ * W-1 cases. The rate is a plausible EUR/USD figure inside the approved 0.50
+ * to 2.00 band; it is a FIXTURE and was not fetched from the provider.
+ */
+export const ECB_PROFILE = {
+  expected_interval_ms: 86_400_000,
+  live_max_age_ms: null,
+  stale_after_ms: 129_600_000,
+  unavailable_after_ms: 604_800_000,
+  clock_tolerance_ms: 60_000,
+};
+
+export function makeRealEcbEvent(rate = "1.0734", over: Obj = {}): Obj {
+  return makeEvent("EUR", "USD", rate, {
+    source: {
+      source_id: "ecb.fx.reference",
+      transport: "scheduled",
+      source_url: null,
+      gate3_decision_ref: { ref: "docs/PHASE3_GATE3_APPROVAL.md", status: "active" },
+    },
+    provenance_class: "real",
+    timestamps: {
+      source_timestamp: "2026-12-03T15:00:00.000Z",
+      source_timestamp_basis: "published",
+      retrieved_at: "2026-12-03T15:02:00.000Z",
+      emitted_at: "2026-12-03T15:02:00.100Z",
+    },
+    synthetic: null,
+    ...over,
+  });
+}
+
 /** A `value` of §3.2. Pass `ageMs: null` for a never-received value. */
 export function makeValue(base: string, quote: string, ageMs: number | null, freshness: string, rate = "1.2345", eventOver: Obj = {}): Obj {
   return {

@@ -207,7 +207,19 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
   }
 
   function stamp(v: DecodedValue, t: number): ObservationValue {
-    return { base: v.base, quote: v.quote, rate: v.rate, sourceId: v.sourceId, ageAtReceiptMs: v.ageMs, receivedAtMs: t, unavailable: v.unavailable };
+    return {
+      base: v.base,
+      quote: v.quote,
+      rate: v.rate,
+      sourceId: v.sourceId,
+      // Carried from the envelope, so the panel labels what the producer said
+      // the value is (3.3-L S4, W-1).
+      provenanceClass: v.provenanceClass,
+      transport: v.transport,
+      ageAtReceiptMs: v.ageMs,
+      receivedAtMs: t,
+      unavailable: v.unavailable,
+    };
   }
 
   async function connect() {

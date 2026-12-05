@@ -1,6 +1,6 @@
 import type { RouteStatus } from "../routeStatus/types";
 import { freshnessOf } from "./freshness";
-import { PAIRS, SOURCE_STATUSES, type Freshness, type Profile, type SourceState, type SourceStatus } from "./types";
+import { PAIRS, SOURCE_STATUSES, type Freshness, type Profile, type ProvenanceClass, type SourceState, type SourceStatus } from "./types";
 
 /*
  * Client-side validation of one stream message (AD-1 v0.5 §3.3.3). The client trusts nothing it
@@ -15,6 +15,9 @@ export type DecodedValue = {
   quote: string;
   rate: string | null;
   sourceId: string | null;
+  /** From the envelope (3.3-L S4). Null when no value is shown. */
+  provenanceClass: ProvenanceClass | null;
+  transport: string | null;
   ageMs: number | null;
   unavailable: boolean;
   /** True when a per-value check failed (as opposed to the server saying it is unavailable). */
@@ -97,21 +100,59 @@ function parseSource(raw: unknown): SourceState | null {
   return { sourceId: id, status: status as SourceStatus };
 }
 
-/** The per-value checks (§3.3.3): anything else is withheld, never relabelled. */
-function eventIsShowable(event: Obj, base: string, quote: string): string | null {
+/**
+ * The per-value checks (§3.3.3): anything else is withheld, **never relabelled**.
+ *
+ * Phase 3.3-L S4 (owner decision 3) makes this provenance-aware. It was
+ * `provenance_class !== "synthetic" -> withhold`, so an ECB value would have
+ * been withheld rather than mislabelled; the W-1 defect was in the panel, which
+ * hard-coded "SIMULATED". Both are fixed here and there, and the rule is now:
+ *
+ * * the four markers must **agree** (AD-4 §3.2) — a `synthetic` value needs the
+ *   `synthetic` transport and a `synthetic.` source id; a `real` value needs the
+ *   `scheduled` transport and a source id on the approved list;
+ * * the approved list is **exactly one source**, the Gate 3-approved
+ *   `ecb.fx.reference`. Any other real source is withheld, because nothing
+ *   approves it;
+ * * `derived` and `assumed` are withheld outright (X-2).
+ *
+ * Returns the rate **and** the class, so the caller cannot label a value
+ * without having read its provenance from the envelope.
+ */
+const APPROVED_REAL_SOURCES: readonly string[] = ["ecb.fx.reference"];
+
+function eventIsShowable(
+  event: Obj,
+  base: string,
+  quote: string,
+): { rate: string; provenanceClass: ProvenanceClass; transport: string } | null {
   if (event.event_type !== "fx_rate") return null;
   if (event.usage !== "display_only") return null;
-  if (event.provenance_class !== "synthetic") return null;
+  const provenance = event.provenance_class;
+  if (provenance !== "synthetic" && provenance !== "real") return null;
   const source = event.source;
-  if (!isObj(source) || source.transport !== "synthetic") return null;
-  if (typeof source.source_id !== "string" || !source.source_id.startsWith("synthetic.")) return null;
+  if (!isObj(source)) return null;
+  const sourceId = source.source_id;
+  const transport = source.transport;
+  if (typeof sourceId !== "string" || sourceId === "") return null;
+  if (typeof transport !== "string" || transport === "") return null;
+  if (provenance === "synthetic") {
+    if (transport !== "synthetic" || !sourceId.startsWith("synthetic.")) return null;
+  } else {
+    // A real value: the transport must be the approved one, the source id must
+    // be the approved source, and the `synthetic.` prefix must be absent
+    // (AD-4 §3.2, in both directions).
+    if (transport !== "scheduled") return null;
+    if (sourceId.startsWith("synthetic.")) return null;
+    if (!APPROVED_REAL_SOURCES.includes(sourceId)) return null;
+  }
   const validation = event.validation;
   if (!isObj(validation) || validation.status !== "validated") return null;
   const payload = event.payload;
   if (!isObj(payload)) return null;
   if (payload.base_currency !== base || payload.quote_currency !== quote || payload.rate_type !== "mid") return null;
   if (typeof payload.rate !== "string" || payload.rate.length > RATE_MAX_LENGTH || !RATE.test(payload.rate)) return null;
-  return payload.rate;
+  return { rate: payload.rate, provenanceClass: provenance, transport };
 }
 
 function decodeValue(raw: unknown, profile: Profile): DecodedValue | { fault: string } {
@@ -120,7 +161,8 @@ function decodeValue(raw: unknown, profile: Profile): DecodedValue | { fault: st
   if (typeof base !== "string" || typeof quote !== "string") return { fault: "value has no currencies" };
   if (freshness !== "fresh" && freshness !== "stale" && freshness !== "unavailable") return { fault: "unknown freshness" };
   const unavailable = (withheld: boolean): DecodedValue => ({
-    base, quote, rate: null, sourceId: null, ageMs: null, unavailable: true, withheld,
+    base, quote, rate: null, sourceId: null, provenanceClass: null, transport: null,
+    ageMs: null, unavailable: true, withheld,
   });
 
   if (event === null) {
@@ -130,14 +172,24 @@ function decodeValue(raw: unknown, profile: Profile): DecodedValue | { fault: st
   if (!isObj(event)) return { fault: "event is not an object" };
   if (typeof age !== "number" || !Number.isFinite(age)) return { fault: "event has no usable age" };
 
-  const rate = eventIsShowable(event, base, quote);
-  if (rate === null) return unavailable(true);
+  const showable = eventIsShowable(event, base, quote);
+  if (showable === null) return unavailable(true);
 
   const ageMs = age < 0 ? 0 : age;
   const recomputed: Freshness = freshnessOf(ageMs, profile);
   if (recomputed !== freshness) return { fault: "freshness disagrees with the age and profile" };
   if (recomputed === "unavailable") return unavailable(false);
-  return { base, quote, rate, sourceId: (event.source as Obj).source_id as string, ageMs, unavailable: false, withheld: false };
+  return {
+    base,
+    quote,
+    rate: showable.rate,
+    sourceId: (event.source as Obj).source_id as string,
+    provenanceClass: showable.provenanceClass,
+    transport: showable.transport,
+    ageMs,
+    unavailable: false,
+    withheld: false,
+  };
 }
 
 /**

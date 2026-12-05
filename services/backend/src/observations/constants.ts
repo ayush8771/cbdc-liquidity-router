@@ -49,6 +49,46 @@ export const PROFILE: Readonly<SourceProfile> = Object.freeze({
   clock_tolerance_ms: 1000,
 });
 
+/**
+ * Phase 3.3-L S4 (owner decision 3): the **per-source** profiles.
+ *
+ * `PROFILE` above is the D-24 synthetic panel's and is unchanged. A source
+ * whose thresholds differ must carry its own, or a value would be judged
+ * against another source's: with the synthetic profile an ECB reference rate
+ * would be `unavailable` 30 seconds after publication, which is false.
+ *
+ * `ecb.fx.reference` holds **D-G3-11's narrowly approved values**, and
+ * `live_max_age_ms: null` is the **never-Live** rule (D-4, W-2) expressed where
+ * the thresholds live, so no display can derive a Live state for it.
+ */
+export const ECB_SOURCE_ID = "ecb.fx.reference";
+
+export const ECB_PROFILE: Readonly<SourceProfile> = Object.freeze({
+  expected_interval_ms: 86_400_000,
+  live_max_age_ms: null,
+  stale_after_ms: 129_600_000,
+  unavailable_after_ms: 604_800_000,
+  clock_tolerance_ms: 60_000,
+});
+
+const PROFILES: Readonly<Record<string, Readonly<SourceProfile>>> = Object.freeze({
+  [SOURCE_ID]: PROFILE,
+  [ECB_SOURCE_ID]: ECB_PROFILE,
+});
+
+/**
+ * The profile for one `source_id`. **An unknown source is a refusal, not the
+ * synthetic default**: judging an unknown source's value against the synthetic
+ * thresholds is how a stale real value would be shown as fresh.
+ */
+export function profileFor(sourceId: string): Readonly<SourceProfile> {
+  const profile = PROFILES[sourceId];
+  if (profile === undefined) {
+    throw new Error(`no freshness profile for source ${sourceId}: a source must carry its own thresholds (AD-1 §3.2)`);
+  }
+  return profile;
+}
+
 /** §3.1: polling. */
 export const POLL_INTERVAL_MS = 500;
 export const POLL_DEADLINE_MS = 400;

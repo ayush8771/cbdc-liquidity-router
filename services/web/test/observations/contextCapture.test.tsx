@@ -69,6 +69,8 @@ const value = (base: string, quote: string, ageAtReceiptMs: number | null, rate:
   quote,
   rate,
   sourceId: "synthetic.fx",
+  provenanceClass: "synthetic" as const,
+  transport: "synthetic",
   ageAtReceiptMs,
   receivedAtMs: 0,
   unavailable: ageAtReceiptMs === null,
