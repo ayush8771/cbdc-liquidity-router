@@ -78,6 +78,9 @@ class EcbHttpsTransport:
         self.proxy = proxy  # "host:port" of the CONNECT proxy, or None
         self.series_key = series_key
         self.requests: list = []
+        # The last response, so the G-9 runner can record the body's size and
+        # hash as evidence. It is the response, never a credential.
+        self.last_response: Optional[Response] = None
 
     # ------------------------------------------------------------------ sockets
     def _tunnel(self) -> socket.socket:
@@ -153,7 +156,9 @@ class EcbHttpsTransport:
                     tls.sendall(request.encode("ascii"))
                 except OSError:
                     raise ClientFailure("connection_reset_mid_response") from None
-                return self._read(tls)
+                response = self._read(tls)
+                self.last_response = response
+                return response
         finally:
             try:
                 raw.close()

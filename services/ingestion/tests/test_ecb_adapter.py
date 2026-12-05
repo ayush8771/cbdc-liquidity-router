@@ -157,14 +157,38 @@ def test_a_run_of_closing_days_is_skipped():
 
 
 # ------------------------------------------------------- expected absence (A-5)
-def test_a_closing_day_produces_no_value_no_fault_and_no_request():
-    adapter, _ = make(serving(), at="2026-12-25T17:00:00")
-    assert adapter.produce() == ()
+def test_a_closing_day_is_expected_absence_and_no_new_publication_is_due():
+    """A-5, D-G3-8: nothing NEW was published, which is not an outage.
+
+    It does **not** mean nothing is available. On 25 December 2026, a closing
+    day, the newest publication is the 24th's, and a service that had not
+    fetched it must still be able to. A gate that returned here would have made
+    a service started over a weekend refuse to fetch until Monday.
+    """
+    adapter, context = make(serving(), at="2026-12-25T17:00:00")
+    observations = adapter.produce()
     assert adapter.absence == ABSENCE_EXPECTED, "expected, never an outage (D-G3-8)"
-    assert adapter.transport_calls == 0, "no request is made on a closing day"
     assert adapter.deferrals[DEFERRED_CLOSING_DAY] == 1
     assert adapter.state in ("starting", "running"), "a closed source is not a failing source"
     assert adapter.last_fault is None
+    # The 24th's publication is what is available, and it is fetched once.
+    assert len(observations) == 1
+    assert observations[0].payload["publication_date"] == "2026-12-24"
+    context.clock.advance_ms(3_600_000)
+    assert adapter.produce() == (), "and not again: one fetch per publication"
+    assert adapter.transport_calls == 1
+    assert adapter.absence == ABSENCE_EXPECTED, "still a closing day"
+
+
+def test_a_closing_day_with_the_publication_already_held_makes_no_request():
+    """The same day, once the available publication has been fetched: no new
+    publication is due, so there is nothing to ask for."""
+    adapter, context = make(serving(), at="2026-12-24T17:00:00")
+    assert len(adapter.produce()) == 1, "Christmas Eve is a working day in this calendar"
+    context.clock.advance_ms(24 * 60 * 60 * 1000)  # into the 25th, a closing day
+    assert adapter.produce() == ()
+    assert adapter.absence == ABSENCE_EXPECTED
+    assert adapter.transport_calls == 1, "no request on the closing day"
 
 
 def test_age_is_not_corrected_for_a_weekend():
@@ -363,6 +387,16 @@ def test_a_plausible_but_wrong_payload_is_refused(rate):
 def test_a_rate_inside_the_band_is_accepted_including_its_boundaries(rate):
     adapter, _ = make(serving(rate))
     assert adapter.produce()[0].payload["rate"] == rate
+
+
+def test_a_truncated_response_is_refused_even_when_its_rows_parse():
+    """AD-5 §7.3: a transport that stopped at its body cap delivered a partial
+    response, and a partial publication is a value nobody authorized. The body
+    here is perfectly well formed -- that is the point."""
+    adapter, _ = make([FakeResponse(body=clean_csv("2026-12-03"), truncated=True)])
+    assert adapter.produce() == ()
+    assert adapter.last_fault is not None and adapter.last_fault.reason == "truncated_response"
+    assert adapter.fetched_publications == set()
 
 
 def test_a_response_for_another_publication_is_refused():

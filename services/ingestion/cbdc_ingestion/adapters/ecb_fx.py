@@ -405,20 +405,29 @@ class EcbFxAdapter(Adapter):
                                source_id=self.source_id)
 
         today = now_utc.date()
-        # Expected absence (A-5, D-G3-8): no publication was due, which is not
-        # an outage. Age keeps running, which is the store's and the display's
-        # concern and deliberately not corrected here.
-        if self.calendar.is_closing_day(today):
+        # Expected absence (A-5, D-G3-8): **no NEW publication is due today**,
+        # which is not an outage. The state is set for the display, and age
+        # keeps running — the store's and the display's concern, deliberately
+        # not corrected here.
+        #
+        # **It does not stop a fetch.** A closing day means nothing new was
+        # published, not that nothing is available: on a Saturday, Friday's
+        # publication is still the newest and may not have been fetched yet.
+        # Returning here would have made a service started over a weekend
+        # refuse to fetch at all until Monday, which is the opposite of what
+        # A-5 says. `due_publication` is what decides what to ask for.
+        closed = self.calendar.is_closing_day(today)
+        if closed:
             self.absence = ABSENCE_EXPECTED
             self._count(DEFERRED_CLOSING_DAY)
-            return ()
 
         publication = due_publication(now_utc, self.calendar)
         if publication is None:
             self.absence = ABSENCE_EXPECTED
             self._count(DEFERRED_NOT_DUE)
             return ()
-        self.absence = ABSENCE_NONE
+        if not closed:
+            self.absence = ABSENCE_NONE
 
         # One fetch per publication (D-G3-7), counted against the publication
         # date and not against wall-clock time, so a restart cannot buy a second.
@@ -502,6 +511,16 @@ class EcbFxAdapter(Adapter):
         fault_class, reason = classify_status(status)
         if fault_class is not None:
             raised = AdapterFault(fault_class, reason, source_id=self.source_id)
+            self._on_failure(now_ms, raised)
+            raise raised
+        # A transport that stopped at its body cap delivered a **partial**
+        # response. AD-5 §7.3 makes that a whole-response rejection: a
+        # truncated CSV whose first rows happen to parse would otherwise be
+        # accepted as a value, which is exactly the partial acceptance the rule
+        # exists to prevent. Checked before the content type, because a
+        # truncated response's headers can be perfectly well formed.
+        if getattr(response, "truncated", False):
+            raised = fault("truncated_response")
             self._on_failure(now_ms, raised)
             raise raised
         content_type = (getattr(response, "content_type", "") or "").split(";")[0].strip().lower()

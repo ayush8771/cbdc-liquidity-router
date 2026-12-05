@@ -60,6 +60,9 @@ class FakeResponse:
     status: int = 200
     content_type: str = "text/csv"
     body: bytes = b""
+    # True when the client stopped at its body cap: a PARTIAL response, which
+    # AD-5 §7.3 makes a whole-response rejection even if its rows parse.
+    truncated: bool = False
 
 
 # The S5 set, by the name the exit record uses. Each value is the reason code the
