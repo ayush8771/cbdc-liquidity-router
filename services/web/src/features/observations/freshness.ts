@@ -22,7 +22,9 @@ export function currentAgeMs(value: ObservationValue, nowMs: number): number | n
 export function valueFreshness(value: ObservationValue, profile: Profile, nowMs: number): Freshness {
   if (value.unavailable) return "unavailable";
   const age = currentAgeMs(value, nowMs);
-  return age === null ? "unavailable" : freshnessOf(age, profile);
+  // Phase 3.5-L: a value carrying its own profile is judged against it, so an
+  // ECB reference rate does not go stale six seconds after a page load.
+  return age === null ? "unavailable" : freshnessOf(age, value.profile ?? profile);
 }
 
 /**
@@ -36,9 +38,10 @@ export function msUntilNextChange(values: readonly ObservationValue[], profile: 
     if (v.unavailable) continue;
     const age = currentAgeMs(v, nowMs);
     if (age === null) continue;
-    const state = freshnessOf(age, profile);
+    const own = v.profile ?? profile;
+    const state = freshnessOf(age, own);
     if (state === "unavailable") continue;
-    const threshold = state === "fresh" ? profile.staleAfterMs : profile.unavailableAfterMs;
+    const threshold = state === "fresh" ? own.staleAfterMs : own.unavailableAfterMs;
     next = Math.min(next, Math.max(1, threshold - age + 1));
   }
   return Math.ceil(next);

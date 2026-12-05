@@ -465,4 +465,55 @@ describe("the Phase 3 flags accept the Compose secret-file form of DATABASE_URL 
     assert.equal(config.observedIngest, true);
     assert.equal(config.observedReaderUrl, "postgresql://cbdc_obs_reader_observed:pw@postgres:5432/cbdc");
   });
+
+  // Phase 3.5-L: displaying that family. It needs the observed reader (no
+  // display may read it on `cbdc_app`'s connection, AD11-D5) and an
+  // observation service to display on. It does NOT need OBSERVED_INGEST:
+  // reading rows already stored is not admitting new ones.
+  it("OBSERVED_DASHBOARD is off when absent or off, which is the D-24 state", () => {
+    const env = validEnv({});
+    delete (env as Record<string, unknown>).OBSERVED_DASHBOARD;
+    assert.equal(loadConfig(env).observedDashboard, false);
+    assert.equal(loadConfig(validEnv({ OBSERVED_DASHBOARD: "off" })).observedDashboard, false);
+  });
+
+  it("OBSERVED_DASHBOARD rejects any value but on and off", () => {
+    const problems = problemsFor(validEnv({ OBSERVED_DASHBOARD: "true" }));
+    assert.ok(problems.some((p) => p.includes('OBSERVED_DASHBOARD must be "on" or "off"')), problems.join("; "));
+  });
+
+  it("OBSERVED_DASHBOARD=on is refused without the observed reader or without the stream", () => {
+    const noReader = problemsFor(
+      validEnv({ OBSERVED_DASHBOARD: "on", OBSERVATIONS_URL: "http://ingestion:8300" }),
+    );
+    assert.ok(
+      noReader.some((p) => p.includes("OBSERVED_DASHBOARD=on requires OBSERVED_READER_DATABASE_URL")),
+      noReader.join("; "),
+    );
+    const noStream = problemsFor(
+      validEnv({
+        OBSERVED_DASHBOARD: "on",
+        DATABASE_URL: "postgresql://cbdc:pw@postgres:5432/cbdc",
+        OBSERVED_READER_DATABASE_URL: "postgresql://cbdc_obs_reader_observed:pw@postgres:5432/cbdc",
+        OBSERVATIONS_URL: undefined,
+      }),
+    );
+    assert.ok(
+      noStream.some((p) => p.includes("OBSERVED_DASHBOARD=on requires OBSERVATIONS_URL")),
+      noStream.join("; "),
+    );
+  });
+
+  it("OBSERVED_DASHBOARD=on starts with the reader and the stream", () => {
+    const config = loadConfig(
+      validEnv({
+        OBSERVED_DASHBOARD: "on",
+        DATABASE_URL: "postgresql://cbdc:pw@postgres:5432/cbdc",
+        OBSERVED_READER_DATABASE_URL: "postgresql://cbdc_obs_reader_observed:pw@postgres:5432/cbdc",
+        OBSERVATIONS_URL: "http://ingestion:8300",
+      }),
+    );
+    assert.equal(config.observedDashboard, true);
+    assert.equal(config.observedIngest, false, "reading the stored family does not admit new events");
+  });
 });

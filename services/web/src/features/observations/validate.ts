@@ -18,6 +18,13 @@ export type DecodedValue = {
   /** From the envelope (3.3-L S4). Null when no value is shown. */
   provenanceClass: ProvenanceClass | null;
   transport: string | null;
+  /**
+   * Phase 3.5-L: the profile the server judged THIS value against, when it
+   * sent one — an observed value from a source whose thresholds are not the
+   * stream's. Null means the connection's profile applies, which is every
+   * value of the D-24 synthetic path.
+   */
+  profile: Profile | null;
   ageMs: number | null;
   unavailable: boolean;
   /** True when a per-value check failed (as opposed to the server saying it is unavailable). */
@@ -155,14 +162,22 @@ function eventIsShowable(
   return { rate: payload.rate, provenanceClass: provenance, transport };
 }
 
-function decodeValue(raw: unknown, profile: Profile): DecodedValue | { fault: string } {
+function decodeValue(raw: unknown, streamProfile: Profile): DecodedValue | { fault: string } {
   if (!isObj(raw)) return { fault: "value is not an object" };
   const { base_currency: base, quote_currency: quote, event, age_ms: age, freshness } = raw;
+  // A per-value profile is used when present and is a **fault** when malformed:
+  // nothing here is guessed, and falling back to the stream's thresholds would
+  // judge one source's value against another's (3.3-L S4's refusal, client side).
+  const ownProfile = raw.profile === undefined ? null : parseProfile(raw.profile);
+  if (raw.profile !== undefined && ownProfile === null) {
+    return { fault: "a value's own profile is malformed, out of order or without a withdrawal threshold" };
+  }
+  const profile = ownProfile ?? streamProfile;
   if (typeof base !== "string" || typeof quote !== "string") return { fault: "value has no currencies" };
   if (freshness !== "fresh" && freshness !== "stale" && freshness !== "unavailable") return { fault: "unknown freshness" };
   const unavailable = (withheld: boolean): DecodedValue => ({
     base, quote, rate: null, sourceId: null, provenanceClass: null, transport: null,
-    ageMs: null, unavailable: true, withheld,
+    profile: null, ageMs: null, unavailable: true, withheld,
   });
 
   if (event === null) {
@@ -186,6 +201,7 @@ function decodeValue(raw: unknown, profile: Profile): DecodedValue | { fault: st
     sourceId: (event.source as Obj).source_id as string,
     provenanceClass: showable.provenanceClass,
     transport: showable.transport,
+    profile: ownProfile,
     ageMs,
     unavailable: false,
     withheld: false,

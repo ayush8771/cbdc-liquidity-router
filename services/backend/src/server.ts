@@ -90,6 +90,11 @@ const observations =
         url: config.observations.url,
         logger,
         instruments: metrics?.instruments,
+        // Phase 3.5-L: the observed family's current values, read on the
+        // observed role's own connection. Absent unless OBSERVED_DASHBOARD=on,
+        // which config.ts refuses without that connection, so this is either
+        // the read-only observed role or nothing.
+        observedSql: config.observedDashboard ? (observedReader as unknown as RawSql) : undefined,
         verifySession: (sessionIdSha256) =>
           sessionBackstop === undefined ? Promise.resolve(true) : sessionBackstop(sessionIdSha256),
       });

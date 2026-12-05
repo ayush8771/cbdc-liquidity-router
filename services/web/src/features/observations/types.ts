@@ -73,6 +73,12 @@ export type ObservationValue = {
   provenanceClass: ProvenanceClass | null;
   /** The envelope's `source.transport`, shown as it is: `synthetic` or `scheduled`. */
   transport: string | null;
+  /**
+   * Phase 3.5-L: this value's own freshness profile, when the server sent one
+   * (an observed value from another source). Null or absent means the
+   * connection's — which is every value of the D-24 synthetic path.
+   */
+  profile?: Profile | null;
   /** Age at the moment the message was received, in ms (negative ages already counted as 0). */
   ageAtReceiptMs: number | null;
   /** Monotonic time (performance.now) at receipt. */

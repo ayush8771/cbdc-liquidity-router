@@ -216,6 +216,8 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
       // the value is (3.3-L S4, W-1).
       provenanceClass: v.provenanceClass,
       transport: v.transport,
+      // Phase 3.5-L: the value's own profile, when the server sent one.
+      profile: v.profile,
       ageAtReceiptMs: v.ageMs,
       receivedAtMs: t,
       unavailable: v.unavailable,

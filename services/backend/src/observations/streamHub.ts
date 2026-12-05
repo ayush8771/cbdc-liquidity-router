@@ -346,7 +346,15 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
     private recordDelivery(type: MessageType, pair?: string): void {
       if (type !== "update" || pair === undefined) return;
       const [base, quote] = pair.split("/") as [string, string];
-      const retrieved = lookup(base, quote)?.timestamps.retrieved_at;
+      const event = lookup(base, quote);
+      // Phase 3.5-L: only THIS pipeline's own events. Since the lookup can now
+      // return an observed value (a published rate whose `retrieved_at` is
+      // hours or days old), measuring it here would put that age into the
+      // §3.1 delivery histogram — which is exit criterion 9's evidence — and
+      // hold alerts L-1 and L-2 permanently true. An externally published
+      // timestamp is not a T1 for this process, so the sample is skipped.
+      if (event !== undefined && event.source.source_id !== SOURCE_ID) return;
+      const retrieved = event?.timestamps.retrieved_at;
       if (retrieved === undefined) return;
       const t1 = timestampMs(retrieved);
       if (t1 === undefined) return;

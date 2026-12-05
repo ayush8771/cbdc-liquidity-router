@@ -1,4 +1,4 @@
-import { PAIRS, PROFILE, type Freshness, type SourceProfile } from "./constants.js";
+import { PAIRS, PROFILE, SOURCE_ID, profileFor, type Freshness, type SourceProfile } from "./constants.js";
 import type { FxEnvelope } from "./envelope.js";
 
 // Freshness, evaluated by Express on its own clock (AD-1 v0.5 §3.3; AD-4 §7).
@@ -17,6 +17,18 @@ export interface ObservationValue {
   event: FxEnvelope | null;
   age_ms: number | null;
   freshness: Freshness;
+  /**
+   * Phase 3.5-L: the profile THIS value was judged against, present only when
+   * it is not the stream's advertised one — which today means an observed
+   * value from another source (AD-1 §3.2, 3.3-L S4's per-source profiles).
+   *
+   * It is sent because the client recomputes freshness from the profile and
+   * treats a disagreement as a protocol fault: judging an ECB reference rate
+   * against the synthetic thresholds would call it `unavailable` 30 seconds
+   * after publication. A synthetic value carries no such field, so every
+   * message of the D-24 path is byte-for-byte unchanged.
+   */
+  profile?: SourceProfile;
 }
 
 /** Thrown when a profile would be served without a positive withdrawal threshold (§3.2). */
@@ -77,11 +89,27 @@ export function evaluateValue(
   };
   const sourceTimestamp = event?.timestamps.source_timestamp;
   if (event === undefined || sourceTimestamp === null || sourceTimestamp === undefined) return unavailable;
+  // Phase 3.5-L: a value is judged against ITS OWN source's profile. The
+  // stream's source keeps the profile it was given, so the D-24 path (and
+  // every test that injects a profile for it) is unchanged. Another source
+  // whose thresholds are unknown is **withheld, never defaulted**: showing a
+  // week-old rate as fresh is the failure this refusal prevents.
+  let own: SourceProfile = profile;
+  if (event.source.source_id !== SOURCE_ID) {
+    try {
+      own = profileFor(event.source.source_id);
+      assertServableProfile(own);
+    } catch {
+      return unavailable;
+    }
+  }
   const age = ageMs(Date.parse(sourceTimestamp), serverTimeMs);
-  const freshness = freshnessOf(age, profile);
+  const freshness = freshnessOf(age, own);
   // An unavailable value carries no number (AD-4 §8.1).
   if (freshness === "unavailable") return unavailable;
-  return { base_currency: base, quote_currency: quote, event, age_ms: age, freshness };
+  const value: ObservationValue = { base_currency: base, quote_currency: quote, event, age_ms: age, freshness };
+  if (own !== profile) value.profile = { ...own };
+  return value;
 }
 
 /** All four values in the §3.4 order, evaluated with `profile` (the one advertised). */

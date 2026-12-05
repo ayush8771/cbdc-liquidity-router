@@ -135,6 +135,9 @@ describe("AD-6 B-3 import boundary (T-4)", () => {
       "observations/handoffRunner.ts",
       "observations/latestResponse.ts",
       "observations/normalize.ts",
+      // Phase 3.5-L: the observed family's current values for the dashboard.
+      // Takes its connection by injection, so the AD-6 B-3 boundary holds.
+      "observations/observedLatest.ts",
       "observations/poller.ts",
       // Phase 3.4-S2: in-process publication and the reference consumer.
       "observations/publisher.ts",

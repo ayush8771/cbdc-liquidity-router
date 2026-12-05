@@ -103,6 +103,14 @@ export interface Config {
    */
   observedIngest: boolean;
   /**
+   * Phase 3.5-L: display the stored observed family on the private dashboard.
+   * OFF unless OBSERVED_DASHBOARD=on, which is the D-24 state. On, it needs
+   * OBSERVATIONS_URL (the stream it feeds) and OBSERVED_READER_DATABASE_URL
+   * (the only role allowed to read that family, AD11-D5). It reads; it stores
+   * nothing, admits nothing and makes no provider request.
+   */
+  observedDashboard: boolean;
+  /**
    * Phase 3.7-S (S1): the AD-8 §7.1 metrics surface. OFF unless
    * OBSERVABILITY=on, so a D-24 default build creates no instrument and opens
    * no second listener. Owner decision Q-7: in-process and LOOPBACK-ONLY, so
@@ -313,6 +321,23 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     );
   }
 
+  // Phase 3.5-L. Off by default. On, it needs the observed reader — a display
+  // may not read that family on `cbdc_app`'s connection — and the observation
+  // service, because there is no stream to put a value on without it.
+  const observedDashboardRaw = read("OBSERVED_DASHBOARD");
+  if (observedDashboardRaw !== undefined && !["on", "off"].includes(observedDashboardRaw)) {
+    problems.push('OBSERVED_DASHBOARD must be "on" or "off"');
+  }
+  const observedDashboard = observedDashboardRaw === "on";
+  if (observedDashboard && observedReaderUrl === undefined) {
+    problems.push(
+      "OBSERVED_DASHBOARD=on requires OBSERVED_READER_DATABASE_URL: the observed family is read on its own role (AD11-D5)",
+    );
+  }
+  if (observedDashboard && observationsUrl === undefined) {
+    problems.push("OBSERVED_DASHBOARD=on requires OBSERVATIONS_URL: there is no observation stream to display on without it");
+  }
+
   const reviewQueueRaw = read("REVIEW_QUEUE");
   if (reviewQueueRaw !== undefined && !["on", "off"].includes(reviewQueueRaw)) {
     problems.push('REVIEW_QUEUE must be "on" or "off"');
@@ -406,6 +431,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     databaseUrl,
     observedReaderUrl,
     observedIngest,
+    observedDashboard,
     inference: {
       url: inferenceUrl.replace(/\/+$/, ""),
       mode: inferenceMode as InferenceMode,
