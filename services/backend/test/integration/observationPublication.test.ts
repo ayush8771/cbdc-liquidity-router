@@ -250,8 +250,13 @@ describe("Phase 3.4-S2 acceptance, late events and publication", {
     const syntheticPub = createPublisher(db, { consumerId: "b9-syn", subscribers: [syntheticOnly] });
     for (const pub of [observedPub, syntheticPub]) await pub.reader.register();
     // Register after the writes, so each window is read from the start.
+    // The observed reader's durable row is namespaced by its family (3.4-L
+    // positionKeyFor), so the rewind names each reader's own key.
     await prisma.$executeRawUnsafe(
-      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8 WHERE "consumerId" IN ('b9-obs', 'b9-syn')`,
+      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8
+        WHERE "consumerId" IN ($1, $2)`,
+      observedPub.reader.positionKey,
+      syntheticPub.reader.positionKey,
     );
 
     assert.equal((await observedPub.runOnce()).kind, "published");

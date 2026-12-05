@@ -1,7 +1,11 @@
 # Phase 3.4-L — minimal privilege proposal for observed-family replay
 
-**Status: PROPOSED. Not applied. Needs the owner's grant.**
-Nothing in the 3.4-L commit applies any statement in this file.
+**Status: GRANTED and APPLIED.** The owner approved §2.1's three statements on
+5 December 2026, accepting §4's residual, and amended the 3.4-L authorization
+accordingly (`PHASE3_34L_AUTHORIZATION.md` §2 S3 and §6). The statements are in
+`infra/scripts/db-roles.sql`, asserted live as V-17 by
+`services/backend/scripts/verify-db-roles.mjs` (**107/107**), and the blocker
+test they unblocked is replaced by a real observed replay.
 
 ## 1. The blocker, demonstrated rather than described
 
@@ -23,9 +27,10 @@ cannot record where it has read to. This is the same class of gap 3.5-S
 disclosed for the handoff tables and the owner closed for `cbdc_app` in
 `PHASE3_37S_HANDOFF_GRANT.md`.
 
-It is asserted, not asserted-as-prose: `observedStorage.test.ts`'s test
-`DOCUMENTED LIMIT: observed replay is blocked by privilege` fails the day a
-grant makes it pass, so the limitation cannot rot silently.
+It was asserted, not asserted-as-prose: `observedStorage.test.ts`'s test
+`DOCUMENTED LIMIT: observed replay is blocked by privilege` was written to fail
+the day a grant made it pass. The grant was made, that test failed as designed,
+and it is now the real replay test §5 item 2 specifies.
 
 ```
 ERROR: permission denied for table ObservationConsumerPosition
@@ -86,14 +91,38 @@ rows in a shared table. Positions are opaque XIDs and a consumer id; they
 carry no observation data — no subject, rate, timestamp, source, hash or
 envelope. A position row therefore leaks nothing across the boundary.
 
-**Residual, stated plainly:** both roles can `SELECT` and `UPDATE` **any**
-row of `ObservationConsumerPosition`, not only their own, because PostgreSQL
-column privileges are not row privileges. One role could stall or rewind the
-other's replay position. That is an availability concern inside one private
-environment, not a provenance leak. Closing it needs row-level security, which
-is a larger decision and is **not** proposed here.
+**Residual, stated plainly and corrected on review:** both roles can `SELECT`
+and `UPDATE` **any** row of `ObservationConsumerPosition`, not only their own,
+because PostgreSQL column privileges are not row privileges. Rewinding another
+consumer's position merely redelivers; advancing one **past rows that consumer
+never read is loss** — the original wording ("stall or rewind … an availability
+concern") understated it, and the adversarial review of the implementation said
+so. `cbdc_app` has held this capability here since 3.7-S, so the grant adds a
+second role, not a new risk class.
 
-## 5. Verification, if granted
+The **cross-family** case — two readers sharing a consumer id across the two
+views, where one commit carries the other past unread rows of the other family —
+is the one this grant made reachable, and it is **closed in code**:
+`replayStore.ts`'s `positionKeyFor` namespaces the observed family's key, the
+synthetic family keeps the bare consumer id, and a test asserts the two rows are
+distinct. What remains accepted is interference between two consumers of the
+**same** family inside one private environment. Closing that needs row-level
+security, which is a larger decision and is **not** proposed here.
+
+The three granted columns are the whole table today, so the column list is not a
+narrowing but a ratchet: a fourth column added later would be unreadable, which
+fails a query rather than leaking, and `observedStorage.test.ts` asserts the
+column set so the drift is caught.
+
+## 5. Verification, as carried out
+
+All three were done against a live PostgreSQL 18 with the migrations and
+`db-roles.sql` applied, on the captured fixture and with **no provider
+request**: `verify-db-roles.mjs` **107/107, RESULT: OK** (V-17, seven checks,
+including `FOR UPDATE NOWAIT` in the form `read()` issues it — a column-scoped
+`UPDATE` does satisfy it, which this measured rather than assumed), and
+`observedStorage.test.ts` **15/15**.
+
 
 1. `verify-db-roles.mjs` extended to assert the three grants and the absence
    of `DELETE`, `TRUNCATE` and any `ObservationEvent` privilege.

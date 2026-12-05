@@ -25,8 +25,8 @@ import {
   type RawSql,
   type TxRunner,
 } from "../../src/observations/replayStore.js";
-import { createPublisher } from "../../src/observations/publisher.js";
-import { ECB_PROFILE } from "../../src/observations/constants.js";
+import { createPublisher, createSubscribingConsumer } from "../../src/observations/publisher.js";
+import { LATE_HORIZON_MS } from "../../src/observations/acceptance.js";
 import { e2eGate } from "../helpers/e2eGate.js";
 import { makeEvent } from "../helpers/observations.js";
 import { CAPTURED_RATE, ECB_SOURCE_ID, makeObservedEvent } from "../helpers/ecbFixture.js";
@@ -69,21 +69,14 @@ describe("Phase 3.4-L observed storage and isolation", { skip: e2eGate(missing) 
   });
 
   // A DAILY published rate is routinely older than the 3.4-S late horizon of
-  // 24 h — after a weekend it is 48 h or more — so with the default horizon the
-  // captured observation is dropped as `late_outside_retention` and never
-  // stored. The horizon here is the ECB profile's own
-  // `unavailable_after_ms` (7 days), which is the figure that matches this
-  // source. Wiring a PER-SOURCE horizon in the service is NOT done in this
-  // slice: it is recorded as a finding, because `profileFor` has no production
-  // caller yet and choosing the horizon is a tuning decision, not a defect fix.
-  const OBSERVED_HORIZON_MS = ECB_PROFILE.unavailable_after_ms as number;
-
+  // 24 h — after a weekend it is 48 h or more. **No horizon is passed here any
+  // more:** finding F-1 is fixed, and `lateHorizonFor` gives this source its own
+  // profile's 7 days, so the default path is what the tests exercise.
   /** The acceptance path with the observed opt-in on, as OBSERVED_INGEST=on sets it. */
   function acceptor() {
     return createAcceptor(app as unknown as RawSql, {
       duplicateLookup: lookup,
       allowObserved: true,
-      horizonMs: OBSERVED_HORIZON_MS,
     });
   }
 
@@ -115,7 +108,7 @@ describe("Phase 3.4-L observed storage and isolation", { skip: e2eGate(missing) 
   it("refuses the same envelope with the opt-in off, and stores nothing", async () => {
     const eventId = observedEventId();
     const off = createAcceptor(app as unknown as RawSql, {
-      duplicateLookup: lookup, horizonMs: OBSERVED_HORIZON_MS,
+      duplicateLookup: lookup,
     });
     const result = await off.accept(makeObservedEvent({ eventId }));
     assert.equal(result.kind, "refused");
@@ -156,7 +149,7 @@ describe("Phase 3.4-L observed storage and isolation", { skip: e2eGate(missing) 
   it("the observed reader cannot see a synthetic row, and holds no write privilege", async () => {
     const eventId = observedEventId();
     const synthetic = createAcceptor(app as unknown as RawSql, {
-      duplicateLookup: lookup, horizonMs: OBSERVED_HORIZON_MS,
+      duplicateLookup: lookup,
     });
     assert.ok(["accepted", "late"].includes((await synthetic.accept(makeEvent({ eventId }))).kind));
 
@@ -252,22 +245,184 @@ describe("Phase 3.4-L observed storage and isolation", { skip: e2eGate(missing) 
     assert.equal(delivered.includes(eventId), false);
   });
 
-  it("DOCUMENTED LIMIT: observed replay is blocked by privilege, and the refusal is proved", async () => {
-    // The replay reader records its position in "ObservationConsumerPosition".
-    // cbdc_obs_reader_observed holds SELECT on one view and nothing else, so a
-    // replay of the observed family CANNOT run on the role that is allowed to
-    // read it. Closing this needs a minimal, owner-granted privilege, derived
-    // in docs/PHASE3_34L_REPLAY_GRANT_PROPOSAL.md and NOT applied here.
-    //
-    // This asserts the blocker rather than describing it, so the day the grant
-    // is applied this test fails and must be replaced by the real replay.
+  it("replays and distributes the observed row on the observed reader's connection", async () => {
+    // The grant of 5 December 2026 (PHASE3_34L_REPLAY_GRANT_PROPOSAL.md,
+    // approved and applied in db-roles.sql) lets the observed reader record its
+    // own replay position. It still reads through the observed view only, and
+    // holds no privilege on the base table — V-10 and V-11 of
+    // verify-db-roles.mjs assert that unchanged.
+    const consumer = createSubscribingConsumer("observed", ["real"]);
+    const publisher = createPublisher(obs as unknown as TxRunner, {
+      consumerId: `test-observed-${randomUUID()}`,
+      subscribers: [consumer],
+    });
+    // `register()` starts the position at the current watermark, so the
+    // observation must be committed after it to fall inside the first window.
+    await publisher.reader.register();
+
+    const eventId = observedEventId();
+    assert.ok(["accepted", "late"].includes((await acceptor().accept(makeObservedEvent({ eventId }))).kind));
+
+    const pass = await publisher.runOnce();
+    assert.equal(pass.kind, "published");
+    if (pass.kind === "published") assert.equal(pass.advanced, true);
+    assert.equal(consumer.applied(), 1);
+    const current = consumer.current("EUR/USD");
+    assert.equal(current?.eventId, eventId);
+    // criterion 7 again, this time on the delivered row: unrounded, uncrossed.
+    assert.equal((current!.envelope as { payload: { rate: string } }).payload.rate, CAPTURED_RATE);
+
+    // Idempotency: the position was committed, so a second pass delivers nothing
+    // and the consumer applies nothing twice.
+    const second = await publisher.runOnce();
+    assert.equal(second.kind, "empty");
+    assert.equal(consumer.applied(), 1);
+    assert.equal(consumer.counters().redelivered, undefined);
+  });
+
+  it("the observed reader's replay never carries a synthetic row", async () => {
+    // Cross-family isolation on the distribution path, not only on the store:
+    // both families exist, and the observed replay sees exactly one of them.
+    const delivered: string[] = [];
+    const publisher = createPublisher(obs as unknown as TxRunner, {
+      consumerId: `test-observed-${randomUUID()}`,
+      subscribers: [{
+        id: "observed",
+        accepts: ["real"],
+        deliver: async (rows) => { delivered.push(...rows.map((r) => r.eventId)); },
+      }],
+    });
+    await publisher.reader.register();
+
+    const observedId = observedEventId();
+    const syntheticId = observedEventId();
+    assert.ok(["accepted", "late"].includes((await acceptor().accept(makeObservedEvent({ eventId: observedId }))).kind));
+    const synthetic = createAcceptor(app as unknown as RawSql, { duplicateLookup: lookup });
+    assert.ok(["accepted", "late"].includes((await synthetic.accept(makeEvent({ eventId: syntheticId }))).kind));
+
+    await publisher.runOnce();
+    assert.deepEqual(delivered, [observedId]);
+
+    // The SQL class filter alone would also have excluded the synthetic row, so
+    // the privilege is asserted as well: this connection cannot reach the
+    // synthetic family by any route, filter or no filter.
     await assert.rejects(
-      obs.$queryRawUnsafe(
-        `INSERT INTO "ObservationConsumerPosition" ("consumerId", "positionXid")
-         VALUES ($1, pg_current_xact_id())`,
-        `test-observed-${randomUUID()}`,
-      ),
-      /permission denied/i,
-    );
+      obs.$queryRawUnsafe(`SELECT 1 FROM "${SYNTHETIC_VIEW}" LIMIT 1`), /permission denied/i);
+    await assert.rejects(
+      obs.$queryRawUnsafe(`SELECT 1 FROM "ObservationEvent" LIMIT 1`), /permission denied/i);
+  });
+
+  it("an observed and a synthetic reader sharing a consumer id own different rows", async () => {
+    // Without this the shared cursor table loses events rather than redelivering
+    // them: one row, two different unread sets, and whichever family commits
+    // first carries the other past rows it never read. The observed family's
+    // durable key is namespaced (positionKeyFor), so the collision cannot form.
+    const shared = `test-shared-${randomUUID()}`;
+    const observed = createPublisher(obs as unknown as TxRunner, {
+      consumerId: shared,
+      subscribers: [{ id: "observed", accepts: ["real"], deliver: async () => {} }],
+    });
+    const synthetic = createPublisher(app as unknown as TxRunner, {
+      consumerId: shared,
+      subscribers: [{ id: "synthetic", accepts: ["synthetic"], deliver: async () => {} }],
+    });
+    assert.notEqual(observed.reader.positionKey, synthetic.reader.positionKey);
+    assert.equal(synthetic.reader.positionKey, shared);
+    await observed.reader.register();
+    await synthetic.reader.register();
+
+    // Two rows, so advancing one leaves the other exactly where it was.
+    const rows = await owner.$queryRawUnsafe<{ consumerId: string }>(
+      `SELECT "consumerId" FROM "ObservationConsumerPosition"
+        WHERE "consumerId" = $1 OR "consumerId" = $2 ORDER BY "consumerId"`,
+      observed.reader.positionKey, synthetic.reader.positionKey);
+    assert.equal(rows.length, 2);
+
+    const eventId = observedEventId();
+    assert.ok(["accepted", "late"].includes((await acceptor().accept(makeObservedEvent({ eventId }))).kind));
+    // The synthetic pass advances its own row; the observed row still delivers.
+    await synthetic.runOnce();
+    const delivered: string[] = [];
+    const observedAgain = createPublisher(obs as unknown as TxRunner, {
+      consumerId: shared,
+      subscribers: [{
+        id: "observed",
+        accepts: ["real"],
+        deliver: async (r) => { delivered.push(...r.map((x) => x.eventId)); },
+      }],
+    });
+    const pass = await observedAgain.runOnce();
+    assert.equal(pass.kind, "published");
+    assert.deepEqual(delivered, [eventId]);
+  });
+
+  it("a position row written by one role carries no observation data", async () => {
+    // The accepted residual of the grant is that both roles share the position
+    // table, and this test shows it: the observed reader CAN read (and advance)
+    // a cbdc_app consumer's row. What it cannot do is learn anything about an
+    // observation from it — an opaque XID and a timestamp is all there is. That
+    // the two FAMILIES cannot collide on one row is the test above.
+    const consumerId = `test-synthetic-${randomUUID()}`;
+    const appPublisher = createPublisher(app as unknown as TxRunner, {
+      consumerId,
+      subscribers: [{ id: "synthetic", accepts: ["synthetic"], deliver: async () => {} }],
+    });
+    await appPublisher.reader.register();
+    const rows = await obs.$queryRawUnsafe<{ positionXid: string; updatedAt: Date }>(
+      `SELECT "positionXid"::text AS "positionXid", "updatedAt"
+         FROM "ObservationConsumerPosition" WHERE "consumerId" = $1`, consumerId);
+    assert.equal(rows.length, 1);
+    // All it carries is an opaque XID and a timestamp: no subject, rate,
+    // source, hash or envelope, so the shared table moves nothing across the
+    // AD11-D5 boundary.
+    assert.match(rows[0]!.positionXid, /^\d+$/);
+    // And the grant's three columns are all there is to read: a fourth would
+    // mean the table had grown something that is not a position.
+    const columns = await owner.$queryRawUnsafe<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_name = 'ObservationConsumerPosition' ORDER BY column_name`);
+    assert.deepEqual(columns.map((c) => c.column_name), ["consumerId", "positionXid", "updatedAt"]);
+  });
+
+  // ---------------------------------- F-1 fixed: the per-source late horizon
+  it("accepts a publication older than the synthetic 24 h horizon, as a weekend one is", async () => {
+    // Monday's pass sees Friday's rate still current and Monday's arriving:
+    // a lag of three days, which the synthetic horizon would refuse outright.
+    const accept = acceptor();
+    const current = observedEventId();
+    assert.ok(["accepted", "late"].includes(
+      (await accept.accept(makeObservedEvent({ eventId: current }))).kind));
+
+    const weekend = observedEventId();
+    const result = await accept.accept(makeObservedEvent({
+      eventId: weekend,
+      rate: "1.0795",
+      sourceTimestamp: "2026-12-01T15:00:00.000Z",
+    }));
+    assert.equal(result.kind, "late");
+    const rows = await owner.$queryRawUnsafe<{ n: bigint }>(
+      `SELECT count(*) AS n FROM "ObservationEvent" WHERE "eventId" = $1::uuid`, weekend);
+    assert.equal(Number(rows[0]!.n), 1);
+  });
+
+  it("the same publication is refused under an explicitly passed synthetic horizon", async () => {
+    // The other direction, so the wiring is proved rather than assumed: with
+    // the 24 h figure the three-day-old publication is dropped and stored
+    // nowhere, which is exactly what F-1 recorded.
+    const accept = createAcceptor(app as unknown as RawSql, {
+      duplicateLookup: lookup, allowObserved: true, horizonMs: LATE_HORIZON_MS,
+    });
+    assert.ok(["accepted", "late"].includes(
+      (await accept.accept(makeObservedEvent({ eventId: observedEventId() }))).kind));
+    const weekend = observedEventId();
+    const result = await accept.accept(makeObservedEvent({
+      eventId: weekend,
+      rate: "1.0795",
+      sourceTimestamp: "2026-12-01T15:00:00.000Z",
+    }));
+    assert.equal(result.kind, "late_outside_retention");
+    const rows = await owner.$queryRawUnsafe<{ n: bigint }>(
+      `SELECT count(*) AS n FROM "ObservationEvent" WHERE "eventId" = $1::uuid`, weekend);
+    assert.equal(Number(rows[0]!.n), 0);
   });
 });

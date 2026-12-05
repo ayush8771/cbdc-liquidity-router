@@ -331,12 +331,39 @@ try {
   await attemptObserved("V-11 obs DELETE view", "denied", 'DELETE FROM "ObservationEventObserved" WHERE false');
   await attemptObserved("V-11 obs TRUNCATE base", "denied", 'TRUNCATE "ObservationEvent"');
   // V-12: and nothing else in the schema, table by table.
-  for (const table of ["ObservationConsumerPosition", "ObservationHandoffCursor", "ContextClaim",
+  // "ObservationConsumerPosition" left this list with the Phase 3.4-L grant and
+  // is asserted as V-17 below, with its limits, instead of as a flat denial.
+  for (const table of ["ObservationHandoffCursor", "ContextClaim",
                        "QuarantinedEvent", "ReviewRecord", "ReviewerIdentity", "Session",
                        "SecurityEvent", "User", "RoutingDecision"]) {
     await attemptObserved(`V-12 obs ${table}`, "denied", `SELECT 1 FROM "${table}" LIMIT 1`);
   }
   await attemptObserved("V-12 obs CREATE TABLE", "denied", "CREATE TABLE cbdc_obs_should_fail (x int)");
+  // V-17: the Phase 3.4-L replay-position grants, and their limits. The
+  // observed reader may record where it has replayed to, and nothing more:
+  // no DELETE, no TRUNCATE, no UPDATE of "consumerId" (which would let it take
+  // over another consumer's position), and still no privilege on the base
+  // table -- asserted by V-10 and V-11 above, which are unchanged.
+  await attemptObserved("V-17 obs position SELECT", "allowed",
+    'SELECT "consumerId", "positionXid", "updatedAt" FROM "ObservationConsumerPosition" LIMIT 1');
+  await attemptObserved("V-17 obs position INSERT", "allowed",
+    `INSERT INTO "ObservationConsumerPosition"("consumerId", "positionXid")
+     VALUES (${q("verify-obs-position")}, pg_snapshot_xmin(pg_current_snapshot()))
+     ON CONFLICT ("consumerId") DO NOTHING`);
+  await attemptObserved("V-17 obs position UPDATE", "allowed",
+    `UPDATE "ObservationConsumerPosition" SET "positionXid" = "positionXid",
+            "updatedAt" = "updatedAt" WHERE "consumerId" = ${q("verify-obs-position")}`);
+  // FOR UPDATE NOWAIT is what read() actually issues, so it is asserted in
+  // that form rather than inferred from the UPDATE grant.
+  await attemptObserved("V-17 obs position FOR UPDATE", "allowed",
+    `SELECT "positionXid" FROM "ObservationConsumerPosition"
+      WHERE "consumerId" = ${q("verify-obs-position")} FOR UPDATE NOWAIT`);
+  await attemptObserved("V-17 obs position consumerId UPDATE", "denied",
+    'UPDATE "ObservationConsumerPosition" SET "consumerId" = "consumerId" WHERE false');
+  await attemptObserved("V-17 obs position DELETE", "denied",
+    'DELETE FROM "ObservationConsumerPosition" WHERE false');
+  await attemptObserved("V-17 obs position TRUNCATE", "denied",
+    'TRUNCATE "ObservationConsumerPosition"');
   // The guard that makes the writer's target-less `ON CONFLICT DO NOTHING`
   // equivalent to naming "eventId" (replayStore.ts): the base table must have
   // EXACTLY two unique indexes, the primary key on "seq" and the one on

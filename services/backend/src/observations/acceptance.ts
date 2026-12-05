@@ -1,5 +1,6 @@
 import { normalizeEvent, type NormalizedEvent, type NormalizeReason } from "./normalize.js";
 import { persistEvent, type ConflictRule, type DuplicateLookup, type RawSql } from "./replayStore.js";
+import { ECB_SOURCE_ID, ECB_PROFILE } from "./constants.js";
 
 // Phase 3.4-S2 acceptance: normalization, late-event handling and corrections
 // in front of 3.4-S1's durable store. Authorized by
@@ -18,6 +19,31 @@ import { persistEvent, type ConflictRule, type DuplicateLookup, type RawSql } fr
 // in-memory and unchanged (store.ts).
 
 export const LATE_HORIZON_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Phase 3.4-L: the late horizon is **per source** (finding F-1 of the 3.4-L
+ * authorization, now fixed under the amended §2 S6).
+ *
+ * `LATE_HORIZON_MS` is tuned for the D-24 synthetic stream at about 2 events/s.
+ * A daily reference rate is routinely older than 24 h — fetched the next
+ * morning it is ~17 h, but after a weekend or a TARGET closing day it is 48 h
+ * or more — so under the synthetic horizon the acceptor would answer
+ * `late_outside_retention` and **store nothing**, silently dropping Monday's
+ * publication. `ecb.fx.reference` therefore uses its own profile's
+ * `unavailable_after_ms` (7 days), which is the figure D-G3-11 approved for it.
+ *
+ * Only this one Gate 3-approved source has a horizon of its own; every other
+ * source keeps `LATE_HORIZON_MS`, so no synthetic default changes. An explicit
+ * `horizonMs` still wins, because a caller that names one means it.
+ */
+// `unavailable_after_ms` is nullable in the profile type (the synthetic panel's
+// `live_max_age_ms` is null), so the default is the fallback rather than a cast:
+// a profile that later carries no figure must not turn the horizon into NaN.
+export const ECB_LATE_HORIZON_MS = ECB_PROFILE.unavailable_after_ms ?? LATE_HORIZON_MS;
+
+export function lateHorizonFor(sourceId: string): number {
+  return sourceId === ECB_SOURCE_ID ? ECB_LATE_HORIZON_MS : LATE_HORIZON_MS;
+}
 
 export type LateBucket = "le_1m" | "le_1h" | "le_24h";
 
@@ -67,7 +93,7 @@ function bucketFor(lagMs: number): LateBucket {
 
 export function createAcceptor(sql: RawSql, options: AcceptorOptions = {}): Acceptor {
   const conflictRule = options.conflictRule ?? "payload_hash";
-  const horizonMs = options.horizonMs ?? LATE_HORIZON_MS;
+  const explicitHorizonMs = options.horizonMs;
   const currents = new Map<string, { eventId: string; sourceMs: number }>();
   /** Ids a stored correction has superseded: never current again (AD-4 §8.1). */
   const superseded = new Set<string>();
@@ -85,6 +111,7 @@ export function createAcceptor(sql: RawSql, options: AcceptorOptions = {}): Acce
     const lagMs = held === undefined ? 0 : held.sourceMs - event.sourceMs;
 
     // Beyond the horizon: refused before any write, so nothing is stored.
+    const horizonMs = explicitHorizonMs ?? lateHorizonFor(event.sourceId);
     if (lagMs > horizonMs) {
       count("late_outside_retention");
       return { kind: "late_outside_retention", eventId: event.eventId, lagMs };

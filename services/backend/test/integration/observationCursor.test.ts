@@ -250,8 +250,11 @@ describe("Phase 3.4-S4 durable cursor and SQL provenance isolation", {
 
     const observed = createReplayReader(db, { consumerId: "obs", provenance: ["real", "derived"] });
     await observed.register();
+    // An observed reader's durable row is namespaced by its family (3.4-L
+    // positionKeyFor), so the rewind must name the key, not the consumer id.
     await prisma.$executeRawUnsafe(
-      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8 WHERE "consumerId" = 'obs'`,
+      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8 WHERE "consumerId" = $1`,
+      observed.positionKey,
     );
     const pass = await observed.read();
     assert.equal(pass.kind, "delivered");
@@ -287,7 +290,8 @@ describe("Phase 3.4-S4 durable cursor and SQL provenance isolation", {
     const publisher = createPublisher(db, { consumerId: "pub-obs", subscribers: [observedOnly] });
     await publisher.reader.register();
     await prisma.$executeRawUnsafe(
-      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8 WHERE "consumerId" = 'pub-obs'`,
+      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8 WHERE "consumerId" = $1`,
+      publisher.reader.positionKey,
     );
     const pass = await publisher.runOnce();
     assert.equal(pass.kind, "published");

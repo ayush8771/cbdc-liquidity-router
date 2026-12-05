@@ -198,9 +198,41 @@ GRANT INSERT ON "ObservationEvent" TO cbdc_app;
 GRANT SELECT ("seq") ON "ObservationEvent" TO cbdc_app;
 GRANT SELECT ON "ObservationEventSynthetic" TO cbdc_app;
 
--- The observed reader: SELECT on one view. No INSERT, UPDATE, DELETE or
--- TRUNCATE anywhere, no base-table privilege, no sequence, no other table.
+-- The observed reader: SELECT on one view, and from Phase 3.4-L its own replay
+-- position below. No privilege of any kind on the base table, no DELETE, no
+-- TRUNCATE, no sequence, and no other table.
 GRANT SELECT ON "ObservationEventObserved" TO cbdc_obs_reader_observed;
+
+-- Phase 3.4-L (owner approval of 5 December 2026, derived statement by
+-- statement in docs/PHASE3_34L_REPLAY_GRANT_PROPOSAL.md): the observed reader
+-- needs somewhere to record how far it has replayed, or the only role allowed
+-- to read the observed family is the only one that cannot replay it. Positions
+-- are an opaque XID and a consumer id, and carry no observation data, so this
+-- moves no value across the AD11-D5 boundary. No DELETE, no TRUNCATE, no
+-- privilege on "ObservationEvent", no UPDATE on "consumerId", no new role.
+--
+-- ACCEPTED RESIDUAL, stated at its worst: column privileges are not row
+-- privileges, so cbdc_app and cbdc_obs_reader_observed can each read and
+-- advance ANY position row, not only their own. Rewinding is the harmless
+-- direction; setting a position PAST rows a consumer never read means those
+-- rows are never selected again, which is LOSS, not the redelivery the replay
+-- module's at-least-once design absorbs. cbdc_app has held this capability on
+-- this table since 3.7-S, so what is new is the second role, not the risk
+-- class. The cross-FAMILY case -- the one the grant made reachable -- is closed
+-- in code instead: replayStore.ts's positionKeyFor namespaces the observed
+-- family's key, so the two families can never address one row. What remains is
+-- one role interfering with another consumer of its own family inside one
+-- private environment (D-16). The owner accepts it; closing it needs row-level
+-- security and is not done here.
+--
+-- The three granted columns are the whole table today, so the column list is
+-- not a narrowing: it is a ratchet. A fourth column added later is unreadable,
+-- which fails a query rather than leaking, and a test asserts the column set.
+GRANT SELECT ("consumerId", "positionXid", "updatedAt")
+    ON "ObservationConsumerPosition" TO cbdc_obs_reader_observed;
+GRANT INSERT ON "ObservationConsumerPosition" TO cbdc_obs_reader_observed;
+GRANT UPDATE ("positionXid", "updatedAt")
+    ON "ObservationConsumerPosition" TO cbdc_obs_reader_observed;
 GRANT USAGE ON SEQUENCE "ObservationEvent_seq_seq" TO cbdc_app;
 GRANT SELECT, INSERT ON "ObservationConsumerPosition", "ObservationHandoffCursor" TO cbdc_app;
 GRANT UPDATE ("positionXid", "updatedAt") ON "ObservationConsumerPosition" TO cbdc_app;

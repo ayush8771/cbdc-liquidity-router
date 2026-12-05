@@ -54,6 +54,28 @@ export function viewForClasses(classes: readonly string[] | undefined): string {
 }
 
 /**
+ * The durable position key for a reader of `classes`, which is NOT simply the
+ * consumer id (Phase 3.4-L).
+ *
+ * `ObservationConsumerPosition` is keyed on `consumerId` alone and carries no
+ * family column, while the rows a pass can see are decided by the view its
+ * privilege allows. So one cursor value would mean two different unread sets:
+ * two readers sharing a consumer id on different views would advance one row,
+ * and the first to commit would carry the other **past rows it never read** —
+ * permanent loss, not the redelivery this module's at-least-once design
+ * absorbs. Since 3.4-L the observed family can hold a position at all, so the
+ * collision became reachable and the key makes it impossible instead.
+ *
+ * The synthetic family keeps the bare consumer id, so every position already
+ * stored and every existing consumer is unchanged; only the observed family is
+ * namespaced. Within ONE family a shared consumer id is the designed behaviour:
+ * same view, same rows, redelivery at worst.
+ */
+export function positionKeyFor(consumerId: string, classes?: readonly string[]): string {
+  return viewForClasses(classes) === OBSERVED_VIEW ? `${OBSERVED_VIEW}:${consumerId}` : consumerId;
+}
+
+/**
  * Looks up a stored event's payload hash **within its own provenance family**,
  * on the role authorized for that family (proposal §3).
  *
@@ -229,6 +251,8 @@ export interface ReplayReaderOptions {
 }
 
 export interface ReplayReader {
+  /** The row of `ObservationConsumerPosition` this reader owns (`positionKeyFor`). */
+  positionKey: string;
   /** Creates the durable position at the current watermark, if it does not exist. */
   register(): Promise<void>;
   /** Reads one gap-safe window. Does not advance the position. */
@@ -254,6 +278,9 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
   // The class filter is kept as well — it still narrows within a family (for
   // example `synthetic` without `assumed`) and keeps the index in play.
   const source = viewForClasses(provenance);
+  // The durable row this reader owns. Never the bare consumer id for the
+  // observed family: see positionKeyFor.
+  const positionKey = positionKeyFor(consumerId, provenance);
   const counters: ReplayCounters = {
     passes: 0,
     delivered: 0,
@@ -265,12 +292,14 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
   };
 
   return {
+    positionKey,
+
     async register() {
       await db.$executeRawUnsafe(
         `INSERT INTO "ObservationConsumerPosition" ("consumerId", "positionXid")
          VALUES ($1, pg_snapshot_xmin(pg_current_snapshot()))
          ON CONFLICT ("consumerId") DO NOTHING`,
-        consumerId,
+        positionKey,
       );
     },
 
@@ -290,7 +319,7 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
                  FROM "ObservationConsumerPosition"
                 WHERE "consumerId" = $1
                   FOR UPDATE NOWAIT`,
-              consumerId,
+              positionKey,
             );
             if (cursor[0] === undefined) throw new Error(`unknown consumer ${consumerId}`);
             const position = cursor[0].positionXid;
@@ -361,7 +390,7 @@ export function createReplayReader(db: TxRunner, options: ReplayReaderOptions): 
             SET "positionXid" = $1::xid8, "updatedAt" = CURRENT_TIMESTAMP
           WHERE "consumerId" = $2 AND "positionXid" = $3::xid8`,
         next,
-        consumerId,
+        positionKey,
         expected,
       );
       if (updated === 0) counters.cursorConflicts += 1;

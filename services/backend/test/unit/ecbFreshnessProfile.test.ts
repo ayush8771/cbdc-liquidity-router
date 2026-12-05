@@ -15,6 +15,7 @@ import {
   profileFor,
 } from "../../src/observations/constants.js";
 import { freshnessOf } from "../../src/observations/freshness.js";
+import { LATE_HORIZON_MS, lateHorizonFor } from "../../src/observations/acceptance.js";
 
 const DAY = 86_400_000;
 
@@ -63,6 +64,21 @@ describe("Phase 3.3-L per-source freshness profiles", () => {
     assert.equal(freshnessOf(10_000, ECB_PROFILE), "fresh");
     assert.equal(freshnessOf(10_000, PROFILE), "stale");
     assert.equal(freshnessOf(40_000, PROFILE), "unavailable");
+  });
+
+  // Phase 3.4-L F-1: the late horizon, which is a different threshold from the
+  // display freshness above and is chosen per source. Runs without a database,
+  // unlike the integration proof in observedStorage.test.ts.
+  it("the late horizon is the ECB profile's own figure, and only for that source", () => {
+    assert.equal(lateHorizonFor(ECB_SOURCE_ID), 7 * DAY);
+    assert.equal(lateHorizonFor(ECB_SOURCE_ID), ECB_PROFILE.unavailable_after_ms);
+    // Every other source keeps the synthetic default: an unknown source id must
+    // not inherit the long horizon, or a stale value would be stored as late.
+    assert.equal(lateHorizonFor(SOURCE_ID), LATE_HORIZON_MS);
+    assert.equal(lateHorizonFor("ecb.fx.reference.evil"), LATE_HORIZON_MS);
+    assert.equal(lateHorizonFor(""), LATE_HORIZON_MS);
+    // And the horizon is longer than a weekend, which is the case F-1 recorded.
+    assert.ok(lateHorizonFor(ECB_SOURCE_ID) > 3 * DAY);
   });
 
   it("the ordering invariant holds, so Express will serve the profile (AD-4 §7)", () => {
