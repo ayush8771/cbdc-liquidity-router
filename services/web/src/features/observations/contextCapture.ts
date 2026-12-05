@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 import { useObservationSession } from "../../auth/observationSession";
 import { routeStatusStore } from "../routeStatus/store";
 import { currentAgeMs, valueFreshness } from "./freshness";
-import type { ObservationState } from "./types";
+import { presentationFor } from "./types";
+import type { ObservationState, ObservationValue } from "./types";
 
 /*
  * Displayed-context capture (Phase 3.5-S2; AD-7 §8, AD-11 P-6, AD6-Q3 / T-9).
@@ -37,10 +38,25 @@ export const CONTEXT_CLAIMS_ENABLED = import.meta.env.VITE_CONTEXT_CLAIMS === "o
 /** AD-7 §8's bound. The panel shows four rows, so this is headroom, not a limit in practice. */
 const MAX_ITEMS = 50;
 
-/** The label text the panel renders, so the claim records what was actually on screen. */
-function labelFor(freshness: "fresh" | "stale" | "unavailable"): string {
-  if (freshness === "unavailable") return "Unavailable";
-  return freshness === "stale" ? "SIMULATED · stale" : "SIMULATED";
+/**
+ * The label text the panel renders, so the claim records what was actually on
+ * screen — read from the value's own `provenance_class`, **never a constant**.
+ *
+ * Phase 3.5-L: this was `"SIMULATED"` written in, which was true only while no
+ * real value could be displayed. From 3.5-L the panel can render `REAL`, so the
+ * constant would have stored the **inverse** of what a person saw, in an
+ * append-only `ContextClaim` row no role can delete — the W-1 defect
+ * (AD-4 §8.1) in the claim path. It uses `presentationFor`, the same function
+ * the panel's badge uses, and the same `· stale` suffix, so the two cannot
+ * drift apart again.
+ *
+ * An unknown provenance is `Unavailable`, exactly as the panel shows it: a
+ * claim never guesses a label.
+ */
+function labelFor(value: ObservationValue, freshness: "fresh" | "stale" | "unavailable"): string {
+  const presentation = presentationFor(value);
+  if (freshness === "unavailable" || presentation === null) return "Unavailable";
+  return freshness === "stale" ? `${presentation.label} · stale` : presentation.label;
 }
 
 /**
@@ -57,7 +73,7 @@ export function claimItems(state: ObservationState, nowMs: number) {
     return {
       event_id: null,
       subject: `${value.base}/${value.quote}`,
-      label: labelFor(freshness),
+      label: labelFor(value, freshness),
       freshness,
       age_ms: Math.max(0, Math.round(age ?? 0)),
     };

@@ -58,11 +58,18 @@ test.describe("@observed the real value on the panel", () => {
       // this age (> 30 s) would have been withdrawn, with no rate at all.
       expect(Number.parseInt(age, 10)).toBeGreaterThan(30);
       // Gate 3's binding L-C1 and L-C2, rendered beside the value, in the exact words the
-      // panel uses: attribution, the information-only statement, and the disclaimer by
-      // reference. Not a paraphrase — the point is that the binding wording is on screen.
+      // panel uses: attribution, **the value's own publication timestamp**, the
+      // information-only statement, and the disclaimer by reference. Not a paraphrase —
+      // the point is that the binding wording is on screen.
       expect(attribution).toContain("Source: ECB statistics");
+      // L-C1's timestamp half (3.5-L). The captured publication instant, not the age:
+      // the Age cell is a duration and does not satisfy the condition.
+      expect(attribution).toContain("Published 2026-12-04T15:00:00.000Z");
       expect(attribution).toContain("information only, not a transactable price");
       expect(attribution).toContain("ECB disclaimer");
+      // The timestamp is machine-readable too, and is the value's own.
+      const published = await rows(page).nth(1).locator("time").innerText();
+      expect(published.trim()).toBe("2026-12-04T15:00:00.000Z");
 
       for (const index of [0, 2, 3]) {
         const row = await cells(rows(page).nth(index));

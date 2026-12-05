@@ -1,7 +1,9 @@
 # Phase 3.5-L exit record — PROPOSED
 
-**Status: `[PROPOSED — NOT GRANTED. 3.5-L is NOT reached]`. v1.0, 6 December
-2026.** Branch `feature/phase3-target-b`. Authorized by
+**Status: `[PROPOSED — NOT GRANTED. 3.5-L is NOT reached]`. v1.1, 6 December
+2026.** v1.1 records the two **criticals a findings-only review raised against
+v1.0, both now fixed** (§1.1), one of which was that **this record claimed a
+binding Gate 3 condition that was not met**. Branch `feature/phase3-target-b`. Authorized by
 `docs/PHASE3_35L_AUTHORIZATION.md` v1.0; progress and the full test evidence
 are in `docs/PHASE3_35L_PROGRESS.md`. Prepared under **D-26**: **no independent
 human review of this document exists, and D-20 is NOT satisfied.**
@@ -30,6 +32,18 @@ environment (**D-16**).
 | **S5** `OBSERVED_DASHBOARD`, off by default | **DONE** | 4 tests in `config.test.ts` |
 | **S6** live verification against PostgreSQL and a browser | **DONE** | §3: 31 checks + 1 browser test, `RESULT: OK` |
 
+## 1.1 The two criticals v1.0 carried
+
+| # | Finding | Outcome |
+|---|---|---|
+| **C-1** | **A displayed-context claim recorded the wrong provenance.** `contextCapture.ts`'s label was the constant `"SIMULATED"`, so with `CONTEXT_CLAIMS` and `OBSERVED_DASHBOARD` both on, a claim would have stored the **inverse of what a person saw** in an append-only row no role can delete — the **W-1 defect** (AD-4 §8.1) in the claim path, which only 3.5-L made reachable | **FIXED**: the label is read from the value's `provenance_class` through `presentationFor`, the function the panel's badge already used; the map moved to `types.ts` so both share it. 3 regression tests |
+| **C-2** | **Gate 3's binding L-C1 was unmet, and v1.0 of this record asserted it as demonstrated.** L-C1 is `"Source: ECB statistics"` **and the value's timestamp**; the panel showed an **age in seconds**, a duration, and the browser assertion checked only the attribution strings, so the harness cited as evidence could not catch it | **FIXED**: the value's own `source_timestamp` is carried to the client and rendered in the L-C1/L-C2 cell as `Published <instant>` inside a `<time>` element; a malformed instant **withholds the value**. 3 panel tests, 1 decode test, and the browser assertion now requires it |
+
+**C-2 is the reason this record is version 1.1 rather than a re-signature of
+v1.0.** A record that asserts an unmet binding gate condition is worse than one
+that records the gap, and it was asserted here on a live run that could not
+have detected it.
+
 ## 2. The cursor decision
 
 The display path holds **no durable position**. It re-derives the whole state
@@ -55,13 +69,19 @@ Nginx** on host loopback. Overlays: `compose.yaml` + `compose.observations.yaml`
 `1 passed`. The measured figure the run printed:
 
 ```
-[MEASURED] age_ms=102987224 freshness=fresh rate=1.0801 published=2026-12-04T15:00:00.000Z
+[MEASURED] age_ms=108612752 freshness=fresh rate=1.0801 published=2026-12-04T15:00:00.000Z
 ```
 
-**102 987 224 ms is 1.19 days.** On the ECB profile that is **`fresh`** — its
+**This is the run that includes the §1.1 fixes**, so its browser test is the
+first that asserts L-C1's timestamp half on screen. (The earlier run of v1.0
+read `age_ms=102987224`; the figure moves because the captured rate ages in
+real time. Both runs were at **2026-12-05T19:36Z** and **2026-12-05T21:10Z**
+UTC — the record's "6 December" is the local date of the machine, IST.)
+
+**108 612 752 ms is 1.26 days.** On the ECB profile that is **`fresh`** — its
 stale threshold is 1.5 days — and on the synthetic profile it would have been
-**`unavailable`**, 3 433 times past its 30-second withdrawal, with **no number
-on screen at all**. That one line is the whole case for the per-source profile.
+**`unavailable`**, over 3 600 times past its 30-second withdrawal, with **no
+number on screen at all**. That one line is the whole case for the per-source profile.
 The expectation was **derived from the age in the script**, not written in, so
 the same run will read `stale` after 6 December 2026 ~03:00Z and
 `unavailable` after 11 December without the assertion becoming false.
@@ -90,7 +110,10 @@ What it asserts, in four groups:
    through the same Nginx: the EUR/USD row reads **REAL** (with `· stale` once
    past 1.5 days) and **never SIMULATED or LIVE**, the rate is **1.0801**,
    source `ecb.fx.reference`, transport `scheduled`, Gate 3's binding **L-C1
-   and L-C2 rendered beside the value**, the other three rows **SIMULATED**,
+   and L-C2 rendered beside the value — attribution, the published instant
+   `2026-12-04T15:00:00.000Z` in a `<time>` element, the information-only
+   statement and the disclaimer by reference** (§1.1 C-2), the other three rows
+   **SIMULATED**,
    and no forbidden wording anywhere in the panel.
 
 ## 4. CI

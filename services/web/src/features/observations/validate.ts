@@ -19,6 +19,14 @@ export type DecodedValue = {
   provenanceClass: ProvenanceClass | null;
   transport: string | null;
   /**
+   * Phase 3.5-L: the value's own `source_timestamp`. Gate 3's **binding L-C1**
+   * requires a displayed ECB value to carry attribution **and the value's
+   * timestamp**, and an age in seconds is not a timestamp. Checked as an AD-4
+   * instant, so a malformed one withholds the value rather than printing
+   * whatever arrived.
+   */
+  sourceTimestamp: string | null;
+  /**
    * Phase 3.5-L: the profile the server judged THIS value against, when it
    * sent one — an observed value from a source whose thresholds are not the
    * stream's. Null means the connection's profile applies, which is every
@@ -177,7 +185,7 @@ function decodeValue(raw: unknown, streamProfile: Profile): DecodedValue | { fau
   if (freshness !== "fresh" && freshness !== "stale" && freshness !== "unavailable") return { fault: "unknown freshness" };
   const unavailable = (withheld: boolean): DecodedValue => ({
     base, quote, rate: null, sourceId: null, provenanceClass: null, transport: null,
-    profile: null, ageMs: null, unavailable: true, withheld,
+    sourceTimestamp: null, profile: null, ageMs: null, unavailable: true, withheld,
   });
 
   if (event === null) {
@@ -189,6 +197,11 @@ function decodeValue(raw: unknown, streamProfile: Profile): DecodedValue | { fau
 
   const showable = eventIsShowable(event, base, quote);
   if (showable === null) return unavailable(true);
+  // L-C1's timestamp half. A value shown without it would not meet the
+  // condition, so a missing or malformed one is withheld, never displayed bare.
+  const timestamps = event.timestamps;
+  const sourceTimestamp = isObj(timestamps) ? timestamps.source_timestamp : undefined;
+  if (typeof sourceTimestamp !== "string" || !isAd4Timestamp(sourceTimestamp)) return unavailable(true);
 
   const ageMs = age < 0 ? 0 : age;
   const recomputed: Freshness = freshnessOf(ageMs, profile);
@@ -201,6 +214,7 @@ function decodeValue(raw: unknown, streamProfile: Profile): DecodedValue | { fau
     sourceId: (event.source as Obj).source_id as string,
     provenanceClass: showable.provenanceClass,
     transport: showable.transport,
+    sourceTimestamp,
     profile: ownProfile,
     ageMs,
     unavailable: false,

@@ -125,6 +125,49 @@ describe("claimItems — AD-7 §8's closed schema", () => {
     expect(claimItems({ ...stateWith(null) }, 0)).toEqual([]);
   });
 
+  // Phase 3.5-L. `labelFor` used to write "SIMULATED" in, which was true only
+  // while no real value could be displayed. With OBSERVED_DASHBOARD on, a claim
+  // would have recorded the INVERSE of what the person saw, in an append-only
+  // row no role can delete.
+  it("records REAL for a real value, not the constant it used to write in", () => {
+    const real = {
+      ...value("EUR", "USD", 1000),
+      sourceId: "ecb.fx.reference",
+      provenanceClass: "real" as const,
+      transport: "scheduled",
+      sourceTimestamp: "2026-12-04T15:00:00.000Z",
+      // The ECB profile, as the server sends it beside such a value.
+      profile: { ...PROFILE, staleAfterMs: 129_600_000, unavailableAfterMs: 604_800_000, clockToleranceMs: 60_000 },
+    };
+    const items = claimItems(stateWith([value("AED", "MXN", 1000), real]), 0);
+    expect(items[1]).toEqual({ event_id: null, subject: "EUR/USD", label: "REAL", freshness: "fresh", age_ms: 1000 });
+    // The simulated row beside it is unchanged, so the label is per value.
+    expect(items[0]!.label).toBe("SIMULATED");
+    // And the schema is still the closed one: no timestamp, source or rate leaks in.
+    expect(Object.keys(items[1]!).sort()).toEqual(["age_ms", "event_id", "freshness", "label", "subject"]);
+  });
+
+  it("records REAL · stale on its own profile, the same suffix the badge shows", () => {
+    const real = {
+      ...value("EUR", "USD", 130_000_000),
+      sourceId: "ecb.fx.reference",
+      provenanceClass: "real" as const,
+      transport: "scheduled",
+      sourceTimestamp: "2026-12-04T15:00:00.000Z",
+      profile: { ...PROFILE, staleAfterMs: 129_600_000, unavailableAfterMs: 604_800_000, clockToleranceMs: 60_000 },
+    };
+    const items = claimItems(stateWith([real]), 0);
+    expect(items[0]).toMatchObject({ label: "REAL · stale", freshness: "stale" });
+    // On the synthetic profile the same age would have been withdrawn, which is
+    // why the claim must follow the value's own profile too.
+    expect(items[0]!.age_ms).toBe(130_000_000);
+  });
+
+  it("a provenance the panel does not know is Unavailable in the claim, never guessed", () => {
+    const unknown = { ...value("USD", "INR", 1000), provenanceClass: null as unknown as "synthetic" };
+    expect(claimItems(stateWith([unknown]), 0)[0]).toMatchObject({ label: "Unavailable" });
+  });
+
   it("never exceeds AD-7 §8's 50-item bound", () => {
     const many = Array.from({ length: 60 }, (_, i) => value(`A${i}`, "USD", 1000));
     expect(claimItems(stateWith(many), 0)).toHaveLength(50);

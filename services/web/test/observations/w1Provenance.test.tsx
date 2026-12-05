@@ -7,7 +7,9 @@
  * value to be displayable at all (D-1 to D-5).
  */
 import { describe, expect, it } from "vitest";
-import { PRESENTATION, presentationFor } from "../../src/features/observations/ObservationPanel";
+// Phase 3.5-L: the presentation map moved to types.ts so the displayed-context
+// claim can use the same labels the panel renders, with no import cycle.
+import { PRESENTATION, presentationFor } from "../../src/features/observations/types";
 import { decodeMessage } from "../../src/features/observations/validate";
 import type { ObservationValue } from "../../src/features/observations/types";
 import { ECB_PROFILE, makeEvent, makeRealEcbEvent } from "./fixtures";

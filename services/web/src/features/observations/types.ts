@@ -73,6 +73,8 @@ export type ObservationValue = {
   provenanceClass: ProvenanceClass | null;
   /** The envelope's `source.transport`, shown as it is: `synthetic` or `scheduled`. */
   transport: string | null;
+  /** The value's own `source_timestamp`: Gate 3's binding L-C1 requires it on screen (3.5-L). */
+  sourceTimestamp?: string | null;
   /**
    * Phase 3.5-L: this value's own freshness profile, when the server sent one
    * (an observed value from another source). Null or absent means the
@@ -86,6 +88,49 @@ export type ObservationValue = {
   /** Set when a per-value check failed or the value arrived unavailable. */
   unavailable: boolean;
 };
+
+/**
+ * How each provenance class is presented (3.3-L S4, owner decision 3).
+ *
+ * For `real`, Gate 3's **binding** conditions: **L-C1** attribution plus the
+ * value's timestamp, **L-C2** the ECB disclaimer **by reference** and
+ * "Reference rate — information only, not a transactable price". **D-4**:
+ * `neverLive` is true for both classes, so no row can ever be labelled Live
+ * whatever its age.
+ */
+export const PRESENTATION: Record<ProvenanceClass, ProvenancePresentation> = {
+  synthetic: {
+    label: "SIMULATED",
+    title: "Simulated value",
+    description: "Synthetic FX rate from a local generator. The value is deliberately unrealistic.",
+    attribution: null,
+    informationOnly: null,
+    disclaimerHref: null,
+    neverLive: true,
+  },
+  real: {
+    label: "REAL",
+    title: "Published reference rate",
+    description: "A published daily reference rate, shown for information only.",
+    attribution: "Source: ECB statistics",
+    informationOnly: "Reference rate — information only, not a transactable price",
+    disclaimerHref: "https://www.ecb.europa.eu/services/disclaimer/html/index.en.html",
+    neverLive: true,
+  },
+};
+
+/**
+ * The presentation for one row, or `null` when the row carries no value.
+ *
+ * **There is no default.** A row whose class the panel does not know is shown
+ * as unavailable rather than guessed at: labelling an unknown provenance would
+ * be the W-1 defect again, in the other direction.
+ */
+export function presentationFor(value: ObservationValue): ProvenancePresentation | null {
+  const provenance = value.provenanceClass;
+  if (provenance === null) return null;
+  return PRESENTATION[provenance] ?? null;
+}
 
 export type SourceState = { sourceId: string; status: SourceStatus };
 

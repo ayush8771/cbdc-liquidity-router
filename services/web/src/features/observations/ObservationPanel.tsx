@@ -13,14 +13,8 @@ import { currentAgeMs, msUntilNextChange, valueFreshness } from "./freshness";
 import { useContextCapture } from "./contextCapture";
 import { recordT6Render } from "./t6Probe";
 import { useObservationStream } from "./useObservationStream";
-import type {
-  ObservationState,
-  ObservationValue,
-  Profile,
-  ProvenanceClass,
-  ProvenancePresentation,
-  StopReason,
-} from "./types";
+import { presentationFor } from "./types";
+import type { ObservationState, ObservationValue, Profile, StopReason } from "./types";
 
 /**
  * Visible text. Nothing here says live or market (AD-4 §8, AD-6 T-8).
@@ -45,48 +39,6 @@ export const OBSERVATION_COPY = {
   mixed: "Each row is labelled with the provenance of its own value.",
 } as const;
 
-/**
- * How each provenance class is presented (3.3-L S4, owner decision 3).
- *
- * For `real`, Gate 3's **binding** conditions: **L-C1** attribution plus the
- * value's timestamp, **L-C2** the ECB disclaimer **by reference** and
- * "Reference rate — information only, not a transactable price". **D-4**:
- * `neverLive` is true for both classes, so no row can ever be labelled Live
- * whatever its age.
- */
-export const PRESENTATION: Record<ProvenanceClass, ProvenancePresentation> = {
-  synthetic: {
-    label: "SIMULATED",
-    title: "Simulated value",
-    description: "Synthetic FX rate from a local generator. The value is deliberately unrealistic.",
-    attribution: null,
-    informationOnly: null,
-    disclaimerHref: null,
-    neverLive: true,
-  },
-  real: {
-    label: "REAL",
-    title: "Published reference rate",
-    description: "A published daily reference rate, shown for information only.",
-    attribution: "Source: ECB statistics",
-    informationOnly: "Reference rate — information only, not a transactable price",
-    disclaimerHref: "https://www.ecb.europa.eu/services/disclaimer/html/index.en.html",
-    neverLive: true,
-  },
-};
-
-/**
- * The presentation for one row, or `null` when the row carries no value.
- *
- * **There is no default.** A row whose class the panel does not know is shown
- * as unavailable rather than guessed at: labelling an unknown provenance would
- * be the W-1 defect again, in the other direction.
- */
-export function presentationFor(value: ObservationValue): ProvenancePresentation | null {
-  const provenance = value.provenanceClass;
-  if (provenance === null) return null;
-  return PRESENTATION[provenance] ?? null;
-}
 
 const STOP_TEXT: Record<StopReason, string> = {
   unauthenticated: "Observations stopped: your session has ended.",
@@ -158,12 +110,24 @@ function columns(): TableColumn<Row>[] {
       cell: (r) => {
         const presentation = presentationFor(r.value);
         if (r.freshness === "unavailable" || presentation === null || presentation.attribution === null) return "";
-        // L-C1 and L-C2, per row: attribution, the information-only statement
-        // and the disclaimer by reference. Shown with the value, not in a
-        // footnote that could be scrolled away from it.
+        // L-C1 and L-C2, per row: attribution **and the value's own published
+        // timestamp**, the information-only statement, and the disclaimer by
+        // reference. Shown with the value, not in a footnote that could be
+        // scrolled away from it.
+        //
+        // Phase 3.5-L: the timestamp was missing. L-C1 binds "Source: ECB
+        // statistics" AND the value's timestamp, and the Age column is a
+        // duration, not a timestamp — so until a real value was displayed the
+        // gap was invisible, and the moment one was, the condition was unmet.
         return (
           <span className="text-xs text-ink-secondary">
             {presentation.attribution}
+            {r.value.sourceTimestamp === null || r.value.sourceTimestamp === undefined ? null : (
+              <>
+                {" · Published "}
+                <time dateTime={r.value.sourceTimestamp}>{r.value.sourceTimestamp}</time>
+              </>
+            )}
             {" · "}
             {presentation.informationOnly}
             {presentation.disclaimerHref === null ? null : (

@@ -132,3 +132,35 @@ describe("ageing a value on its own profile (3.5-L)", () => {
     expect(msUntilNextChange([ecb], clientProfile, 0, 1_000_000)).toBe(1_000_000);
   });
 });
+
+describe("the published timestamp a value carries (3.5-L, Gate 3 L-C1)", () => {
+  it("is decoded from the envelope and withheld, never invented, when malformed", () => {
+    const snap = decodeMessage("snapshot", json(snapshot(1, valuesWithEcb())), ctx0);
+    expect(snap.kind).toBe("snapshot");
+    if (snap.kind !== "snapshot") return;
+    // makeRealEcbEvent's own publication instant, carried through unchanged.
+    expect(snap.values[1]!.sourceTimestamp).toBe("2026-12-03T15:00:00.000Z");
+    expect(snap.values[0]!.sourceTimestamp).toBe("2026-11-24T10:00:00.000Z");
+
+    // A value whose timestamp is not an AD-4 instant cannot satisfy L-C1, so it
+    // is withheld (shown Unavailable, no number) rather than printed as it came.
+    for (const bad of ["2026-12-03T15:00:00Z", "not a timestamp", "2026-02-30T15:00:00.000Z", 1764780000000, null]) {
+      const values = valuesWithEcb();
+      const event = values[1]!.event as Record<string, unknown>;
+      values[1] = {
+        ...values[1]!,
+        event: { ...event, timestamps: { ...(event.timestamps as object), source_timestamp: bad } },
+      };
+      const decoded = decodeMessage("snapshot", json(snapshot(1, values)), ctx0);
+      expect(decoded.kind, JSON.stringify(bad)).toBe("snapshot");
+      if (decoded.kind !== "snapshot") return;
+      const row = decoded.values[1]!;
+      expect(row.unavailable, JSON.stringify(bad)).toBe(true);
+      expect(row.withheld, JSON.stringify(bad)).toBe(true);
+      expect(row.rate, JSON.stringify(bad)).toBeNull();
+      expect(row.sourceTimestamp, JSON.stringify(bad)).toBeNull();
+      // One bad value is withheld; the other three rows are still used.
+      expect(decoded.values[0]!.rate).not.toBeNull();
+    }
+  });
+});
