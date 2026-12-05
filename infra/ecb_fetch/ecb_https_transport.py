@@ -102,9 +102,23 @@ class EcbHttpsTransport:
             raise ClientFailure(f"proxy_unreachable:{exc.__class__.__name__}") from None
         sock.settimeout(CONNECT_TIMEOUT_S)
         request = f"CONNECT {self.host}:443 HTTP/1.1\r\nHost: {self.host}:443\r\n\r\n"
+        # Read to the end of the proxy's reply, not one `recv`. A status line
+        # split across two segments would otherwise read as a refusal, and a
+        # refusal here is classified PERMANENT — a transient read would retire
+        # the source.
+        answer = b""
         try:
             sock.sendall(request.encode("ascii"))
-            answer = sock.recv(4096)
+            while b"\r\n\r\n" not in answer:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                answer += chunk
+                if len(answer) > 8192:
+                    sock.close()
+                    raise ClientFailure("proxy_reply_too_large", transient=False) from None
+        except ClientFailure:
+            raise
         except OSError as exc:
             sock.close()
             raise ClientFailure(f"proxy_handshake_failed:{exc.__class__.__name__}") from None

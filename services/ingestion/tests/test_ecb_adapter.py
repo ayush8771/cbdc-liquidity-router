@@ -8,6 +8,7 @@ any provider contact.
 """
 from __future__ import annotations
 
+import json
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -22,8 +23,10 @@ from cbdc_ingestion.adapters.ecb_fx import (
     DEFERRED_CLOSING_DAY,
     DEFERRED_DAILY_CEILING,
     DEFERRED_NOT_DUE,
+    DEFERRED_RETRY_CEILING,
     DEFERRED_SUSPENDED,
     MAX_REQUESTS_PER_DAY,
+    MAX_RETRIES_PER_PUBLICATION,
     SERIES_KEY,
     SERIES_PATH,
     CalendarUnknown,
@@ -37,7 +40,12 @@ from cbdc_ingestion.adapters.ecb_fx import (
 from cbdc_ingestion.adapters.faults import AdapterFault, FaultClass
 from cbdc_ingestion.clock import ManualClock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "infra" / "testing"))
+INFRA = Path(__file__).resolve().parents[3] / "infra"
+sys.path.insert(0, str(INFRA / "testing"))
+# The ceiling ledger is outside the package on purpose: the package writes no
+# file (test_boundary.py). It is injected, like the transport.
+sys.path.insert(0, str(INFRA / "ecb_fetch"))
+from ceiling_ledger import CeilingLedger, LedgerUnreadable  # noqa: E402
 from fake_ecb import ClientFailure, FakeEcb, FakeResponse, clean_csv  # noqa: E402
 
 CALENDAR = TargetCalendar.load()
@@ -57,9 +65,11 @@ class _Sink:
         getattr(self, channel).append(item)
 
 
-def make(steps, *, at: str = "2026-12-03T17:00:00", calendar: TargetCalendar = CALENDAR):
+def make(steps, *, at: str = "2026-12-03T17:00:00", calendar: TargetCalendar = CALENDAR,
+         ledger=None):
     """An started adapter on a manual clock at `at` (UTC), with `steps` scripted."""
-    adapter = EcbFxAdapter(transport=FakeEcb(steps=list(steps)), calendar=calendar)
+    adapter = EcbFxAdapter(transport=FakeEcb(steps=list(steps)), calendar=calendar,
+                           ledger=ledger)
     context = AdapterContext(source_id=adapter.source_id, clock=ManualClock(ms(at)),
                              sink=_Sink(), cancellation=CancellationSignal(),
                              metrics=NullMetrics())
@@ -262,6 +272,120 @@ def test_the_daily_request_ceiling_is_enforced_against_a_counter():
         if adapter.state == "failed_permanent":
             break
     assert adapter.transport_calls <= MAX_REQUESTS_PER_DAY, adapter.transport_calls
+
+
+def test_the_retry_ceiling_admits_the_initial_attempt_and_three_retries():
+    """D-G3-7's "<= 3 retries", pinned, because nothing pinned it before.
+
+    `retries_this_publication` counts **failed attempts**, so the guard's `>`
+    admits the initial attempt plus `MAX_RETRIES_PER_PUBLICATION` retries and
+    refuses the next. A `>=` here would silently cut the allowance to two
+    retries; this test is what would catch that.
+    """
+    adapter, context = make([ClientFailure("connect_timeout")])
+    for _ in range(40):
+        context.clock.advance_ms(600_000)
+        adapter.produce()
+        if adapter.state == "failed_permanent":
+            break
+        if adapter.deferrals[DEFERRED_RETRY_CEILING] > 0:
+            break
+    assert adapter.transport_calls == 1 + MAX_RETRIES_PER_PUBLICATION
+    assert adapter.retries_this_publication == 1 + MAX_RETRIES_PER_PUBLICATION
+    assert adapter.deferrals[DEFERRED_RETRY_CEILING] >= 1
+    assert adapter.transport_calls <= MAX_REQUESTS_PER_DAY, "the daily ceiling still bounds it"
+
+
+# ------------------------------------------- the ceiling survives a restart (D-G3-7)
+def test_without_a_ledger_the_counters_are_process_state():
+    """The documented default, stated so the ledger's purpose is unambiguous."""
+    first, _ = make(serving())
+    assert len(first.produce()) == 1
+    second, _ = make(serving())
+    assert second.fetched_publications == set()
+    assert second.requests_today == 0
+
+
+def test_a_ledger_stops_a_restart_buying_a_second_fetch(tmp_path):
+    """The restart bypass: the counters were process state, so a crash loop
+    re-fetched the same publication once per restart and reset the daily budget
+    with it. No provider request is made here — the transport is the injector."""
+    path = tmp_path / "ledger.json"
+    first, _ = make(serving(), ledger=CeilingLedger(path))
+    assert len(first.produce()) == 1
+    assert first.transport_calls == 1
+
+    restarted, context = make(serving(), ledger=CeilingLedger(path))
+    assert restarted.fetched_publications == {date(2026, 12, 3)}
+    assert restarted.requests_today == 1, "the day's budget is not handed back"
+    assert restarted.produce() == ()
+    assert restarted.transport_calls == 0, "a restart made no request at all"
+    assert restarted.deferrals[DEFERRED_ALREADY_FETCHED] == 1
+    for _ in range(3):
+        context.clock.advance_ms(60_000)
+        assert restarted.produce() == ()
+    assert restarted.transport_calls == 0
+
+
+def test_the_ledger_spends_a_request_before_it_is_made(tmp_path):
+    """Written BEFORE the request, so a crash mid-request still spends it: the
+    alternative hands a free attempt back on every crash."""
+    path = tmp_path / "ledger.json"
+
+    def crash(path_, publication):
+        raise RuntimeError("the process died mid-request")
+
+    adapter, _ = make([crash], ledger=CeilingLedger(path))
+    assert adapter.produce() == ()
+    assert adapter.last_fault is not None
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    assert stored["requests_today"] == 1
+    assert stored["fetched"] == [], "a crashed request fetched nothing"
+
+
+def test_the_ceilings_hold_across_restarts(tmp_path):
+    """A crash loop gets the publication's whole budget once, not once per start.
+
+    The **retry** ceiling binds first here — four attempts, not six requests —
+    because `retries_this_publication` is persisted too. That counter was the
+    other half of the bypass: resetting it on each start gave a crash loop four
+    fresh attempts every time, and the daily ceiling was the only thing left
+    holding."""
+    path = tmp_path / "ledger.json"
+    calls = 0
+    for _ in range(MAX_REQUESTS_PER_DAY + 4):
+        adapter, _ = make([ClientFailure("connect_timeout")], ledger=CeilingLedger(path))
+        adapter.produce()
+        calls += adapter.transport_calls
+    assert calls == 1 + MAX_RETRIES_PER_PUBLICATION, calls
+    assert calls < MAX_REQUESTS_PER_DAY, "the retry ceiling binds before the daily one"
+    final = json.loads(path.read_text(encoding="utf-8"))
+    assert final["requests_today"] == 1 + MAX_RETRIES_PER_PUBLICATION
+    assert final["retries_this_publication"] == 1 + MAX_RETRIES_PER_PUBLICATION
+    assert final["request_day"] == "2026-12-03"
+
+
+@pytest.mark.parametrize("content", [
+    "{ not json",
+    '{"requests_today": -1}',
+    '{"requests_today": 1.5}',
+    '{"fetched": ["not-a-date"]}',
+    '{"request_day": "neither"}',
+    '["a list"]',
+])
+def test_an_unreadable_ledger_refuses_rather_than_resetting_the_counters(tmp_path, content):
+    """Starting from zero on a bad read is the very bypass the ledger closes:
+    it would hand back a full day's budget on every failed read."""
+    path = tmp_path / "ledger.json"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(LedgerUnreadable):
+        EcbFxAdapter(calendar=CALENDAR, ledger=CeilingLedger(path))
+
+
+def test_a_missing_ledger_is_a_first_run_not_a_failure(tmp_path):
+    adapter = EcbFxAdapter(calendar=CALENDAR, ledger=CeilingLedger(tmp_path / "nested" / "ledger.json"))
+    assert adapter.fetched_publications == set()
+    assert adapter.requests_today == 0
 
 
 def test_the_counter_resets_on_a_new_day_but_the_publication_does_not():

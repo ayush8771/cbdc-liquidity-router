@@ -309,6 +309,7 @@ class EcbFxAdapter(Adapter):
                  calendar: Optional[TargetCalendar] = None,
                  plausibility: Optional[dict] = None,
                  profile: SimulatedTimingProfile = SIMULATION_TIMING,
+                 ledger=None,
                  jitter=None, jitter_seed: int = 0) -> None:
         super().__init__(source_id)
         self.calendar = calendar or TargetCalendar.load()
@@ -327,10 +328,21 @@ class EcbFxAdapter(Adapter):
         self.last_decision = None
         # Ceiling state (D-G3-7). Counters, so a test asserts the ceiling rather
         # than trusting it.
-        self.requests_today = 0
-        self.request_day: Optional[date] = None
-        self.retries_this_publication = 0
-        self.fetched_publications: set = set()
+        #
+        # `ledger` is a **seam**, like the transport, and for the same reason:
+        # this package writes no file (`tests/test_boundary.py`), and the one
+        # exemption is a narrow owner amendment that is not ours to widen. An
+        # injected ledger — `infra/ecb_fetch/ceiling_ledger.py`, outside every
+        # build context — makes the counters durable, so a restart or a crash
+        # loop cannot hand back a spent request, a spent retry or a spent
+        # publication. With none they are process state, which is what every
+        # synthetic path and every test uses.
+        self.ledger = ledger
+        stored = {} if self.ledger is None else self.ledger.load()
+        self.requests_today = stored.get("requests_today", 0)
+        self.request_day: Optional[date] = stored.get("request_day")
+        self.retries_this_publication = stored.get("retries_this_publication", 0)
+        self.fetched_publications: set = set(stored.get("fetched", ()))
         self.transport_calls = 0
         self.suspended_reason: Optional[str] = None
         self.absence = ABSENCE_NONE
@@ -378,6 +390,15 @@ class EcbFxAdapter(Adapter):
         is the store's business, not this adapter's.
         """
         self.suspended_reason = str(reason)
+
+    def _persist(self) -> None:
+        """Writes the ceiling counters, when a ledger is configured."""
+        if self.ledger is None:
+            return
+        self.ledger.save(fetched=self.fetched_publications,
+                         request_day=self.request_day,
+                         requests_today=self.requests_today,
+                         retries_this_publication=self.retries_this_publication)
 
     def _count(self, name: str) -> None:
         self.deferrals[name] = self.deferrals.get(name, 0) + 1
@@ -430,7 +451,9 @@ class EcbFxAdapter(Adapter):
             self.absence = ABSENCE_NONE
 
         # One fetch per publication (D-G3-7), counted against the publication
-        # date and not against wall-clock time, so a restart cannot buy a second.
+        # date and not against wall-clock time. With a ledger configured the set
+        # is durable, so a restart cannot buy a second; without one it is
+        # process state, which is all a synthetic path needs.
         if publication in self.fetched_publications:
             self._count(DEFERRED_ALREADY_FETCHED)
             return ()
@@ -453,6 +476,8 @@ class EcbFxAdapter(Adapter):
 
         self.transport_calls += 1
         self.requests_today += 1
+        # Written BEFORE the request, so a crash mid-request still spends it.
+        self._persist()
         try:
             response = self._transport.fetch(path=SERIES_PATH, publication=publication.isoformat())
         except AdapterFault as fault:
@@ -478,6 +503,7 @@ class EcbFxAdapter(Adapter):
         self.next_attempt_ms = None
         self.retries_this_publication = 0
         self.fetched_publications.add(publication)
+        self._persist()
         return (observation,)
 
     def _on_failure(self, now_ms: int, fault: AdapterFault) -> None:
@@ -497,6 +523,8 @@ class EcbFxAdapter(Adapter):
         # evidence the self-imposed ceiling was wrong, and the source stops.
         if fault.reason in ("rate_limited", "forbidden") or fault.reason.startswith("unexpected_status_4"):
             self.suspend(f"provider_{fault.reason}")
+        # The retry counter is a ceiling too: a restart must not reset it.
+        self._persist()
 
     def _read(self, response, publication: date, now_ms: int) -> NormalizedObservation:
         """The §7.3 judgement, then the value. No partial acceptance."""

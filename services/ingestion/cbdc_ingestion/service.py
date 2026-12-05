@@ -308,16 +308,21 @@ class IngestionService:
         registry = load_registry(self._registry_path, self._allocations_path)
         records = selected_records(registry, self.sources,
                                    allow_real=self._ecb_fx_adapter)
-        # Phase 3.3-L: S3 is not implemented. The binding order is S1 → S2 → S3,
-        # and S2's privilege migration is proposed and **unapplied**, so no code
-        # here may write a `real` row. Selecting the source is a startup
-        # failure, not a silent synthetic substitution.
+        # Phase 3.3-L: the adapter IS implemented (S3) and S2's privilege
+        # migration IS applied, but **no observation path may carry real data**
+        # — 3.3-L exit non-claim N-3. The one authorized real request runs from
+        # `infra/ecb_fetch/run_single_fetch.py` under the A-7 egress Compose
+        # file, outside this service. So `ECB_FX_ADAPTER` selects the record as
+        # far as the registry and refuses here: a startup failure, never a
+        # silent synthetic substitution. Wiring the adapter into this service is
+        # 3.4-L's work and needs 3.4-L's own authorization.
         for record in records:
             if not record.is_synthetic:
                 raise RegistryInvalid(
-                    f"{record.source_id}: the real ECB adapter is not implemented. 3.3-L's S2 "
-                    "privilege migration is proposed and unapplied, and S2 precedes every line "
-                    "of adapter code that can write a real row (authorization §2)")
+                    f"{record.source_id}: no real source runs in this service. The ECB adapter is "
+                    "implemented but is driven only by infra/ecb_fetch/run_single_fetch.py under "
+                    "the A-7 egress confinement; admitting real data to an observation path is "
+                    "outside 3.3-L (exit non-claim N-3) and needs a 3.4-L authorization")
         # The owner's Option B condition, enforced rather than trusted: at most
         # one active generator configuration per `source_id`. Two selected
         # records sharing one is a **startup failure**, not a warning.

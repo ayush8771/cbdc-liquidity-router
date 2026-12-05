@@ -127,10 +127,18 @@ class Proxy:
 
     @staticmethod
     def pump(a: socket.socket, b: socket.socket) -> None:
-        """Copies bytes both ways until either side closes. Reads nothing."""
+        """Copies bytes both ways until either side closes. Reads nothing.
+
+        The sockets carry a **timeout**, they are not put in non-blocking mode:
+        `sendall` on a truly non-blocking socket raises `BlockingIOError` as
+        soon as the send buffer fills, and it may already have written part of
+        the chunk, so the tunnel would silently lose bytes mid-stream on any
+        slow peer. With a timeout, `sendall` loops internally and only a genuine
+        stall ends the tunnel.
+        """
         with selectors.DefaultSelector() as selector:
             for sock in (a, b):
-                sock.setblocking(False)
+                sock.settimeout(IDLE_TIMEOUT_S)
                 selector.register(sock, selectors.EVENT_READ)
             while True:
                 events = selector.select(timeout=IDLE_TIMEOUT_S)

@@ -136,12 +136,15 @@ def test_the_synthetic_source_is_unaffected_by_the_flag():
 
 
 def test_starting_the_service_on_the_real_source_refuses_rather_than_substituting():
-    """S2 precedes S3. Until the migration is applied there is no adapter, and
-    a service asked for one must stop — never quietly run the synthetic one."""
+    """No observation path carries real data (3.3-L exit non-claim N-3).
+
+    The adapter exists and is driven only by the A-7-confined single fetch, so a
+    service asked for the real source must stop — never quietly run the
+    synthetic one, and never admit real data to an observation path."""
     from cbdc_ingestion.service import IngestionService
 
     service = IngestionService(20261125, sources=(SOURCE_ID,), ecb_fx_adapter=True)
-    with pytest.raises(RegistryInvalid, match="not implemented"):
+    with pytest.raises(RegistryInvalid, match="no real source runs in this service"):
         service._start_adapters()
 
 

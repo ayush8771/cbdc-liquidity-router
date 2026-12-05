@@ -51,6 +51,7 @@ from cbdc_ingestion.adapters.ecb_fx import (  # noqa: E402
     SERIES_PATH, SOURCE_ID, EcbFxAdapter, due_publication)
 from cbdc_ingestion.adapters.registry import load_registry  # noqa: E402
 from cbdc_ingestion.clock import SystemClock  # noqa: E402
+from ceiling_ledger import CeilingLedger  # noqa: E402
 from ecb_https_transport import ClientFailure, EcbHttpsTransport  # noqa: E402
 
 EVIDENCE_DIR = Path(os.environ.get("ECB_EVIDENCE_DIR", "/work/evidence"))
@@ -98,9 +99,14 @@ def main() -> int:
         return 2
     print(f"PASS the host and the egress allowlist agree ({host}); proxy={proxy or 'none'}")
 
+    # The D-G3-7 counters live in the evidence volume, which is the only
+    # writable path here, so a re-run of this container cannot spend a second
+    # request for a publication it already fetched. Deleting the ledger is a
+    # deliberate act, not a restart.
     adapter = EcbFxAdapter(
         plausibility={"min": record.plausibility["ranges"]["fx_rate:EUR/USD/mid"]["min"],
                       "max": record.plausibility["ranges"]["fx_rate:EUR/USD/mid"]["max"]},
+        ledger=CeilingLedger(EVIDENCE_DIR / "ecb_ceiling_ledger.json"),
     )
     transport = EcbHttpsTransport(host, allowlist=record.egress_allowlist, proxy=proxy)
     adapter.attach(transport)
