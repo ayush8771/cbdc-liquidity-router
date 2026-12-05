@@ -79,7 +79,12 @@ test.describe("@on the observation panel", () => {
   test("@on the panel shows SIMULATED labels, source, transport and a growing age for every pair", async () => {
     const { page } = session;
     await expect(panel(page)).toBeVisible();
-    await expect(panel(page).getByText("Simulated FX observations").first()).toBeVisible();
+    // Phase 3.3-L S4 (W-1): the panel heading no longer asserts one provenance
+    // for the whole table -- a "Simulated FX observations" title over a table
+    // that may contain a real value is the defect. The per-row labels below are
+    // what state provenance now, and the badge states that they do.
+    await expect(panel(page).getByText("FX observations").first()).toBeVisible();
+    await expect(panel(page).getByText("Per-row provenance")).toBeVisible();
     await expect(panel(page).getByText("Observations are shown for context. They do not affect routing.")).toBeVisible();
     await expect(status(page)).toContainText("Receiving");
     await expect(rows(page)).toHaveCount(4);
@@ -328,7 +333,7 @@ for (const mode of ["off", "preview"] as const) {
       await page.waitForTimeout(3000);
       await expect(panel(page)).toHaveCount(0);
       if (mode === "preview") await expect(page.getByText(PREVIEW_NOTICE)).toBeVisible();
-      await expect(page.getByText("Simulated FX observations")).toHaveCount(0);
+      await expect(page.getByText("FX observations")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Retry now" })).toHaveCount(0);
       expect(requests.rt, "no request to /api/rt").toEqual([]);
       expect(streams.started).toBe(0);
