@@ -1,17 +1,17 @@
-# Phase 3.5-L exit record — PROPOSED
+# Phase 3.5-L exit record — GRANTED
 
-**Status: `[PROPOSED — NOT GRANTED. 3.5-L is NOT reached]`. v1.1, 6 December
-2026.** v1.1 records the two **criticals a findings-only review raised against
+**Status: `[GRANTED — 3.5-L REACHED]`. v1.2, 6 December 2026.** The owner
+granted **X-1 and X-2** on **6 December 2026**, **strictly within this record's
+documented scope and its §5 non-claims and §6 limitations**: the grant covers
+what §1 to §4 evidence and nothing beyond it. v1.2 records that decision and
+changes nothing else. v1.1 records the two **criticals a findings-only review raised against
 v1.0, both now fixed** (§1.1), one of which was that **this record claimed a
 binding Gate 3 condition that was not met**. Branch `feature/phase3-target-b`. Authorized by
 `docs/PHASE3_35L_AUTHORIZATION.md` v1.0; progress and the full test evidence
 are in `docs/PHASE3_35L_PROGRESS.md`. Prepared under **D-26**: **no independent
 human review of this document exists, and D-20 is NOT satisfied.**
 
-**Nothing here is granted.** An exit needs the owner's decision, recorded in
-§8. Until then **3.5-L is in progress**, whatever this record evidences.
-
-**This would be a milestone exit, not a gate.** **Gates 1, 2 and 4 remain
+**This is a milestone exit, not a gate.** **Gates 1, 2 and 4 remain
 CLOSED.** **Gate 3 is APPROVED for exactly one source** — `ecb.fx.reference`,
 EUR/USD, `fx_rate`, `scheduled`, `real` — and **3.5-L widens it by nothing**.
 
@@ -176,8 +176,12 @@ work is deployed. **There is no PR, no `main` merge and no deployment.**
 
 | Ref | Decision | State |
 |---|---|---|
-| **X-1** | **3.5-L is REACHED**, strictly within §1 to §4's evidence and subject to §5's non-claims and §6's limitations L-1 to L-12 | ☐ **not decided** |
-| **X-2** | `infra/compose.observed-test.yaml`, `infra/scripts/observed_dashboard_stack.sh` and `e2e/p3/observedDashboard.spec.ts` are ratified as test-only artefacts of this milestone | ☐ **not decided** |
+| **X-1** | **3.5-L is REACHED**, strictly within §1 to §4's evidence and subject to §5's non-claims and §6's limitations L-1 to L-12 | ☑ **GRANTED, 6 December 2026** |
+| **X-2** | `infra/compose.observed-test.yaml`, `infra/scripts/observed_dashboard_stack.sh` and `e2e/p3/observedDashboard.spec.ts` are ratified as test-only artefacts of this milestone | ☑ **GRANTED, 6 December 2026** |
 
-Until **X-1** is decided by the owner, this record evidences a milestone that
-is **in progress**.
+**What the grant does not carry forward.** It passes no gate: **Gates 1, 2 and
+4 remain CLOSED** and Gate 3 stays approved for the one source and the one
+event type. It authorizes **no further milestone** — 3.6-L is not authorized by
+it — **no deployment**, and no change to the D-24 defaults. `ppoProjected`
+stays **disabled** pending Gate 1, whose **D-19 and D-20 human reviews are
+still outstanding** (`docs/PHASE3_GATE1_REVIEW_HANDOFF.md`).
