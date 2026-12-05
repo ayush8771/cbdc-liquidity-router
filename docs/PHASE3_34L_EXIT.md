@@ -1,14 +1,14 @@
-# Phase 3.4-L exit record — PROPOSED
+# Phase 3.4-L exit record — GRANTED
 
-**Status: `[PROPOSED — awaiting the owner's grant]`. v1.0, 5 December 2026.**
-Branch `feature/phase3-target-b`. Evidence commit **`536c1c4`**.
-Prepared under **D-26**: **no independent human review exists for this
-document, and D-20 is NOT satisfied.**
+**Status: `[GRANTED — 3.4-L REACHED]`. v1.1, 5 December 2026.** The owner
+granted **X-1** on **5 December 2026**, **strictly within this record's
+documented scope and its §7 limitations**: the grant covers what §1 to §6
+evidence and nothing beyond it. Branch `feature/phase3-target-b`. Evidence
+commit **`536c1c4`**. Prepared under **D-26**: **no independent human review
+exists for this document, and D-20 is NOT satisfied.**
 
-**Nothing here grants anything.** 3.4-L is **not** reached until the owner
-records the grant in §8. If granted, it would be a **milestone exit, not a
-gate**: **Gates 1, 2 and 4 stay CLOSED**, and Gate 3 stays approved for the one
-source.
+**This is a milestone exit, not a gate.** **Gates 1, 2 and 4 remain CLOSED**,
+and Gate 3 remains approved for the one source.
 
 **What 3.4-L delivers:** the real observation captured in 3.3-L is **stored,
 replayed and distributed** inside the private environment, on a connection that
@@ -154,9 +154,9 @@ milestone.
 
 | # | To be granted | Owner decision |
 |---|---|---|
-| **X-1** | **Phase 3.4-L exit REACHED**, on §1 to §6's evidence and subject to §7's limitations | ☐ **not granted** |
+| **X-1** | **Phase 3.4-L exit REACHED**, on §1 to §6's evidence and subject to §7's limitations | ☑ **GRANTED** 5 December 2026 |
 
-**What a grant would not extend to:** it is **not** a gate. **Gates 1, 2 and 4
+**What the grant does not extend to:** it is **not** a gate. **Gates 1, 2 and 4
 stay CLOSED**; Gate 3 stays approved for this **one** source; the **D-24
 defaults are unchanged** — the generator and `GET /v1/latest` are still the
 service default, and `OBSERVED_INGEST`, `ECB_FX_ADAPTER`, `OBSERVATIONS_HANDOFF`,
