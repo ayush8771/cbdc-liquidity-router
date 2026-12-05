@@ -242,6 +242,45 @@ def parse_record(raw: dict) -> SourceRecord:
              f"transport {transport!r} is not authorized in Phase 3.3-A; only "
              f"{AUTHORIZED_TRANSPORTS} is (authorization §8 items 1 and 2)")
 
+    # Phase 3.3-L §3 A-7 and §6 T-4/T-5, and the §10 endpoint correction: a real
+    # source's outbound reach is checkable from the record alone, before any
+    # client exists. Each assertion is raised separately, like the synthetic set.
+    if provenance_class == "real":
+        endpoint = raw["endpoint"]
+        allowlist = raw["egress_allowlist"]
+        _require(isinstance(endpoint, str) and endpoint.startswith("https://"), source_id,
+                 "a real source needs an https:// endpoint (AD-4 §2)")
+        _require(isinstance(endpoint, str) and not any(c in endpoint for c in "@?#"), source_id,
+                 "a real source's endpoint carries no credential, query or fragment (AD-4 §2)")
+        host = endpoint[len("https://"):].split("/")[0]
+        _require(isinstance(allowlist, list) and len(allowlist) == 1, source_id,
+                 "a real source's egress_allowlist names exactly one host in this scope "
+                 "(3.3-L §3 A-7): a wider list weakens T-5")
+        _require(isinstance(allowlist, list) and allowlist[:1] == [host], source_id,
+                 "the endpoint host must be the single egress_allowlist entry (3.3-L §3 A-7, §10)")
+        _require(raw["credential_ref"] is None, source_id,
+                 "no credential is authorized for a real source in 3.3-L: the ECB interface is "
+                 "keyless (Gate 3 V-7), so a credential_ref would resolve to nothing")
+        _require(isinstance(raw["schedule"], str) and bool(raw["schedule"]), source_id,
+                 "a scheduled source needs a schedule (3.3-L §3 A-2)")
+        _require(isinstance(raw["provider_id"], str) and bool(raw["provider_id"]), source_id,
+                 "a real source names its provider_id")
+        # A-3: the `retrieved_at` fallback is forbidden for this source, so the
+        # record may not declare a date-only basis.
+        _require(raw["timestamp_basis"] == "published", source_id,
+                 "a real source in 3.3-L emits a published timestamp; 'none' would fall back to "
+                 "retrieved_at, which D-G3-10 forbids (3.3-L §3 A-3)")
+        _require(isinstance(raw["rate_limits"], dict)
+                 and isinstance(raw["rate_limits"].get("self_imposed_ceiling"), str)
+                 and bool(raw["rate_limits"]["self_imposed_ceiling"]), source_id,
+                 "a real source records its self-imposed fetch ceiling (D-G3-7)")
+        _require(isinstance(raw["freshness_profile"], dict)
+                 and raw["freshness_profile"].get("live_max_age_ms") is None, source_id,
+                 "an ECB reference rate is NEVER live: live_max_age_ms must be null (D-4, W-2)")
+        _require(isinstance(raw["redistribution"], dict)
+                 and raw["redistribution"].get("permitted") is False, source_id,
+                 "redistribution is not permitted for this source (L-C4)")
+
     event_types = raw["event_types"]
     _require(isinstance(event_types, list) and bool(event_types), source_id,
              "event_types must be a non-empty list")
@@ -502,6 +541,10 @@ def check_allocations(records: Sequence[SourceRecord],
     for record in records:
         if not record.startable:
             continue
+        # A seed allocation is a **synthetic generator** safeguard (AD-12 §3.1):
+        # a real source has no seed, so requiring one would refuse it at startup.
+        if not record.is_synthetic:
+            continue
         entries = by_source.get(record.source_id, [])
         if not entries:
             raise RegistryInvalid(
@@ -601,7 +644,8 @@ def check_description(record: SourceRecord, description: AdapterDescription) -> 
                  "field for")
 
 
-def selected_records(registry: Registry, source_ids: Iterable[str] = ()) -> tuple:
+def selected_records(registry: Registry, source_ids: Iterable[str] = (),
+                     allow_real: bool = False) -> tuple:
     """The active records a caller selects, validated for startability.
 
     **An empty selection is the default and selects nothing**, which is what
@@ -618,5 +662,11 @@ def selected_records(registry: Registry, source_ids: Iterable[str] = ()) -> tupl
         _require(record.startable, source_id,
                  f"the record's status is {record.status!r}, not 'active': the adapter does not "
                  "start (AD-5 §2.4)")
+        # Phase 3.3-L §1: the real source is inert unless `ECB_FX_ADAPTER` is
+        # on. **Fail closed** — the default refuses, so only a caller that has
+        # read the flag can select it.
+        _require(record.is_synthetic or allow_real, source_id,
+                 "a real source is selected only with ECB_FX_ADAPTER on (3.3-L §1); it is off "
+                 "by default and the record is inert")
         chosen.append(record)
     return tuple(chosen)

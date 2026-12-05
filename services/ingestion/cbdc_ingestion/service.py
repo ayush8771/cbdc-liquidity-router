@@ -88,7 +88,8 @@ class IngestionService:
                  registry_path=None, allocations_path=None,
                  spool_dir: str = "",
                  pair_interval_ms: Optional[int] = None,
-                 max_catchup: int = 1) -> None:
+                 max_catchup: int = 1,
+                 ecb_fx_adapter: bool = False) -> None:
         self.clock: Clock = clock or SystemClock()
         self.instance_id = str(uuid.uuid4())
         self.store = LatestStore()
@@ -105,6 +106,9 @@ class IngestionService:
         # the registry is never read: the D-24 path is exactly as it was.
         self.sources = tuple(sources)
         self._registry_path = registry_path
+        # Phase 3.3-L §1: False keeps the real ECB record inert, and False is
+        # the default here as well as in the environment.
+        self._ecb_fx_adapter = bool(ecb_fx_adapter)
         self._allocations_path = allocations_path
         self._adapters: list = []
         self._pipelines: list = []
@@ -302,7 +306,18 @@ class IngestionService:
         from .sink import ServiceSink
 
         registry = load_registry(self._registry_path, self._allocations_path)
-        records = selected_records(registry, self.sources)
+        records = selected_records(registry, self.sources,
+                                   allow_real=self._ecb_fx_adapter)
+        # Phase 3.3-L: S3 is not implemented. The binding order is S1 → S2 → S3,
+        # and S2's privilege migration is proposed and **unapplied**, so no code
+        # here may write a `real` row. Selecting the source is a startup
+        # failure, not a silent synthetic substitution.
+        for record in records:
+            if not record.is_synthetic:
+                raise RegistryInvalid(
+                    f"{record.source_id}: the real ECB adapter is not implemented. 3.3-L's S2 "
+                    "privilege migration is proposed and unapplied, and S2 precedes every line "
+                    "of adapter code that can write a real row (authorization §2)")
         # The owner's Option B condition, enforced rather than trusted: at most
         # one active generator configuration per `source_id`. Two selected
         # records sharing one is a **startup failure**, not a warning.

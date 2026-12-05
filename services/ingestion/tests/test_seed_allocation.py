@@ -69,6 +69,11 @@ def test_the_shipped_registry_and_allocations_load_cleanly():
     registry = load_registry()
     assert registry.allocations
     for record in registry.active_records():
+        if not record.is_synthetic:
+            # A seed allocation is a synthetic-generator safeguard (AD-12 §3.1):
+            # a real source has no seed to allocate.
+            assert registry.allocation_for(record.source_id) is None
+            continue
         assert registry.allocation_for(record.source_id) is not None, (
             f"{record.source_id} is registry-selected and needs a recorded allocation")
 

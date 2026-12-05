@@ -55,8 +55,12 @@ def _express_profile() -> dict[str, int | None]:
     return profile
 
 
-def _synthetic_records() -> list[dict]:
+def _all_records() -> list[dict]:
     return json.loads(_RECORDS.read_text(encoding="utf-8"))["sources"]
+
+
+def _synthetic_records() -> list[dict]:
+    return [r for r in _all_records() if r["provenance_class"] == "synthetic"]
 
 
 @pytest.mark.parametrize("record", _synthetic_records(), ids=lambda r: r["source_id"])
@@ -65,6 +69,20 @@ def test_the_shipped_record_and_express_agree_on_the_freshness_thresholds(record
         "the registry record and Express's PROFILE have drifted; the adapter path's "
         "stale and unavailable behaviour would no longer match its shipped record"
     )
+
+
+def test_express_holds_no_profile_for_the_real_ecb_source_yet():
+    """A recorded 3.3-L gap, not an accident.
+
+    Express's `PROFILE` is a **single** frozen object, written for the synthetic
+    panel. The ECB record carries its own, much longer thresholds, and nothing
+    in the backend reads them yet: that is S4's work, and until it is done no
+    ECB value may be displayed. Asserted so the two cannot be assumed aligned.
+    """
+    ecb = [r for r in _all_records() if r["source_id"] == "ecb.fx.reference"]
+    assert ecb, "the ECB record must ship"
+    assert ecb[0]["freshness_profile"] != _express_profile()
+    assert ecb[0]["freshness_profile"]["live_max_age_ms"] is None, "never Live (D-4)"
 
 
 def test_the_parse_is_not_passing_vacuously():

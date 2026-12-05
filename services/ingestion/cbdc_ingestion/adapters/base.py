@@ -61,7 +61,10 @@ ALLOWED_TRANSITIONS = {
 # the others are listed so a registry mismatch is a startup failure rather than
 # an unrecognized string, and no code path in this scope can select one.
 TRANSPORTS = ("websocket", "poll", "scheduled", "manual", "synthetic")
-AUTHORIZED_TRANSPORTS = ("synthetic",)
+# `scheduled` is authorized by the Phase 3.3-L grant of 5 December 2026 (G-1, G-2),
+# for the single Gate 3-approved `ecb.fx.reference` record. `websocket`, `poll` and
+# `manual` stay unauthorized.
+AUTHORIZED_TRANSPORTS = ("synthetic", "scheduled")
 
 # The AD-4 §5 bases. A synthetic generator is its own provider, so it observes.
 TIMESTAMP_BASES = ("observed", "published", "none")

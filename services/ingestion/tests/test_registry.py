@@ -45,9 +45,12 @@ def a_record() -> dict:
 def test_the_shipped_registry_loads_cleanly():
     registry = load_registry()
     assert registry.records, "the shipped registry must hold at least one record"
-    for record in registry.records:
-        assert record.provenance_class == "synthetic", (
-            "Phase 3.3-A ships synthetic records only (authorization §8 item 1)")
+    real = [r for r in registry.records if r.provenance_class != "synthetic"]
+    assert [r.source_id for r in real] == ["ecb.fx.reference"], (
+        "the shipped registry holds the synthetic records plus exactly one real record, the "
+        "Gate 3-approved ECB source (3.3-L §1); anything else needs its own gate decision")
+    assert real[0].gate3_decision_ref["status"] == "active"
+    assert real[0].egress_allowlist == ("data-api.ecb.europa.eu",)
 
 
 def test_the_positive_control_starts_cleanly():

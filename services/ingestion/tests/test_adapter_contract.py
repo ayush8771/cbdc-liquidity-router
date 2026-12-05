@@ -55,8 +55,16 @@ def test_describe_is_static_and_well_formed(adapter: Adapter):
 
 
 def test_every_adapter_in_this_scope_is_synthetic_only(adapter: Adapter):
-    """Authorization §8 items 1 and 2: no real provider, no outbound network."""
-    assert tuple(adapter.describe().transports) == AUTHORIZED_TRANSPORTS
+    """Authorization §8 items 1 and 2: no real provider, no outbound network.
+
+    **Phase 3.3-L widened `AUTHORIZED_TRANSPORTS` to `scheduled`** for the one
+    Gate 3-approved ECB record, so equality with that tuple would now pass for a
+    networked adapter. The assertion is therefore split: these adapters are
+    `synthetic` and nothing else, and whatever they declare stays inside the
+    authorized set.
+    """
+    assert tuple(adapter.describe().transports) == ("synthetic",)
+    assert set(adapter.describe().transports) <= set(AUTHORIZED_TRANSPORTS)
 
 
 def test_describe_does_not_depend_on_having_started(adapter: Adapter):

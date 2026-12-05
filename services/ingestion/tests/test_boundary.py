@@ -113,8 +113,15 @@ def test_the_package_imports_nothing_from_phase_1_or_inference_at_runtime():
 
 
 # Plain substrings: none of these has an innocent reading in this component.
-SUSPICIOUS = ("https://", "http://localhost", "api_key", "apikey", "secret", "password",
-              "bearer")
+SUSPICIOUS = ("http://localhost", "api_key", "apikey", "secret", "password", "bearer")
+
+# A provider URL is forbidden; **the bare scheme is not**. Phase 3.3-L's registry
+# validator checks that a real source's endpoint is `https://`-schemed and splits
+# its host out of the string, so the literal appears in code with no host after
+# it. The pattern therefore requires a host character, which still catches any
+# real URL — the thing the control exists to stop. The one authorized host lives
+# in `registry/sources.json`, which is configuration under review, not code.
+URL_PATTERN = re.compile(r"https?://[\w\-]", re.IGNORECASE)
 
 # `Authorization` needs a pattern rather than a substring. The **HTTP header** is
 # forbidden; the English word is not, and `registry.py` legitimately cites "the
@@ -141,6 +148,7 @@ def test_no_source_names_an_external_host_or_a_credential():
         code = code_only(path)
         for needle in SUSPICIOUS:
             assert needle not in code.lower(), f"{path.name} mentions {needle!r}"
+        assert URL_PATTERN.search(code) is None, f"{path.name} names a provider URL"
         assert HEADER_PATTERN.search(code) is None, f"{path.name} names the Authorization header"
         assert TOKEN_PATTERN.search(code) is None, f"{path.name} names a token value"
 
@@ -149,6 +157,9 @@ def test_the_host_and_token_patterns_actually_match_what_they_claim():
     """The two patterns are narrower than a substring search, so they are tested
     against both a breach and the innocent text they must not flag. Without this
     a typo in either pattern would make the control above silently vacuous."""
+    assert URL_PATTERN.search("endpoint = 'https://data-api.example.invalid'")
+    assert URL_PATTERN.search("http://10.0.0.1/fx")
+    assert URL_PATTERN.search("""endpoint.startswith("https://")""") is None
     assert HEADER_PATTERN.search("headers = {'Authorization': 'x'}")
     assert HEADER_PATTERN.search("raw = 'Authorization: Bearer x'")
     assert HEADER_PATTERN.search("the Phase 3.3-A authorization §8 items 1 and 2") is None
