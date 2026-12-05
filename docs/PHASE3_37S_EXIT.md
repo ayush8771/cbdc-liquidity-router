@@ -1,20 +1,32 @@
-# Phase 3.7-S — synthetic exit record (**PROPOSED**)
+# Phase 3.7-S — synthetic exit record
 
-**Status: PROPOSED v1.0, 5 December 2026. 3.7-S is NOT reached: this document asks the owner to
-grant the exit, and nothing here grants it.** Branch `feature/phase3-target-b`, implementation
-commit **`e6582bd`**. The authorization is `docs/PHASE3_37S_AUTHORIZATION.md` **v1.1 (GRANTED)**,
-whose §7.1 records owner decisions **Q-1 to Q-9**; the working record of how the figures were
-obtained, including every correction along the way, is `docs/PHASE3_37S_PROGRESS.md`.
+**Status: v1.1, 5 December 2026. 3.7-S is REACHED**, by the project owner's **conditional approval
+of 5 December 2026**, granted under **D-26** (no independent human review) and subject to four
+conditions, each of which is discharged in this version:
 
-**If granted, it is a milestone exit, not a gate.** **All four capability gates stay CLOSED.**
-Operation is **synthetic-only** in the private development environment (**D-16**, **D-17**):
-*streaming pipeline exercised with synthetic events only; no live source integrated*. The **D-24
-defaults are unchanged** — the generator and `GET /v1/latest` are still the service default, and
-every flag this milestone touches is **off in a default build**: `OBSERVABILITY`,
-`CBDC_INGESTION_LOAD_MODE` (at the approved 2 events/s), `OBSERVATIONS_HANDOFF`, `CONTEXT_CLAIMS`,
-`OBSERVATIONS_ROUTE_STATUS`, `REVIEW_QUEUE`, with `VITE_T6_PROBE` harness-only, `ppoProjected`
-**disabled** and the OpenAPI files **DRAFT**. **No PR, no `main` merge, no deployment.**
-**S6 (TLS and HSTS) is NOT implemented**: **Q-3** deferred it to 3.7-L behind **Gate 4**.
+1. **N-3's measured 99.01 events/s is reconciled against the 100/s requirement from the recorded
+   timing evidence**, in **§1.1.1**, without relabelling anything. **It is not a failed threshold
+   — and the burst rate is not claimed as a measured 100.00 events/s either.**
+2. **A-2's five unexercised alerts are explicit synthetic-exit limitations, not passes** (§1.5,
+   **L-A2**).
+3. **P-12 and AD11-D5 stay unresolved limitations** (§4).
+4. **The Gate 4 claim is corrected**: Gate 4 governs **exposure beyond the private development
+   environment** (**D-6**, **D-16**) — it does not govern every private live milestone (§5).
+
+Branch `feature/phase3-target-b`, implementation commit **`e6582bd`**. The authorization is
+`docs/PHASE3_37S_AUTHORIZATION.md` **v1.1 (GRANTED)**, whose §7.1 records owner decisions **Q-1 to
+Q-9**; the working record of how every figure was obtained, including each correction along the
+way, is `docs/PHASE3_37S_PROGRESS.md`.
+
+**This is a milestone exit, not a gate.** **All four capability gates stay CLOSED.** Operation is
+**synthetic-only** in the private development environment (**D-16**, **D-17**): *streaming pipeline
+exercised with synthetic events only; no live source integrated*. The **D-24 defaults are
+unchanged** — the generator and `GET /v1/latest` are still the service default, and every flag this
+milestone touches is **off in a default build**: `OBSERVABILITY`, `CBDC_INGESTION_LOAD_MODE` (at the
+approved 2 events/s), `OBSERVATIONS_HANDOFF`, `CONTEXT_CLAIMS`, `OBSERVATIONS_ROUTE_STATUS`,
+`REVIEW_QUEUE`, with `VITE_T6_PROBE` harness-only, `ppoProjected` **disabled** and the OpenAPI files
+**DRAFT**. **No PR, no `main` merge, no deployment.** **S6 (TLS and HSTS) is NOT implemented**:
+**Q-3** deferred it to 3.7-L.
 
 ---
 
@@ -41,6 +53,49 @@ on a **GitHub-hosted `ubuntu-latest` runner**. All three jobs — `load`, `t6-un
 | **N-3** §3.1 **T1 → T6**, burst | p50 **27.4 ms**, p95 **48.0 ms**, max **49.6 ms**, over **96** samples | 1000 ms | **MET** |
 | **N-13**, **N-14** | `observation_unaccounted_total` **0**, `stream_newest_dropped_total` **0**, in both windows | zero | **MET** |
 | Assertions | **13 of 13** sustained, **14 of 14** burst | — | — |
+
+#### 1.1.1 N-3's burst rate, reconciled — 99.01 events/s against a 100 events/s envelope
+
+**The owner's first condition. Stated exactly, with nothing relabelled.**
+
+| Recorded quantity | Value | Source |
+|---|---|---|
+| Configured load rate | **100.0 events/s** | `configured_rate_per_s` in `report-peak-a.json` |
+| Generator schedule | 4 pairs at a **40 ms** pair interval = **100 events/s by construction** | `settings.LOAD_MODES["peak_a"] = 40` |
+| Events emitted in the window | **1 000** | the spool frontier, `position + lag`, differenced across the window |
+| The schedule's own 10 s count | **1 000** = 100 events/s × 10 s | arithmetic |
+| Measurement window | **10.1 s** | `window_s` |
+| Measured rate | **1 000 ÷ 10.1 = 99.01 events/s** | the reported figure |
+| Lost anywhere | **none**: lag **0**, position gaps **0**, refused pages **0**, refused events **0**, conflicts **0**, duplicates **0**, accepted **2 600** = received **2 600** over 26 pages and 26 acknowledgements | the same report's `handoff` block |
+
+**What this is.** The producer emitted the authorized schedule's **exact 10 s event count**, and
+nothing was dropped, skipped, refused or lost between producer and consumer. The 99.01 figure is
+**1 000 events divided by a window 0.1 s longer than the burst** — a **0.99% division artifact of
+the sampling boundary**, not a shortfall in events produced. The same driver on a different host
+produced **103.77 events/s** (1 100 events over an 11 s window) and, before the producer fix,
+**97.09**; the three figures bracket 100 because each divides an exact schedule count by its own
+window, which is the behaviour of the measurement, not of the producer.
+
+**What this is NOT, and must not be read as.** It is **not** a measured 100.00 events/s, and this
+record does not claim one. **It is also not a failed threshold**: the thing **N-3 asserts** is that
+**§3.1's budgets hold during a 100 events/s, 10 s burst and that the system recovers within 10 s of
+its end**. The rate is the **load condition**, applied at the configured 100.0 events/s; the
+asserted budgets held with large margin — **arrival p95 43.5 ms** of 1 000 ms, **T1 → T6 p95
+48.0 ms** of 1 000 ms, **recovery 1.77 s** of 10 s, **both defect counters zero**.
+
+**The tolerance is disclosed rather than relied upon.** `e2e/p3_load.py`'s producer-rate check
+passes at **`rate >= 0.85 * target`**, a deliberate 15% band, so that a real capacity shortfall is
+reported as a failure instead of being smoothed — which is exactly how the earlier **77 events/s**
+shortfall was caught. **99.01 is within 1% of the envelope and would not have needed that band**,
+and the reconciliation above rests on the event count, not on the band.
+
+**One labelling defect is recorded rather than fixed here, because this approval is docs-only.**
+The check prints `producer reached 100.0 events/s` — the **target** — with the measured rate only
+in its detail text. A reader could mistake the label for a measurement of 100/s. The label should
+state the measured rate and its relation to the target. Recorded as **L-N3** in §4, to be corrected
+in the next code change to that driver; **no figure in this record depends on the label**.
+
+**Verdict: N-3 is genuinely satisfied.**
 
 The burst's T1 → T6 is the figure that **failed** before this milestone's performance work —
 p95 2501 ms locally, 1226.5 ms and 1297.5 ms on the earlier recorded runs — and the fix was a
@@ -142,11 +197,14 @@ scenarios.
 | **S-2**, **S-3**, **B-1** | need the **adapter path**, which is off in 3.7-S (progress §1.2) |
 
 Each was asserted **silent** in every phase, so their absence is a checked property rather than
-missing evidence. **Window coverage is also partial by construction**: Q-1's 15 minutes, F-1's
+missing evidence. **The owner's second condition: these five are explicit limitations of this
+synthetic exit, recorded as L-A2 in §4, and are NOT passes.** Five of the thirteen §7.3 rules have
+therefore never fired anywhere but in unit tests, so a real misconfiguration on those paths is
+**unproven**. **Window coverage is also partial by construction**: Q-1's 15 minutes, F-1's
 24 hours and L-1/L-2's 5 minutes cannot be covered by a test, so for those the **condition** is
 asserted live and the **window semantics** stay where they are already covered, in
-`metricsAlerts.test.ts`. **A-2 is therefore MET for the eight rules that can move and NOT
-demonstrated for the five that cannot.**
+`metricsAlerts.test.ts`. **A-2 is therefore MET for the eight rules that can move, and the five that cannot are carried as
+limitation L-A2 — not as passes.**
 
 ### 1.6 A-10 — every feature on at once, and the privilege gap it exposed
 
@@ -237,20 +295,22 @@ that matter most to a reader of this record:
 |---|---|
 | **P-12** | **There is no drain headroom at the authorized burst rate.** The handoff drains ≤ 100 events per pass at one pass per second against §6.2's 100 events/s, so the spool backlog grows throughout a burst and would reach the 12 000-entry bound after roughly two minutes, refusing appends as **S-2** pre-acceptance loss. §6.2's burst is "up to 10 s" and nothing authorized comes near it; **neither constant was changed**. A longer burst, or `peak_b`, needs this addressed first |
 | **AD11-D5** | **Provenance isolation by privilege is still NOT implemented, and the new grants do not close it.** Synthetic and observed data stay apart **by query and a CHECK constraint, not by privilege**, exactly as 3.4-S **L-5** and 3.6-S **L-2** record. `cbdc_app` now has the same access to a synthetic row as it would to an observed one. **Real observed data must not be admitted on this path** |
-| **A-2 gap** | **Five of the thirteen alerts cannot be driven here** (§1.5), and three windows cannot be covered by any test. Recorded as limitations, **not** as passes |
+| **L-A2** | **Five of the thirteen §7.3 alerts were never exercised**: **Q-1** (needs an envelope whose own `validation.status` is quarantined, which no fx scenario emits — a wrong hash is counted `rejected`), **Q-2** (needs an event-id conflict the fake provider cannot produce), and **S-2**, **S-3**, **B-1** (need the adapter path, which is off). Each was asserted **silent**, which is not the same as having fired. They are **explicit limitations of this synthetic exit, not passes** — a real misconfiguration on those paths is unproven. Three windows — Q-1's 15 minutes, F-1's 24 hours, L-1/L-2's 5 minutes — also cannot be covered by any test, so for those the **condition** is asserted live and the **window semantics** rest on `metricsAlerts.test.ts` |
+| **L-N3** | **A labelling defect in `e2e/p3_load.py`**: the producer-rate check prints `producer reached <target> events/s` and puts the measured rate only in its detail, so the label could be misread as a measurement of the target. The check also passes within a deliberate **15%** band. §1.1.1's reconciliation rests on the **event count**, not on the label or the band, and **no figure in this record depends on either**. To be corrected in the next code change to that driver; this approval is docs-only |
 | **P-9** | The burst's end is a **producer re-creation**, not an in-process rate change, so the 1.77 s recovery includes the producer's own restart |
 | **P-1** | The load mode lives in the ingestion service, not in test-only tooling — the owner-approved narrow placement exception, **off by default** |
 | **P-2** | **R-4 does not move a clock**; late events are injected instead |
 | **P-3** | `observation_breaker_state` and AD-2's buffer metrics are **declared and never set** |
-| **P-4** | The metrics surface has **no authentication**; it is container-loopback only and publishing it would be **Gate 4** |
+| **P-4** | The metrics surface has **no authentication**; it is container-loopback only, and **publishing it beyond the private environment is a Gate 4 matter** (**D-6**, **D-16**) |
 | **L-slow** | The slow-client destruction needs **minutes** at the display path's own byte rate (§1.3). The figure is a fill time; a shorter window measures nothing, and an earlier 480 s run reported exactly that |
-| **S6** | **TLS and HSTS are not implemented** (**Q-3**): **E-7** and **M-7** stay open for 3.7-L behind **Gate 4** |
+| **S6** | **TLS and HSTS are not implemented** (**Q-3**): **E-7** and **M-7** stay open, as a **3.7-L** deliverable needing **3.7-L's own authorization**. Private implementation is not a Gate 4 matter; **serving them on an exposed endpoint is** (§7.1, **D-6**, **D-16**) |
 
 ---
 
 ## 5. Non-claims
 
-- **No gate passes.** All four stay **CLOSED**. **Gate 2 is CLOSED and no knowledge is written**;
+- **No gate passes.** All four stay **CLOSED**. Nothing here is Gate 4 evidence, and nothing is
+  published beyond host loopback and a private Compose network. **Gate 2 is CLOSED and no knowledge is written**;
   **ScrapeGraphAI and C-13 stay unapproved**.
 - **No figure here is a production number.** Every one comes from a **single host with no
   competing load** — the CI figures from one GitHub-hosted runner, the rest from one developer
@@ -286,17 +346,41 @@ the authorized envelope is the *only* envelope the handoff has been shown to sur
 
 ---
 
-## 7. The conditions this record asks the owner to check
+## 7. The four conditions of the grant, and how each was discharged
 
 1. **CI green on `e6582bd`** for `tests`, `phase2-docker`, `phase3-oidc-smoke` and
    `phase3-observations` — **21 success, 2 skipped, 0 failures of 23 check runs** — with no
    mandatory job skipped, and with §1.7's **disclosed rerun** of `phase3-observations` accepted as
    a flake in a pre-existing test rather than as evidence of a defect in this commit (**A-11**).
 2. **`phase3-load.yml` run 47485192798 green on `e6582bd`**, all three jobs (**A-3**, **A-6**).
-3. That the **A-2 gap** of §1.5, **P-12**, and **AD11-D5**'s unresolved isolation are accepted as
+3. That **L-A2** (§1.5), **P-12** and **AD11-D5**'s unresolved isolation are accepted as
    **limitations carried forward**, not as met criteria.
 
-**If the owner grants it, 3.7-S is REACHED, and nothing else is.** Milestone **3.7-L** is **NOT**
-authorized, nor are 3.3-L, 3.4-L, 3.5-L or 3.6-L; each needs **Gate 4**, an external security
-review (**E-8**) that **D-26 §1.1** says solo approval cannot substitute for, and an authorization
-of its own before any code.
+All four were discharged in this version, and **the owner granted the exit on 5 December 2026**.
+
+### 7.1 What the grant covers, and what Gate 4 actually governs
+
+**3.7-S is REACHED, and nothing else is.** Milestone **3.7-L** is **NOT authorized**, nor are
+**3.3-L**, **3.4-L**, **3.5-L** or **3.6-L**. **Each needs an authorization of its own before any
+code** — that is the binding constraint on all of them.
+
+**The Gate 4 statement in v1.0 was wrong and is corrected here.** **D-6** defines Gate 4
+(production security) as blocking **"exposure beyond the private development environment"**, and
+**D-16** enumerates what that means: **shared staging hosts, LAN access, tunnels, public demo URLs,
+and any other exposure beyond a developer's machine or a private Compose network**. So:
+
+- **Gate 4 does NOT govern every private live milestone.** Work that stays on host loopback or a
+  private Compose network — including exercising a **real TLS handshake, a DNS failure, a socket
+  reset or redirect following against a local endpoint** — needs **its own authorization**, not
+  Gate 4. Saying otherwise would have made a routine private milestone look permanently blocked.
+- **Gate 4 DOES govern exposure**, and therefore the parts of the `-L` work that publish anything
+  beyond the private environment: a shared or exposed pilot deployment, a LAN or tunnelled
+  endpoint, a public URL, and **publishing the metrics surface** (**P-4**).
+- **Official exit criterion 5's exposed-pilot half** remains behind Gate 4 for that reason, and
+  Gate 4's evidence list still needs **E-8**, the **external security review** that **D-26 §1.1**
+  says solo approval cannot substitute for.
+
+**TLS and HSTS (S6)**, deferred by **Q-3**, are a 3.7-L deliverable. They are **not** behind Gate 4
+merely for being TLS: implementing and testing them **privately** needs 3.7-L's own authorization,
+while **serving them on anything exposed** is what Gate 4 blocks. **E-7** and **M-7** stay open
+either way.

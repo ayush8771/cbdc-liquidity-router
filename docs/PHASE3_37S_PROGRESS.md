@@ -1,6 +1,6 @@
 # Phase 3.7-S — implementation progress and evidence so far
 
-**Status: v1.2, 5 December 2026. 3.7-S is NOT reached. An exit is now PROPOSED, in `docs/PHASE3_37S_EXIT.md`, and granting it is the owner's.** This is the
+**Status: v1.3, 5 December 2026. 3.7-S is REACHED**, by the owner's conditional approval of 5 December 2026 under **D-26**, on the record `docs/PHASE3_37S_EXIT.md` **v1.1**, whose §7 discharges the grant's four conditions. **All four gates stay CLOSED.** This is the
 working record of what the granted 3.7-S scope has produced so far, on branch
 `feature/phase3-target-b`. The authorization is `docs/PHASE3_37S_AUTHORIZATION.md` **v1.1
 (GRANTED)**, whose §7.1 records the owner's decisions **Q-1 to Q-9** of 4 December 2026. Nothing
