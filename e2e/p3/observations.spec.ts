@@ -154,7 +154,10 @@ test.describe("@on the observation panel", () => {
     fault("unavailable");
     await expect.poll(labels, { timeout: 60_000 }).toEqual(Array(4).fill("Unavailable"));
     expect(await rates(), "an unavailable value shows no number").toEqual(Array(4).fill("Unavailable"));
-    for (let i = 0; i < 4; i++) expect((await cells(rows(page).nth(i))).slice(3)).toEqual(["", "", ""]); // no age, source or transport either
+    // No age, source or transport either -- and, since Phase 3.3-L S4, no
+    // attribution: an unavailable row carries nothing but its pair and the
+    // Unavailable label, so the attribution column is empty too.
+    for (let i = 0; i < 4; i++) expect((await cells(rows(page).nth(i))).slice(3)).toEqual(["", "", "", ""]);
 
     fault("normal");
     await expect.poll(labels, { timeout: 40_000 }).toEqual(Array(4).fill("SIMULATED"));
