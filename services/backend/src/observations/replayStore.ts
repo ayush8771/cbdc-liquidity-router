@@ -159,11 +159,22 @@ export async function persistEvent(
   conflictRule: ConflictRule = "payload_hash",
   lookup?: DuplicateLookup,
 ): Promise<PersistResult> {
+  // 3.3-L S2: `ON CONFLICT DO NOTHING` carries **no inference clause**, and that
+  // is a privilege consequence, not a style choice. PostgreSQL requires SELECT
+  // on the columns named in a conflict target, so `ON CONFLICT ("eventId")`
+  // needs SELECT ("eventId") on the base table — which the owner's ruling of
+  // 5 December 2026 does not grant: base-table SELECT is ("seq") alone.
+  // Target-less DO NOTHING ignores a violation of ANY unique index on the
+  // table. The table has exactly two — `seq` (the primary key, always taken
+  // from the sequence here, never supplied) and `eventId` — so in this path it
+  // can only fire on `eventId`. `verify-db-roles.mjs` asserts that index set
+  // live, so a third unique constraint added later fails the check instead of
+  // silently widening what this statement swallows.
   const inserted = await sql.$queryRawUnsafe<{ seq: bigint }>(
     `INSERT INTO "ObservationEvent"
        ("eventId", "subject", "sourceId", "payloadHash", "sourceTimestamp", "envelope", "provenanceClass")
      VALUES ($1::uuid, $2, $3, $4, $5::timestamptz, $6::jsonb, $7)
-     ON CONFLICT ("eventId") DO NOTHING
+     ON CONFLICT DO NOTHING
      RETURNING "seq"`,
     event.eventId,
     event.subject,

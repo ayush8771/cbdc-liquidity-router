@@ -220,8 +220,15 @@ describe("Phase 3.4-S2 acceptance, late events and publication", {
 
   it("B9: an observed-only subscriber sees zero synthetic events, and the reverse", async () => {
     // `validateEnvelope` accepts only synthetic provenance in this slice, so
-    // the observed rows are stored directly: the filter under test is the
-    // publisher's, on the stored envelope's provenance_class.
+    // the observed rows are stored directly.
+    //
+    // **Phase 3.3-L S2 changed what enforces this.** It was the publisher's
+    // filter on the stored envelope, with one reader seeing every class. Under
+    // AD11-D5 isolation the two families are read by DIFFERENT ROLES through
+    // different views, so one reader reads one family and "every class" is no
+    // longer expressible. Each family therefore gets its own publisher, and the
+    // separation is a PRIVILEGE, not a predicate (proposal P-3) -- which is
+    // strictly stronger than what this test asserted before.
     const syntheticEvent = makeEvent({ sourceTimestamp: iso(T0) });
     const observedEvent = makeEvent({ base: "EUR", quote: "USD", sourceTimestamp: iso(T0), provenanceClass: "real" });
     for (const raw of [syntheticEvent, observedEvent]) {
@@ -232,21 +239,23 @@ describe("Phase 3.4-S2 acceptance, late events and publication", {
         payloadHash: raw.payload_sha256 as string,
         sourceTimestamp: new Date(T0),
         envelope: raw,
+        provenanceClass: raw.provenance_class as string,
       });
       assert.equal(r.kind, "stored");
     }
 
     const observedOnly = createSubscribingConsumer("b9-observed", ["real", "derived"]);
     const syntheticOnly = createSubscribingConsumer("b9-synthetic", ["synthetic"]);
-    const publisher = createPublisher(db, { consumerId: "b9", subscribers: [observedOnly, syntheticOnly] });
-    await publisher.reader.register();
-    // Register after the writes, so the window is read from the start.
+    const observedPub = createPublisher(db, { consumerId: "b9-obs", subscribers: [observedOnly] });
+    const syntheticPub = createPublisher(db, { consumerId: "b9-syn", subscribers: [syntheticOnly] });
+    for (const pub of [observedPub, syntheticPub]) await pub.reader.register();
+    // Register after the writes, so each window is read from the start.
     await prisma.$executeRawUnsafe(
-      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8 WHERE "consumerId" = 'b9'`,
+      `UPDATE "ObservationConsumerPosition" SET "positionXid" = '0'::xid8 WHERE "consumerId" IN ('b9-obs', 'b9-syn')`,
     );
 
-    const pass = await publisher.runOnce();
-    assert.equal(pass.kind, "published");
+    assert.equal((await observedPub.runOnce()).kind, "published");
+    assert.equal((await syntheticPub.runOnce()).kind, "published");
     assert.equal(observedOnly.applied(), 1);
     assert.equal(syntheticOnly.applied(), 1);
     assert.equal(observedOnly.counters()["applied.real"], 1);
@@ -257,7 +266,29 @@ describe("Phase 3.4-S2 acceptance, late events and publication", {
     // is its own class's event, so the two maps never mix.
     assert.equal(observedOnly.current("x")!.eventId, observedEvent.event_id);
     assert.equal(syntheticOnly.current("x")!.eventId, syntheticEvent.event_id);
-    assert.deepEqual(publisher.counters().byProvenance, { real: 1, synthetic: 1 });
+    assert.deepEqual(observedPub.counters().byProvenance, { real: 1 });
+    assert.deepEqual(syntheticPub.counters().byProvenance, { synthetic: 1 });
+  });
+
+  it("B9a: one publisher cannot serve both provenance families (3.3-L S2)", () => {
+    // The refusal is at construction, not at read time: a publisher that
+    // silently served half a window would under-deliver a replay.
+    assert.throws(
+      () => createPublisher(db, {
+        consumerId: "b9-mixed",
+        subscribers: [createSubscribingConsumer("b9-both", ["synthetic", "real"])],
+      }),
+      /different roles/,
+    );
+    // A subscriber that names NO class is not refused: it reads the family its
+    // connection may read, which is the synthetic one here. The privilege is
+    // what decides that, so an observed subscriber must name its classes AND
+    // run on the observed reader's connection.
+    const anyClass = createPublisher(db, {
+      consumerId: "b9-any",
+      subscribers: [createSubscribingConsumer("b9-unscoped", undefined)],
+    });
+    assert.ok(anyClass.reader, "an unscoped subscriber reads the synthetic family");
   });
 
   // ------------------------------------------------------------------- B10

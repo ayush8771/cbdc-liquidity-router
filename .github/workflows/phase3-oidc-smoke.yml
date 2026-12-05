@@ -62,8 +62,8 @@ jobs:
           w="$RUNNER_TEMP/cbdc-oidc"
           mkdir -p "$w/env" "$w/secrets"
           gen() { openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n'; }
-          pg="$(gen)"; oidc="$(gen)"; kcadm="$(gen)"; app="$(gen)"; ret="$(gen)"; sd="$(gen)"
-          for v in "$pg" "$oidc" "$kcadm" "$app" "$ret" "$sd"; do echo "::add-mask::$v"; done
+          pg="$(gen)"; oidc="$(gen)"; kcadm="$(gen)"; app="$(gen)"; ret="$(gen)"; sd="$(gen)"; obs="$(gen)"
+          for v in "$pg" "$oidc" "$kcadm" "$app" "$ret" "$sd" "$obs"; do echo "::add-mask::$v"; done
           # Secret FILES, outside the checkout: no value reaches an image, a build argument, a
           # VITE_* variable or `docker inspect` (AD10-D9, verified by X-1 below).
           printf '%s' "postgresql://cbdc:$pg@postgres:5432/cbdc"     > "$w/secrets/database_url"
@@ -73,6 +73,12 @@ jobs:
           printf '%s' "$app"   > "$w/secrets/db_app_password"
           printf '%s' "$ret"   > "$w/secrets/db_retention_password"
           printf '%s' "$sd"    > "$w/secrets/db_seed_password"
+          # Phase 3.3-L S2 (M-4): the observed-family reader. Its password and its own
+          # read-only connection string, so the verifier can assert BOTH halves of the
+          # AD11-D5 boundary -- that cbdc_app cannot read the observed family, AND that
+          # the observed reader cannot read the synthetic one or the base table.
+          printf '%s' "$obs"   > "$w/secrets/db_obs_reader_password"
+          printf '%s' "postgresql://cbdc_obs_reader_observed:$obs@postgres:5432/cbdc" > "$w/secrets/database_url_obs_reader"
           # 644, not 600, for the same reason phase2-stack.yml uses it for the token file: a
           # Compose secret backed by a host file is a bind mount that keeps the host's owner and
           # mode, and these are read INSIDE containers that run as uid 1000 (keycloak, and `node`
@@ -185,7 +191,7 @@ jobs:
           # The entrypoint is overridden: this service's own entrypoint is the seeding shell.
           docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full --profile seed \
             run --rm -T --entrypoint sh seed \
-            -c 'export CBDC_APP_DATABASE_URL="$(cat /run/secrets/database_url_app)"; npm run db:roles:verify'
+            -c 'export CBDC_APP_DATABASE_URL="$(cat /run/secrets/database_url_app)"; export CBDC_OBS_READER_DATABASE_URL="$(cat /run/secrets/database_url_obs_reader)"; npm run db:roles:verify'
 
       - name: Real OIDC login and logout (O-1, O-2, O-5, O-6, G-2)
         timeout-minutes: 15

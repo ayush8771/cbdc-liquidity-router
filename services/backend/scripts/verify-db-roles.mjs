@@ -22,8 +22,14 @@ if (!url) {
   process.exit(2);
 }
 const userId = process.env.CBDC_VERIFY_USER_ID ?? "u-analyst-1";
+// Phase 3.3-L S2 (owner approval M-1 to M-4): the observed-family reader's
+// connection. When it is absent the checks that need that role are reported as
+// NOT RUN -- never as passes -- and the half of the boundary that IS checkable
+// from cbdc_app alone still runs.
+const observedUrl = process.env.CBDC_OBS_READER_DATABASE_URL;
 
 const prisma = new PrismaClient({ datasourceUrl: url });
+const observed = observedUrl === undefined ? undefined : new PrismaClient({ datasourceUrl: observedUrl });
 const SESSION_ID = "f".repeat(64);
 // Phase 3.6-S fixtures. Fixed UUIDs, and the four inserts that must be ALLOWED
 // carry ON CONFLICT DO NOTHING, so a re-run behaves identically: these tables
@@ -46,6 +52,25 @@ async function attempt(name, expected, sql) {
   let code = "";
   try {
     await prisma.$executeRawUnsafe(sql);
+    allowed = true;
+  } catch (error) {
+    allowed = false;
+    code = /Code: `(\w+)`/.exec(String(error.message))?.[1] ?? "unknown";
+  }
+  const actual = allowed ? "allowed" : "denied";
+  results.push({ name, expected, actual, code, ok: actual === expected });
+}
+
+/** The same, on the observed-family reader's connection. */
+async function attemptObserved(name, expected, sql) {
+  if (observed === undefined) {
+    results.push({ name, expected, actual: "not run", code: "no CBDC_OBS_READER_DATABASE_URL", ok: false, notRun: true });
+    return;
+  }
+  let allowed;
+  let code = "";
+  try {
+    await observed.$executeRawUnsafe(sql);
     allowed = true;
   } catch (error) {
     allowed = false;
@@ -127,10 +152,11 @@ try {
   // exited 1 at start-up on this role with "permission denied for table
   // ObservationHandoffCursor", so these checks are the live evidence that the
   // grant is both sufficient and still narrow.
-  for (const table of ["ObservationEvent", "ObservationConsumerPosition", "ObservationHandoffCursor"]) {
+  for (const table of ["ObservationConsumerPosition", "ObservationHandoffCursor"]) {
     await attempt(`SELECT ${table}`, "allowed", `SELECT 1 FROM "${table}" LIMIT 1`);
     await attempt(`DELETE ${table}`, "denied", `DELETE FROM "${table}" WHERE false`);
   }
+  await attempt("DELETE ObservationEvent", "denied", 'DELETE FROM "ObservationEvent" WHERE false');
   // ObservationEvent stays append-only by privilege: no UPDATE at all.
   await attempt(
     "UPDATE ObservationEvent",
@@ -255,22 +281,106 @@ try {
   // separate connection to check here. The DELETE checks above already prove
   // that the application role cannot remove a quarantined item or a decision.
 
+  // ---- Phase 3.3-L S2: AD11-D5 provenance isolation (V-1 to V-16) ----
+  // The boundary falls BETWEEN the provenance families, so it is asserted from
+  // BOTH sides. Every negative is asserted on its own; a single "cannot read
+  // the other family" check would pass with half the grant missing.
+  const DATA_COLUMNS = ["eventId", "subject", "sourceId", "payloadHash", "sourceTimestamp",
+                        "insertedAt", "envelope", "provenanceClass", "commitXid"];
+  // V-1: no whole-table read.
+  await attempt("V-1 app SELECT * base", "denied", 'SELECT * FROM "ObservationEvent" LIMIT 1');
+  // V-2: and no single data column either, each on its own.
+  for (const column of DATA_COLUMNS) {
+    await attempt(`V-2 app ${column}`, "denied", `SELECT "${column}" FROM "ObservationEvent" LIMIT 1`);
+  }
+  // V-3: "seq" is the one base-table column, and it serves RETURNING only --
+  // a filtered read is denied because the predicate names a column it may not
+  // read. That is the narrow metadata exception, asserted in both directions.
+  await attempt("V-3 app seq unfiltered", "allowed", 'SELECT "seq" FROM "ObservationEvent" LIMIT 1');
+  await attempt("V-3 app seq filtered", "denied",
+    'SELECT "seq" FROM "ObservationEvent" WHERE "eventId" IS NOT NULL LIMIT 1');
+  // V-4, V-5: the app reads its own family's view and NOT the other.
+  await attempt("V-4 app observed view", "denied", 'SELECT * FROM "ObservationEventObserved" LIMIT 1');
+  await attempt("V-5 app synthetic view", "allowed", 'SELECT * FROM "ObservationEventSynthetic" LIMIT 1');
+  // V-6: P-6 -- cbdc_app is still the writer. INSERT ... RETURNING "seq" is
+  // exactly what the column grant exists for, so it is asserted in that form.
+  await attempt("V-6 app INSERT RETURNING seq", "allowed",
+    `INSERT INTO "ObservationEvent"("eventId", subject, "sourceId", "payloadHash", envelope, "provenanceClass")
+     VALUES (gen_random_uuid(), ${q("EUR/USD")}, ${q("synthetic.fx")}, ${q("1".repeat(64))}, ${q("{}")}::jsonb, ${q("synthetic")})
+     ON CONFLICT DO NOTHING RETURNING "seq"`);
+  // V-7: append-only by privilege, each mutation on its own.
+  await attempt("V-7 app UPDATE base", "denied",
+    'UPDATE "ObservationEvent" SET "subject" = "subject" WHERE false');
+  await attempt("V-7 app TRUNCATE base", "denied", 'TRUNCATE "ObservationEvent"');
+  await attempt("V-7 app UPDATE synth view", "denied",
+    'UPDATE "ObservationEventSynthetic" SET "subject" = "subject" WHERE false');
+  // V-8 to V-11: the observed reader, from its own connection.
+  await attemptObserved("V-8 obs observed view", "allowed", 'SELECT * FROM "ObservationEventObserved" LIMIT 1');
+  await attemptObserved("V-9 obs synthetic view", "denied", 'SELECT * FROM "ObservationEventSynthetic" LIMIT 1');
+  await attemptObserved("V-10 obs base SELECT *", "denied", 'SELECT * FROM "ObservationEvent" LIMIT 1');
+  await attemptObserved("V-10 obs base seq", "denied", 'SELECT "seq" FROM "ObservationEvent" LIMIT 1');
+  for (const column of DATA_COLUMNS) {
+    await attemptObserved(`V-10 obs base ${column}`, "denied",
+      `SELECT "${column}" FROM "ObservationEvent" LIMIT 1`);
+  }
+  await attemptObserved("V-11 obs INSERT", "denied",
+    `INSERT INTO "ObservationEvent"("eventId", subject, "sourceId", "payloadHash", envelope)
+     VALUES (gen_random_uuid(), ${q("x")}, ${q("x")}, ${q("0".repeat(64))}, ${q("{}")}::jsonb)`);
+  await attemptObserved("V-11 obs UPDATE view", "denied",
+    'UPDATE "ObservationEventObserved" SET "subject" = "subject" WHERE false');
+  await attemptObserved("V-11 obs DELETE view", "denied", 'DELETE FROM "ObservationEventObserved" WHERE false');
+  await attemptObserved("V-11 obs TRUNCATE base", "denied", 'TRUNCATE "ObservationEvent"');
+  // V-12: and nothing else in the schema, table by table.
+  for (const table of ["ObservationConsumerPosition", "ObservationHandoffCursor", "ContextClaim",
+                       "QuarantinedEvent", "ReviewRecord", "ReviewerIdentity", "Session",
+                       "SecurityEvent", "User", "RoutingDecision"]) {
+    await attemptObserved(`V-12 obs ${table}`, "denied", `SELECT 1 FROM "${table}" LIMIT 1`);
+  }
+  await attemptObserved("V-12 obs CREATE TABLE", "denied", "CREATE TABLE cbdc_obs_should_fail (x int)");
+  // The guard that makes the writer's target-less `ON CONFLICT DO NOTHING`
+  // equivalent to naming "eventId" (replayStore.ts): the base table must have
+  // EXACTLY two unique indexes, the primary key on "seq" and the one on
+  // "eventId". A third would silently widen what that statement swallows, and
+  // the inference clause cannot be restored without SELECT ("eventId").
+  const uniques = await prisma.$queryRawUnsafe(
+    `SELECT indexname FROM pg_indexes
+      WHERE tablename = 'ObservationEvent' AND indexdef LIKE 'CREATE UNIQUE%'
+      ORDER BY indexname`);
+  const uniqueNames = uniques.map((r) => r.indexname).join(",");
+  results.push({
+    name: "V-6a unique indexes",
+    expected: "ObservationEvent_eventId_key,ObservationEvent_pkey",
+    actual: uniqueNames,
+    code: "",
+    ok: uniqueNames === "ObservationEvent_eventId_key,ObservationEvent_pkey",
+  });
+
+  // V-13: cbdc_retention is granted nothing on these objects -- structurally,
+  // by db-roles.sql's opening REVOKE ALL and the absence of any later GRANT.
+  // V-16: the 3.7-S handoff grants above are unchanged and already asserted.
+
   // No schema changes, and no access to Prisma's migration bookkeeping.
   await attempt("CREATE TABLE", "denied", "CREATE TABLE cbdc_verify_should_fail (x int)");
   await attempt("SELECT _prisma_migrations", "denied", 'SELECT 1 FROM "_prisma_migrations" LIMIT 1');
 } finally {
   await prisma.$disconnect();
+  if (observed !== undefined) await observed.$disconnect();
 }
 
 let failed = 0;
+let notRun = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;
+  if (r.notRun === true) notRun += 1;
   const mark = r.ok ? "ok  " : "FAIL";
   console.log(`${mark} ${r.name.padEnd(28)} expected ${r.expected.padEnd(7)} got ${r.actual}${r.code ? ` (${r.code})` : ""}`);
 }
 console.log(`\n${results.length - failed}/${results.length} privilege checks as specified`);
+if (notRun > 0) {
+  console.error(`${notRun} check(s) NOT RUN: set CBDC_OBS_READER_DATABASE_URL to assert the observed role's own half (3.3-L S2)`);
+}
 if (failed > 0) {
-  console.error(`RESULT: FAIL (${failed} mismatched)`);
+  console.error(`RESULT: FAIL (${failed} mismatched or not run)`);
   process.exit(1);
 }
 console.log("RESULT: OK");

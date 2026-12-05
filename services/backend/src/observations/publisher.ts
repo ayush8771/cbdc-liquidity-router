@@ -70,9 +70,14 @@ export interface PublisherOptions {
 export function createPublisher(db: TxRunner, options: PublisherOptions): Publisher {
   // The union of what any subscriber accepts. Undefined when any subscriber
   // takes every class, which is the only case that must read all of them.
-  const accepted = options.subscribers.some((s) => s.accepts === undefined)
-    ? undefined
-    : [...new Set(options.subscribers.flatMap((s) => [...(s.accepts ?? [])]))];
+  // Phase 3.3-L S2: `undefined` -- a subscriber that names no class -- is no
+  // longer "every class", because no connection may read every class any more
+  // (AD11-D5). It is **the family this connection may read**, which for
+  // `cbdc_app` is the synthetic one, and the privilege is what decides it, not
+  // this line: an observed subscriber must name its classes and run on the
+  // observed reader's connection.
+  const named = options.subscribers.flatMap((s) => [...(s.accepts ?? [])]);
+  const accepted = named.length === 0 ? undefined : [...new Set(named)];
   const reader = createReplayReader(db, {
     consumerId: options.consumerId,
     now: options.now,
