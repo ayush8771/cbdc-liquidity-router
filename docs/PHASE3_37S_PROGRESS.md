@@ -171,15 +171,87 @@ assertion rather than smoothed over.** Four things about it:
    burst mode (§2.2a). The two figures measure different consumers over different samples and are
    not comparable, which is exactly why the browser figure had to be measured instead of inferred
    from the arrival figure. **3.5-S's idle 478.7 ms T1→T6 says nothing about the burst.**
-4. **No diagnosis is offered here.** Why the pipeline's own delay rises from about 141 ms at 20/s
-   to about 700 ms at 100/s is **not established**, and nothing was changed to make the assertion
-   pass. It is carried as limitation **P-10** and as the reason **official exit criterion 9 remains
-   UNMET**.
+4. **It is now diagnosed and fixed. The figures above are the BEFORE.** §2.3a has the cause, the
+   measurements that found it, the one-file fix and the after figures. It stays recorded as
+   limitation **P-10**, now closed, and criterion 9 remains **UNMET** for the reasons in item 1 of
+   §3 — the recorded evidence must still come from `phase3-load.yml`.
 
 N-1's "at least 500 delivered events" is a **sustained** criterion: a 10 s window cannot deliver
 500 frames through a display path that polls every 500 ms (§2.7), so the spec asserts a burst
 minimum of 50 and **records which minimum it asserted** in its own report
 (`min_samples_asserted`). The budget assertion itself was **not** relaxed.
+
+### 2.3a The cause of the burst breach, and the fix — T1 → T6 p95 128.6 ms
+
+Reproduced first, on the author's machine at commit `2e52095`, worse than the recorded runs:
+**p95 2501.0 ms** over 84 samples, with the independent composed lower bound agreeing at
+**2489.9 ms** and T5 → T6 at **1.2 ms**. Then traced by segment rather than guessed at:
+
+| Measurement | Figure | What it ruled in or out |
+|---|---|---|
+| T5 → T6 (browser) | p95 **1.2 ms** against 250 ms | **Not** the render. The delay is upstream of the paint |
+| T1-T2 p95 **4.8 ms**, T3-T4 p95 **164.3 ms** | inside §3.2's 50 ms and 300 ms | **Not** envelope assembly and **not** ingestion-to-Express transport |
+| Age of **ingestion's own current value**, sampled from `GET /v1/latest` inside the Docker network while the burst ran | **0.3 s to 2.0 s**, in stalls that hit all four pairs together and then cleared | **The producer itself was behind its own schedule.** Express was serving the freshest value ingestion had; that value was already seconds old |
+| `HandoffSpool.acknowledge()`, timed at the backlog a burst builds (3 200 entries, 3 MB) | **170 ms per pass** | The stall's source, and it **grows with the backlog** |
+| `HandoffSpool.append()`, per event | mean **4.9 ms**, of which `fsync` is **3.9 ms** | The loop had little slack to absorb a 170 ms stall |
+
+**The cause.** `acknowledge()` rewrote the **whole spool file** — write plus `fsync` — on every
+handoff pass, and it did so holding the one lock `append()` needs for **every** event. The handoff
+runner acknowledges once a second, so the generator loop was blocked for O(backlog) once a second;
+at 100 events/s the backlog grows, so the stall grows with it. The generator timestamps an event
+with its **scheduled** moment, so a blocked loop does not make events look fresher — it makes the
+newest value ingestion holds genuinely old, and that age is what the browser was shown. This is
+why §2.3's item 3 held: the programmatic clients' `emitted_at`-to-arrival interval **starts after**
+the part that was slow.
+
+**The fix, in one file.** `acknowledge()` no longer rewrites the file every pass. The
+acknowledgement is written durably **first** and `_load` already skips every position at or below
+it, so the acknowledged prefix left in the file is dead weight that is never served; it is
+compacted only once the dead bytes exceed **both** `COMPACT_MIN_BYTES` (1 MiB) and the kept window,
+which bounds the file at about twice the kept window and takes the cost off the producer's lock.
+**Nothing else changed**: `write` + `flush` + `fsync` per append stands (AD-3 **H-5**), the count
+and byte bounds still govern the **kept window** — which is what a crash would redeliver — and no
+counter, position, page, contract, route, approved default or D-24 behaviour moved. Measured:
+`acknowledge()` **170 ms → 16.8 ms mean** over 20 passes, one 82.9 ms compaction among them, and a
+reload returns exactly the same kept window. Two tests were added for it, including that a
+restart over a non-compacted file serves the right window.
+
+```
+python e2e/p3_t6_latency.py --only soak --load-mode peak_a   --soak-seconds 10
+python e2e/p3_t6_latency.py --only soak --load-mode sustained --soak-seconds 300
+python e2e/p3_load.py --mode peak_a   --seconds 10 --sample-seconds 5
+python e2e/p3_load.py --mode sustained --seconds 40 --sample-seconds 10
+```
+
+| Figure | Before | After | Budget |
+|---|---|---|---|
+| **T1 → T6 p95, `peak_a`** | **2501.0 ms** (84 samples) | **128.6 ms** (84 samples; p50 58.5, p99 262.3, max 262.3) | **1000 ms (§3.1) — HOLDS** |
+| T1 → T6 lower bound p95, `peak_a` | 2489.9 ms | **118.8 ms** | 1000 ms |
+| T5 → T6 p95, `peak_a` | 1.2 ms | 1.2 ms | 250 ms |
+| T1 → T6 p95, `sustained`, 300 s | — | **249.4 ms** over **2 385** samples (p50 148.5, p99 404.8, max 1613) | 1000 ms — **HOLDS**, and ≥ N-1's 500 samples |
+| Producer rate reached, `peak_a` | 97.09 /s | **103.77 /s** (1 100 events over 11 s) | 100 /s (§6.2) |
+| **N-3 recovery after the burst** | 5.56 s | **4.27 s** | within 10 s — **HOLDS** |
+| Arrival latency p95, 3 SSE clients, `peak_a` | 378.1 ms | **209.4 ms** over 363 frames (p50 38.0, p99 415.0, max 470.1) | 1000 ms |
+| Age of ingestion's own current value under the burst | 0.3–2.0 s | **15–65 ms** | — |
+| `peak_a` assertions | 13 of 14 | **14 of 14** | — |
+| `sustained` 40 s window, re-run as a regression check | 19.88 /s, arrival p95 230.4 ms, 13 of 13 | **20.15 /s, arrival p95 234.8 ms over 1 056 frames, 13 of 13** | unchanged |
+
+`observation_unaccounted_total` **0** and `stream_newest_dropped_total` **0** (**N-13**, **N-14**);
+the G-1 identity balances exactly on the handoff path — received **4200** = accepted + late +
+duplicates + conflicts + refused **4200**, **0** position gaps. The `services/ingestion` suite is
+**1569 passed**. Every figure here is from **one developer machine with no competing load — not a
+production number**, and the "before" column is from that same machine, which is why its 2501 ms is
+worse than the 1226.5 ms recorded in §2.3. **The fix must stand on CI and on a recorded
+`phase3-load.yml` run, not on this comparison.**
+
+**What this does NOT fix, and it is arithmetic, not a measurement gap.** The backend drains at most
+**100 events per pass** (`DEFAULT_PAGE_LIMIT`) and runs **one pass per second**
+(`DEFAULT_HANDOFF_INTERVAL_MS`), so against AD-8 §6.2's authorized **100 events/s** burst there is
+**zero drain headroom**: the spool backlog grows for as long as the burst lasts and would reach the
+12 000-entry bound after roughly two minutes, at which point appends are refused and counted as
+**S-2** pre-acceptance loss. §6.2 authorizes the burst "for up to 10 s", so nothing in the
+authorized envelope reaches it, and **neither constant was changed** — but a longer burst, or
+`peak_b`, would need that headroom first. Recorded as **P-12**.
 
 ### 2.4 The first load run — a 40-second sustained window, kept as the earlier record
 
@@ -309,7 +381,7 @@ has to know which path a throughput figure belongs to; this one says so.
 | **1** | **The ≥ 300 s soak and the burst, recorded from the manual workflow** (A-3, N-1, N-2, N-3) | Q-8 put them in `phase3-load.yml`, which is `workflow_dispatch` only and has **not been dispatched**. The soak has been run **on the author's machine** with the right shape (§2.2), but the recorded evidence needs its own commit and host. **Official exit criterion 9 stays UNMET** |
 | ~~**1a**~~ | ~~The burst rate itself~~ | **DONE**: the bounded catch-up reaches **97.09 events/s** of AD-8 §6.2's 100, the schedule's exact event count (§2.2a) |
 | ~~**1b**~~ | ~~N-3's recovery-after-the-burst half~~ | **DONE**: **recovered after 5.56 s** of the 10 s objective, with the streams open throughout (§2.2a). The burst's end is a producer re-creation, disclosed as **P-9** |
-| **1c** | **T1 → T6 under the burst exceeds AD-8 §3.1's p95** | **MEASURED and FAILING**: p95 **1226.5 ms** and **1297.5 ms** on two runs, against 1000 ms (§2.3). Undiagnosed, nothing was changed to make it pass, and it is on its own **the** reason criterion 9 cannot be claimed |
+| ~~**1c**~~ | ~~T1 → T6 under the burst exceeds AD-8 §3.1's p95~~ | **DONE**: diagnosed to the spool's per-pass whole-file rewrite blocking the producer's lock, fixed by amortizing it, and now **p95 128.6 ms** against 1000 ms, with the sustained 300 s window at 249.4 ms over 2 385 samples and `peak_a` at **14 of 14** assertions (§2.3a). It is **no longer** a reason criterion 9 cannot be claimed; item **1** still is |
 | **2** | **The drills recorded from the manual workflow** (A-6, N-10) | They have now been **run on the author's machine** (§2.5) — R-1 to R-6 with R-7 after each — but the drills job of `phase3-load.yml` is manual and has **not been dispatched**, so the recorded evidence with its own commit and host does not exist yet |
 | **3** | **§6.3's connection storm and slow client** (A-4, N-7) | Asserted at unit level in `degradation.test.ts` (the 20-stream limit, no eviction, no-drain destruction); **not yet driven against a real stack** |
 | **4** | **§3.4's reconnect p95 from each recoverable cause** (A-5, N-4) | 3.5-S met it only partly — the restart cause, not each recoverable cause — and that is unchanged |
@@ -330,7 +402,8 @@ has to know which path a throughput figure belongs to; this one says so.
 | **P-8** | **The three Phase 3 flags could not be enabled on the OIDC pilot stack at all** until this milestone: `OBSERVATIONS_HANDOFF`, `CONTEXT_CLAIMS` and `REVIEW_QUEUE` each required the **inline** `DATABASE_URL`, while that stack blanks it and passes `DATABASE_URL_FILE` so no credential reaches `docker inspect` (AD10-D9). The backend exited 1 with "REVIEW_QUEUE=on requires DATABASE_URL". They now check the **resolved** value. The correction only widens what is accepted, and a flag with no database in either form is still refused — both halves are asserted. **Found by S5's first CI run**, which is the only place the secret-file form is used |
 | **P-7** | ~~The burst mode reached 77 of AD-8 §6.2's 100 events/s.~~ **Closed**: the bounded catch-up reaches **97.09 events/s** (§2.2a). What remains of it: `max_catchup` is **16** on a load mode, so a loop period above 16 burst intervals (640 ms) would still drop the oldest sequences and count them. Nothing observed came near that |
 | **P-9** | **The burst's end is a producer re-creation, not an in-process rate change.** A load mode is fixed for the life of a process, so `e2e/p3_load.py` re-creates the ingestion service alone on the D-24 rate to end the burst. The streams stay open and the spool's named volume keeps the backlog, so the drain is real; but the interval includes the producer's own restart, and a figure of 5.56 s must be read with that in it |
-| **P-10** | **T1 → T6 exceeds AD-8 §3.1's 1000 ms p95 under the 100 events/s burst** — 1226.5 ms and 1297.5 ms on two runs (§2.3). **Undiagnosed.** T5 → T6 is 1.4–1.5 ms, so it is not the browser's render; the event is already about 0.7 s old at T5. The sustained mode holds comfortably at 236.5 ms. **Criterion 9 stays UNMET because of this** |
+| **P-10** | ~~T1 → T6 exceeds AD-8 §3.1's 1000 ms p95 under the 100 events/s burst.~~ **Closed, and diagnosed rather than relaxed** (§2.3a): the spool's acknowledgement rewrote the whole file under the producer's lock once a second, O(backlog), which left ingestion's own newest value 0.3–2.0 s old. Amortizing the compaction gives **p95 128.6 ms**. What remains of it: the figures are from one developer machine, and the **recorded** evidence still has to come from `phase3-load.yml`, so **criterion 9 stays UNMET** — for item 1 of §3, no longer for this |
+| **P-12** | **There is no drain headroom at the authorized burst rate.** The handoff drains ≤ 100 events per pass at one pass per second, against §6.2's 100 events/s, so the spool backlog grows throughout a burst and would hit the 12 000-entry bound after roughly two minutes, refusing appends as **S-2** pre-acceptance loss. §6.2's burst is "up to 10 s" and nothing authorized comes near it; **neither constant was changed** (§2.3a). A longer burst or `peak_b` would need this addressed first |
 | **P-11** | **One earlier T6 run was voided by the host, not by the system**: a 300 s sustained run reported p99 17 533 ms with a matching 17 291 ms clock-agreement spike and `net::ERR_NETWORK_IO_SUSPENDED` — Windows suspended network I/O mid-run. The run was **discarded and repeated with sleep inhibited**; only the repeat is reported. A figure from a host that went to sleep is not a measurement |
 | **P-6** | **R-5's restore loses the observations accepted after the dump**, by construction. Observations have **no recovery-point objective** in v1 (AD-8 §8.1); the drill reports the loss rather than implying it |
 
@@ -339,10 +412,13 @@ has to know which path a throughput figure belongs to; this one says so.
 ## 4. Non-claims
 
 - **3.7-S is not reached**, and **official exit criterion 9 is not met.** The sustained soak, the
-  burst, the burst recovery and T1→T6 under load have all now been run, and **one required budget
-  fails**: T1 → T6 under the 100 events/s burst, at p95 1226.5 ms and 1297.5 ms against AD-8
-  §3.1's 1000 ms (§2.3, **P-10**). Criterion 9 is **not** claimed, and the recorded evidence still
-  has to come from `phase3-load.yml`, which **has never been dispatched**.
+  burst, the burst recovery and T1→T6 under load have all now been run, and since §2.3a's fix
+  **every measured budget holds** — T1 → T6 p95 **128.6 ms** under the burst and **249.4 ms** over
+  a 300 s sustained window, against AD-8 §3.1's 1000 ms, with `peak_a` at 14 of 14. **Criterion 9
+  is still NOT claimed**: these figures come from one developer machine with no competing load, and
+  the recorded evidence has to come from `phase3-load.yml`, which **has never been dispatched**
+  (§3 item 1). **No threshold was relaxed to reach them** — the §3.1 budget assertion is the same
+  one that failed.
 - **Official exit criterion 5 is not claimed**: its exposed-pilot half is **3.7-L** behind
   **Gate 4**, which needs **E-8**, an external security review that **D-26 §1.1** says solo
   approval cannot substitute for.

@@ -42,6 +42,14 @@ The **age limit no longer discards**: entry age is reported
 (`oldest_age_ms`, `stale_unacknowledged`) so a stalled consumer is visible, and
 the count and byte limits are what bound the storage.
 
+**Compaction.** Discarding an acknowledged prefix does not rewrite the file
+every time: the acknowledgement itself is durable first, and `load` skips every
+position at or below it, so the prefix left behind is dead weight and never
+served. The file is compacted once the dead bytes exceed both
+`COMPACT_MIN_BYTES` and the kept window, which bounds it at about twice the kept
+window and keeps the cost off the producer's lock. The **count and byte bounds
+apply to the kept window**, which is what a crash would have to redeliver.
+
 **Acknowledgement** (AD-3 **H-5**): the backend acknowledges a position only
 after the entries up to it are committed in P-2. Only then are they discarded.
 Everything above the acknowledged position stays, so a backend crash
@@ -71,6 +79,15 @@ ACK_FILE = "ack"
 MAX_ENTRIES = 12_000
 MAX_BYTES = 32 * 1024 * 1024
 STALE_AFTER_MS = 10 * 60 * 1000
+
+# How many acknowledged bytes may sit in the file before it is compacted, when
+# that is more than the kept window itself. Compaction rewrites the whole file
+# under the lock the producer needs for every append, so doing it on every
+# acknowledgement costs O(backlog) per pass: measured at 170 ms with a
+# 3 200-entry backlog, which stalled the generator and pushed AD-8 S3.1's
+# T1-to-T6 p95 past its budget under the S6.2 burst. Amortizing it keeps the
+# file within about twice the kept window plus this much.
+COMPACT_MIN_BYTES = 1024 * 1024
 
 COUNTER_NAMES = (
     "appended",
@@ -119,6 +136,8 @@ class HandoffSpool:
         self._lock = threading.Lock()
         self._entries: List[SpoolEntry] = []
         self._bytes = 0
+        # Acknowledged bytes still in the file, awaiting compaction.
+        self._stale_bytes = 0
         self._next_position = 1
         self._acknowledged = 0
         self._counters = {name: 0 for name in COUNTER_NAMES}
@@ -191,6 +210,7 @@ class HandoffSpool:
             os.fsync(handle.fileno())
         os.replace(tmp, self._path)
         self._bytes = sum(len(self._line(e).encode("utf-8")) for e in self._entries)
+        self._stale_bytes = 0
 
     @staticmethod
     def _line(entry: SpoolEntry) -> str:
@@ -279,8 +299,17 @@ class HandoffSpool:
             self._write_ack(position)
             keep = [e for e in self._entries if e.position > position]
             discarded = len(self._entries) - len(keep)
+            # Positions only increase, so what goes is always the prefix.
+            dropped_bytes = sum(len(self._line(e).encode("utf-8"))
+                                for e in self._entries[:discarded])
             self._entries = keep
-            self._rewrite()
+            self._bytes -= dropped_bytes
+            self._stale_bytes += dropped_bytes
+            # The acknowledgement is already durable, and `_load` skips every
+            # position at or below it, so leaving the prefix in the file loses
+            # nothing and serves nothing: `page` reads the kept window only.
+            if self._stale_bytes >= max(COMPACT_MIN_BYTES, self._bytes):
+                self._rewrite()
             self._counters["acknowledged"] += 1
             self._counters["discarded_acknowledged"] += discarded
             return discarded

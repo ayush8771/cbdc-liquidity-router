@@ -17,6 +17,7 @@ from cbdc_ingestion.clock import ManualClock
 from cbdc_ingestion.http_api import EVENTS_PATH, HANDOFF_PROTOCOL_VERSION, make_server
 from cbdc_ingestion.service import IngestionService
 from cbdc_ingestion.spool import ACK_FILE, SPOOL_FILE, HandoffSpool, SpoolFull
+from cbdc_ingestion import spool as spool_module
 
 START_MS = 1_764_000_000_000
 
@@ -455,3 +456,44 @@ def test_s6_the_real_v2_body_conforms_to_the_shared_schema(running, tmp_path):
         endpoint.get(EVENTS_PATH + "?after=-1")
     error_body = json.loads(refused.value.read())
     assert not list(validators["handoff-page"].iter_errors(error_body))
+
+
+# ----------------------------------------------- compaction (Phase 3.7-S, S2)
+
+def _lines(tmp_path) -> int:
+    text = (tmp_path / "spool" / SPOOL_FILE).read_text(encoding="utf-8")
+    return len([line for line in text.split("\n") if line])
+
+
+def test_an_acknowledged_prefix_is_left_in_the_file_until_compaction_is_due(tmp_path, monkeypatch):
+    """The rewrite is amortized, and that changes nothing a reader can see.
+
+    Acknowledging used to rewrite the whole file under the producer's lock, which
+    costs O(backlog) on every pass. The prefix may now stay on disk: the
+    acknowledgement is durable first and `_load` skips it by position.
+    """
+    monkeypatch.setattr(spool_module, "COMPACT_MIN_BYTES", 10 * 1024 * 1024)
+    spool = spool_at(tmp_path)
+    for i in range(10):
+        spool.append(envelope(f"e{i}"))
+
+    assert spool.acknowledge(5) == 5
+    assert _lines(tmp_path) == 10, "the file was rewritten after all"
+    # Nothing acknowledged is served, and a restart agrees.
+    assert [e.position for e in spool.page()] == [6, 7, 8, 9, 10]
+    assert [e.position for e in spool_at(tmp_path).page()] == [6, 7, 8, 9, 10]
+    # The bounds are the kept window's, so the dead prefix does not refuse an append.
+    assert spool.counters()["occupancy"] == 5
+    assert spool.append(envelope("e10")) == 11
+
+
+def test_the_file_is_compacted_once_the_dead_bytes_exceed_the_kept_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(spool_module, "COMPACT_MIN_BYTES", 1)
+    spool = spool_at(tmp_path)
+    for i in range(10):
+        spool.append(envelope(f"e{i}"))
+
+    assert spool.acknowledge(8) == 8
+    assert _lines(tmp_path) == 2, "the dead prefix outweighed the kept window and should have gone"
+    assert [e.position for e in spool.page()] == [9, 10]
+    assert [e.position for e in spool_at(tmp_path).page()] == [9, 10]
