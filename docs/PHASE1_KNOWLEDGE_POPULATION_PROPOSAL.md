@@ -5,7 +5,15 @@ v1.1, 6 December 2026.** The owner approved **K-1, K-2, K-3 and K-6 as
 recommended**, accepted **K-4 as a candidate only**, and left **K-5 pending**
 source-specific terms and an egress review. The paragraphs below are the
 proposal as put, unchanged; what was actually delivered — including the sources
-that proved unreadable and were dropped — is in the results record. Branch `feature/phase3-target-b`. Prepared under **D-26**:
+that proved unreadable and were dropped — is in the results record.
+> **Branch status (6 December 2026).** KP-1's code, data, tests and evaluation
+> script live on **`feature/phase1-kp1-knowledge`** (commit `935b0bb`), **not** on
+> `feature/phase3-target-b`. They were reverted from the Phase 3 branch under the
+> owner's **Option B** of 6 December 2026: the **AD-6 T-7** protected-paths gate
+> forbids a Phase 3 branch touching `src/`, `data/`, `outputs/` or `tests/`, and
+> KP-1 is Phase 1 work. **No T-7 exception was widened.** This document stays here
+> as the decision record; the implementation it describes is on that branch.
+ Branch `feature/phase3-target-b`. Prepared under **D-26**:
 **no independent human review of this document exists, and D-20 is NOT
 satisfied.**
 

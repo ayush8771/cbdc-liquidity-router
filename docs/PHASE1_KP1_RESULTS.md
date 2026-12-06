@@ -8,6 +8,14 @@ human review exists, and D-20 is NOT satisfied.**
 
 Scope record: `docs/PHASE1_KNOWLEDGE_POPULATION_PROPOSAL.md`.
 
+> **Branch status (6 December 2026).** KP-1's code, data, tests and evaluation
+> script live on **`feature/phase1-kp1-knowledge`** (commit `935b0bb`), **not** on
+> `feature/phase3-target-b`. They were reverted from the Phase 3 branch under the
+> owner's **Option B** of 6 December 2026: the **AD-6 T-7** protected-paths gate
+> forbids a Phase 3 branch touching `src/`, `data/`, `outputs/` or `tests/`, and
+> KP-1 is Phase 1 work. **No T-7 exception was widened.** This document stays here
+> as the decision record; the implementation it describes is on that branch.
+
 **What this is not.** It is **not** a Gate 2 decision and **does not open
 Gate 2**. It is **not** an authorization for 3.6-L. **No automated knowledge
 write exists or was built**: the knowledge base is a hand-authored file in

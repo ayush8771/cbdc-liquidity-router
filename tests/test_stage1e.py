@@ -58,20 +58,16 @@ def _raises(fn, exc=KnowledgeValidationError, contains=None):
 def test_seed_knowledge_file_loads_and_is_provenance_tagged():
     kb = load_knowledge()
     assert kb.schema_version == 1 and kb.knowledge_version and len(kb.sha256) == 64
-    assert kb.facts[0].fact_id == "global_max_single_transfer_usd", "the frozen cap must stay the first fact"
+    assert [f.fact_id for f in kb.facts] == ["global_max_single_transfer_usd"]
     f = kb.facts[0]
     assert f.value == 500000.0 and f.is_global and f.is_undated
     assert f.provenance_tag == "project_assumption" and f.verified is False and f.source
 
 
-def test_only_real_sourced_facts_are_verified():
-    # KP-1 populated the base with real, cited facts. The project assumption is still not one of them,
-    # and nothing may be presented as verified unless its provenance tag is a real_* one.
+def test_seed_file_contains_no_verified_or_real_regulation_facts():
+    # No real regulatory facts have been sourced yet; none may be presented as verified.
     kb = load_knowledge()
-    for f in kb.facts:
-        if f.verified:
-            assert f.provenance_tag.startswith("real_"), f.fact_id
-    assert kb.by_id["global_max_single_transfer_usd"].verified is False
+    assert not any(f.verified or f.provenance_tag.startswith("real_") for f in kb.facts)
 
 
 def test_validation_rejects_bad_facts():
