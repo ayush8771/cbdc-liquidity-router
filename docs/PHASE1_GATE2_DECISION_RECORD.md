@@ -43,7 +43,7 @@ deployment.
 | **Gate, capability** | **Gate 2 — Cognee readiness.** Per `PHASE3_SCOPE.md` §5 **D-4**, it blocks **knowledge-layer updates only**. It does not block the streaming path, the review queue, or any milestone's synthetic work |
 | **Environment** | Not environment-scoped. Knowledge is a file in version control, read deterministically; the **private development environment** limit (D-16) is unaffected |
 | **Decision** | **APPROVED, 6 December 2026**, by the project owner under D-26, on §8's terms: **O-1 approved expressly accepting L-1 to L-9**, **O-2 confirmed** (no implementation authorized; 3.6-L blocked), **O-3 authorized** (commit for durability only; see §6.1), **O-4 deferred**, **O-5 recorded** (Cognee explanation-and-audit only) |
-| **Commit and artefacts** | `feature/phase1-kp1-knowledge`. KP-1 `935b0bb`, KP-2 `8de648b`, KP-3 and KP-4 **staged and uncommitted** (§6.1). Knowledge `2026-12-06.2`, SHA-256 recorded in every evaluation artefact |
+| **Commit and artefacts** | `feature/phase1-kp1-knowledge`. KP-1 **`935b0bb`**, KP-2 **`8de648b`**, KP-3 and KP-4 **`2e090c0`** (full: `2e090c0346d6882a8eda6824a48e90023c0e5762`), committed under **O-3** on 6 December 2026 **after** this approval. Knowledge `2026-12-06.2`, SHA-256 recorded in every evaluation artefact. **Local only: not pushed** |
 | **Evidence list** | §2 |
 | **Not shown** | §4 |
 | **Reviews** | **`review: owner (solo), no independent reviewer`.** §7 |
@@ -196,12 +196,21 @@ are a regression baseline for a **five-fact** base, not a general claim.
 
 ### 6.1 One procedural limitation the owner must know
 
-**KP-3 and KP-4 are staged but NOT committed.** Two `git commit` attempts were
-**refused by this environment's permission classifier**, and no attempt was made
-to work around that refusal. The evidence files exist in the working tree and
-the staging area; **they are not yet in a commit**, so this record cites a tree
-state rather than a commit id for that work. **Committing it needs the owner's
-authorization.**
+**RESOLVED, and the resolution has a limit.** KP-3 and KP-4 are now committed as
+**`2e090c0`** (`2e090c0346d6882a8eda6824a48e90023c0e5762`), after the owner authorized it under **O-3**. Two earlier
+`git commit` attempts had been **refused by this environment's permission
+classifier**, and **no attempt was made to work around that refusal**; the
+commit was made only once the owner authorized it.
+
+**What the commit does and does not establish.** It **preserves** the evidence
+and gives it a citable id. It **does not** prove that the frozen evaluation
+set's labels preceded the measurement: the commit holds the query file and the
+artefacts **together, after the fact**, and no commit separates them. That proof
+does not exist and **cannot be created now**. Treat the hash as durability, not
+as ordering evidence (§3.1).
+
+**The commit is local.** It has **not been pushed**, so the evidence exists on
+one machine only.
 
 ## 7. D-20, disclosed — and why it is not a Gate 2 blocker
 
