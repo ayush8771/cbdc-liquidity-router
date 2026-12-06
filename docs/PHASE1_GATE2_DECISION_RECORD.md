@@ -19,20 +19,24 @@ evidence items are met and the `[APPROVED]` conditions hold, but **C-3.2, C-3.3
 and C-3.4 failed when first measured** and pass only on the evidence §3
 describes, **C-3.5 is PARTLY MET**, **both evaluation sets are spent**, there is
 **no PHL / ARE / MEX / GBR fact**, the **EU EUR 1 000 threshold was never read**,
-and **Cognee loses to the deterministic floor**. This record is written for the
-owner's decision and **does not take it**. **Gate 2 remains CLOSED until the
-owner's explicit decision.** Branch `feature/phase1-kp1-knowledge`.
+and **Cognee loses to the deterministic floor**. **Gate 2 is no longer CLOSED: it was decided on the terms above.** The
+limitations are **part of the grant**, not footnotes to it. Branch
+`feature/phase1-kp1-knowledge`; the evidence is committed (§1, §6.1), and
+**the commit preserves the evidence without proving any evaluation ordering**
+(§3.1).
 
 **v1.3 records the owner's approval of 6 December 2026 and the O-1 to O-5 outcomes. v1.2 sharpened O-1 and O-3 (§8). v1.1 corrected two claims v1.0 made and should not have**: that the frozen
 evaluation set was *committed* before measurement (it was **staged**, which
 proves nothing), and C-3.5's verdict, which is **PARTLY MET**, not met. §3.1.
 
-**Approved under D-26 if approved at all: NO INDEPENDENT HUMAN REVIEW OF THIS
-RECORD OR OF THE WORK IT CITES EXISTS, AND D-20 IS NOT SATISFIED.** §7.
+**Approved under D-26: NO INDEPENDENT HUMAN REVIEW OF THIS RECORD OR OF THE
+WORK IT CITES EXISTS, AND D-20 IS NOT SATISFIED.** That is a condition of the
+approval, not a caveat on it. §7.
 
-**Standing effects, unchanged by this record:** **no knowledge write from any
-pipeline exists or may be built** until Gate 2 passes; **Gates 1, 3 (beyond one
-source) and 4 are unaffected and stay as they are**; `ppoProjected` stays
+**Standing effects after the approval:** **no knowledge write exists, and none
+may be built without its own authorization** — Gate 2 passing is **not** an
+implementation authorization (**O-2**); **Gates 1 and 4 stay CLOSED** and Gate 3
+stays approved for **one source and one event type**; `ppoProjected` stays
 **disabled**; **3.6-L stays unauthorized and not started**; no PR, no merge, no
 deployment.
 
@@ -240,12 +244,16 @@ the retriever and this record is the same person approving it. The frozen set,
 the mutation tests and the preserved failing figures are mitigations; they are
 not independence.
 
-## 8. Owner decisions required
+## 8. Owner decisions — DECIDED 6 December 2026
 
-| Ref | Decision | Recommendation |
-|---|---|---|
-| **O-1** | **Approve Gate 2** on §2's evidence, **expressly accepting limitations L-1 to L-9 as part of the grant**, including that **C-3.5 is PARTLY MET and not met** (§3.1), that **both evaluation sets are spent and the held-out one is exposed**, that there is **no PHL / ARE / MEX / GBR fact**, that the **EU EUR 1 000 threshold was never read**, that **Cognee loses to the deterministic floor and never abstains**, and §7's disclosure that **D-20 is not satisfied** | **Approve, on those terms and not on a clean bill.** Scope §5's **four evidence items are met** and the `[APPROVED]` conditions hold and are mechanically asserted. **Not every acceptance criterion passed**: KP-2's **C-3.5 is PARTLY MET**, and C-3.2, C-3.3 and C-3.4 **failed when first measured** and pass now only on the evidence §3 describes. Approving Gate 2 means accepting those limits, not asserting they are absent |
-| **O-2** | Confirm that approving Gate 2 **authorizes no implementation** — no knowledge write may be built without its own authorization, and **3.6-L stays unauthorized** | **Confirm.** Gate 2 unlocks a *capability class*, as Gate 3 did for the ECB |
-| **O-3** | **Authorize the commit** of the staged KP-3 and KP-4 work (§6.1) | **Authorize it to preserve the evidence — but it cannot repair the ordering.** A commit made now records the query file and the artefacts **together, after the fact**; it **cannot retrospectively prove that the frozen set's labels preceded the measurement**, because no commit separates them. That proof does not exist and **cannot be created later**: the only record of the ordering is this session's command sequence. Commit for durability and for a citable id; **do not read it as ordering evidence**. Two `git commit` attempts were refused by this environment's permission classifier, and **no workaround was attempted** |
-| **O-4** | Do you want **PHL/ARE/MEX/GBR coverage** before Gate 2, or as later work? | **Later.** It is blocked on documents only you can supply; **L-1** records the gap, and Gate 2's evidence item does not demand a corridor quota |
-| **O-5** | Given Cognee **loses** to the deterministic floor (§3), is Cognee to be relied on at all, or is it explicitly **explanation-and-audit only**? | **Explanation and audit only**, which is what Stage 1E already says. Recording it here stops a later reader treating Gate 2 as a quality endorsement of Cognee |
+All five were decided by the project owner on 6 December 2026. The
+recommendation column is kept as it was put, so the record shows what was
+proposed as well as what was decided.
+
+| Ref | Decision | Recommendation as put | **Owner's decision** |
+|---|---|---|---|
+| **O-1** | **Approve Gate 2** on §2's evidence, **expressly accepting limitations L-1 to L-9 as part of the grant**, including that **C-3.5 is PARTLY MET and not met** (§3.1), that **both evaluation sets are spent and the held-out one is exposed**, that there is **no PHL / ARE / MEX / GBR fact**, that the **EU EUR 1 000 threshold was never read**, that **Cognee loses to the deterministic floor and never abstains**, and §7's disclosure that **D-20 is not satisfied** | **Approve, on those terms and not on a clean bill.** Scope §5's **four evidence items are met** and the `[APPROVED]` conditions hold and are mechanically asserted. **Not every acceptance criterion passed**: KP-2's **C-3.5 is PARTLY MET**, and C-3.2, C-3.3 and C-3.4 **failed when first measured** and pass now only on the evidence §3 describes. Approving Gate 2 means accepting those limits, not asserting they are absent | **APPROVED**, expressly accepting **L-1 to L-9**, including **C-3.5 PARTLY MET** and **D-20 unsatisfied** |
+| **O-2** | Confirm that approving Gate 2 **authorizes no implementation** — no knowledge write may be built without its own authorization, and **3.6-L stays unauthorized** | **Confirm.** Gate 2 unlocks a *capability class*, as Gate 3 did for the ECB | **CONFIRMED.** No implementation is authorized; **3.6-L remains blocked** |
+| **O-3** | **Authorize the commit** of the staged KP-3 and KP-4 work (§6.1) | **Authorize it to preserve the evidence — but it cannot repair the ordering.** A commit made now records the query file and the artefacts **together, after the fact**; it **cannot retrospectively prove that the frozen set's labels preceded the measurement**, because no commit separates them. That proof does not exist and **cannot be created later**: the only record of the ordering is this session's command sequence. Commit for durability and for a citable id; **do not read it as ordering evidence**. Two `git commit` attempts were refused by this environment's permission classifier, and **no workaround was attempted** | **AUTHORIZED.** Committed as **`2e090c0`** after the approval. **Durability only — it proves no ordering** (§3.1, §6.1) |
+| **O-4** | Do you want **PHL/ARE/MEX/GBR coverage** before Gate 2, or as later work? | **Later.** It is blocked on documents only you can supply; **L-1** records the gap, and Gate 2's evidence item does not demand a corridor quota | **DEFERRED.** **L-1 stands**: no PHL / ARE / MEX / GBR fact, and GBR→PHL — the corridor of every diagnosed PPO failure — has none |
+| **O-5** | Given Cognee **loses** to the deterministic floor (§3), is Cognee to be relied on at all, or is it explicitly **explanation-and-audit only**? | **Explanation and audit only**, which is what Stage 1E already says. Recording it here stops a later reader treating Gate 2 as a quality endorsement of Cognee | **RECORDED: explanation and audit only.** Gate 2 is **not** a quality endorsement of Cognee, which **never abstains** and loses to the floor (**L-3**) |
