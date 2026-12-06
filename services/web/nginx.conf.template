@@ -21,6 +21,29 @@
 limit_req_zone $binary_remote_addr zone=cbdc_api:10m rate=20r/s;
 limit_req_zone $binary_remote_addr zone=cbdc_auth:10m rate=60r/m;
 
+# Phase 3.7-L S1: the scheme the CLIENT used, not the scheme of the hop that reached us.
+#
+# Found by this milestone's own security review, and it was a real defect: the TLS front in
+# tls.conf.template proxies to this server over the container's loopback, so $scheme here is
+# `http` even when the client spoke TLS. Every location below used to assert $scheme, which
+# overwrote the front's `X-Forwarded-Proto: https`. The backend reads that header to decide
+# whether a session cookie gets `Secure` (src/auth/session.ts isSecureRequest), so a login over
+# the TLS port minted a cookie WITHOUT it — and cookies ignore port, so the still-published
+# plaintext listener would then receive it in clear text.
+#
+# The header is trusted ONLY from the container's own loopback, which nothing but the TLS front
+# can be: a request arriving on the published port carries Docker's gateway address, so a client
+# that sets the header itself is ignored and still gets $scheme.
+map $remote_addr $cbdc_trusted_proto {
+    default   "";
+    127.0.0.1 $http_x_forwarded_proto;
+}
+map $cbdc_trusted_proto $cbdc_forwarded_proto {
+    default $scheme;   # absent, untrusted, or anything unrecognised
+    https   https;
+    http    http;
+}
+
 server {
     listen 80;
     server_name _;
@@ -70,7 +93,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $cbdc_forwarded_proto;
     }
 
     # The credential-bearing auth endpoints get the stricter zone (contract v0.5 §6). Declared
@@ -83,7 +106,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $cbdc_forwarded_proto;
     }
 
     # No URI part on proxy_pass: the request path and query go to the backend unchanged.
@@ -95,7 +118,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $cbdc_forwarded_proto;
         # Deliberately NOT changing proxy_buffering or proxy_read_timeout. The stream is unbuffered
         # because the backend sends X-Accel-Buffering: no per response, and the default 60 s read
         # timeout is a safety net that cuts a stream which has stopped sending heartbeats. Raising
@@ -118,7 +141,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $cbdc_forwarded_proto;
         proxy_redirect off;
     }
 
@@ -130,7 +153,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $cbdc_forwarded_proto;
         # Keycloak builds absolute URLs from KC_HOSTNAME, so nothing is rewritten here.
         proxy_redirect off;
     }

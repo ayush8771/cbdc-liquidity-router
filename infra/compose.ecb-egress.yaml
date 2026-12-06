@@ -4,6 +4,7 @@
 # It is a STANDALONE file, used on its own:
 #
 #   docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check
+#   docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check-service   # 3.7-L S3
 #   docker compose -f infra/compose.ecb-egress.yaml run --rm ecb-fetch        # G-9, once
 #
 # It does NOT extend infra/compose.yaml, adds no service to any existing stack,
@@ -82,6 +83,40 @@ services:
     depends_on:
       egress-proxy:
         condition: service_healthy
+
+  # Phase 3.7-L S3 (A-9 T-5): the SAME checks, run from the container the adapter
+  # runs in. `egress-check` above proves the confinement from inside a container
+  # on the private network; this one proves it from inside the container that has
+  # the shipped adapter package mounted, which is the one that would make a
+  # request. Mounts are `ecb-fetch`'s, minus the evidence volume: it writes
+  # nothing. It makes no provider request and names no real host.
+  egress-check-service:
+    <<: *fetcher
+    command: ["python", "-u", "ecb_fetch/egress_check.py"]
+    environment:
+      # Mapping keys merge, so the anchor's proxy, allowlist and PYTHONDONTWRITEBYTECODE
+      # survive. This one makes the adapter mount REQUIRED rather than incidental: without
+      # it the S3 check fails instead of quietly not running.
+      CBDC_S3_SERVICE_CONTAINER: "1"
+      ECB_EGRESS_PROXY: egress-proxy:8888
+      ECB_EGRESS_ALLOW: data-api.ecb.europa.eu
+      PYTHONDONTWRITEBYTECODE: "1"
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ./ecb_fetch
+        target: /work/ecb_fetch
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../services/ingestion/cbdc_ingestion
+        target: /work/cbdc_ingestion
+        read_only: true
+        bind:
+          create_host_path: false
 
   # G-9: the single authorized fetch. Run once, by hand, after S5 passes.
   ecb-fetch:

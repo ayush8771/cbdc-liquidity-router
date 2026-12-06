@@ -43,6 +43,16 @@ export interface ObservationInstruments {
   newestDropped(): void;
   /** A stream destroyed after no drain within 10 s (§6.3). */
   destroyedNoDrain(): void;
+  /**
+   * One adapter fault, by its AD-5 §7.1 class (Phase 3.7-L S4).
+   *
+   * The counter was in AD-8's catalogue from the start but nothing wrote it, so
+   * three of §7.3's rules — S-2, S-3 and B-1 — could only ever be asserted
+   * silent, which is what L-A2 records as a limitation rather than a pass. The
+   * class is a plain string for the same reason `sourceId` is: this module
+   * imports no observation constant.
+   */
+  adapterFault(cls: string): void;
 }
 
 /** The default: records nothing, so OBSERVABILITY=off changes no behaviour. */
@@ -58,4 +68,5 @@ export const NO_INSTRUMENTS: ObservationInstruments = Object.freeze({
   coalesced: () => {},
   newestDropped: () => {},
   destroyedNoDrain: () => {},
+  adapterFault: () => {},
 });

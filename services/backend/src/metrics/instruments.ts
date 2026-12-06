@@ -40,6 +40,7 @@ export function createInstruments(sourceId: string, registry: Registry = createO
     coalesced: () => guard(() => registry.inc("stream_coalesced_updates_total", source)),
     newestDropped: () => guard(() => registry.inc("stream_newest_dropped_total", source)),
     destroyedNoDrain: () => guard(() => registry.inc("stream_destroyed_no_drain_total")),
+    adapterFault: (cls) => guard(() => registry.inc("observation_adapter_faults_total", { ...source, class: cls })),
   };
   return { registry, instruments };
 }
@@ -49,6 +50,14 @@ export interface GaugeSources {
   readonly sourceId: string;
   /** The INTERNAL status set of AD-5 §9.2, which includes `down`. */
   status(): string;
+  /**
+   * Phase 3.7-L S4: true when the current failure is a class that never
+   * self-heals, which makes the INTERNAL status `down` rather than `outage`.
+   * Absent leaves every status exactly as it was, so the D-24 gauge is
+   * unchanged without it. Nothing on the wire or in the panel sees this: the
+   * source's PUBLISHED status set is still the approved three values.
+   */
+  permanentFault?(): boolean;
   /** Open streams (§6.3). */
   connections(): number;
   /** Per subject: its age in ms and its freshness, or null when unavailable. */
@@ -75,7 +84,11 @@ export function createCollector(registry: Registry, sources: GaugeSources): () =
       registry.resetGauge("observation_freshness_state");
       registry.resetGauge("stream_connections");
       registry.resetGauge("observation_breaker_state");
-      const status = sources.status();
+      const reported = sources.status();
+      // `down` is the §9.2 INTERNAL status, and this is the only place it is
+      // ever derived: an unrecoverable fault presents as an outage everywhere
+      // else, which is precisely why AD-8 §7.3 makes S-2 the actionable signal.
+      const status = reported === "outage" && sources.permanentFault?.() === true ? "down" : reported;
       for (const name of STATUSES) {
         registry.set("observation_source_status", { ...source, status: name }, name === status ? 1 : 0);
       }

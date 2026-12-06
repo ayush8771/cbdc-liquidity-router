@@ -117,7 +117,7 @@ export interface Config {
    * the host is not configurable and the port is only checked here; exposing
    * it beyond this host would be Gate 4, which is CLOSED.
    */
-  observability: { port: number } | undefined;
+  observability: { port: number; token: string | undefined } | undefined;
 }
 
 export const DEFAULTS = {
@@ -363,6 +363,21 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
   ) {
     problems.push("OBSERVABILITY_PORT must be a port number between 1 and 65535");
   }
+  // Phase 3.7-L S6 (P-4): a bearer token for the metrics surface. Absent, the
+  // surface behaves exactly as 3.7-S approved it — loopback-only and
+  // unauthenticated — so this is off by default. Set, it is REQUIRED on
+  // /metrics, which is the configuration S5 evidences recovery on. 32
+  // characters is a floor, not advice: a short shared secret on a surface that
+  // answers in milliseconds is not a control.
+  // readSecret, not read: a plain env var lands in `docker inspect`, `docker compose config`
+  // and /proc/<pid>/environ. The _FILE form is how every other credential here is passed
+  // (AD10-D9), and this is a credential.
+  const observabilityTokenRead = readSecret(env, "OBSERVABILITY_TOKEN");
+  if (observabilityTokenRead.problem !== undefined) problems.push(observabilityTokenRead.problem);
+  const observabilityToken = observabilityTokenRead.value;
+  if (observabilityToken !== undefined && observabilityToken.length < 32) {
+    problems.push("OBSERVABILITY_TOKEN, when set, must be at least 32 characters");
+  }
 
   // Exactly one mode's settings are read and validated: `dev` never needs an
   // issuer, and `oidc` never reads the token file (contract v0.5 §1).
@@ -443,7 +458,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
       observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin, handoff, routeStatus },
     contextClaims,
     reviewQueue,
-    observability: observabilityRaw === "on" ? { port: observabilityPort } : undefined,
+    observability: observabilityRaw === "on" ? { port: observabilityPort, token: observabilityToken } : undefined,
   });
 }
 

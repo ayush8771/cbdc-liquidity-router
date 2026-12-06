@@ -70,8 +70,15 @@ class EcbHttpsTransport:
     kind = KIND
 
     def __init__(self, host: str, *, allowlist: Sequence[str],
-                 proxy: Optional[str] = None, series_key: str = "") -> None:
+                 proxy: Optional[str] = None, series_key: str = "",
+                 port: int = 443) -> None:
         self.host = str(host).strip().lower()
+        # 443 for the provider, and the only reason this is a parameter is
+        # Phase 3.7-L S2: the live-transport fault set drives this same class
+        # against LOCAL endpoints on ephemeral ports, so the faults are
+        # exercised on a real socket and a real TLS handshake rather than
+        # simulated in-process. It changes no default and no provider path.
+        self.port = int(port)
         self.allowlist = tuple(h.strip().lower() for h in allowlist)
         if self.host not in self.allowlist:
             raise ClientFailure("egress_host_not_allowed", transient=False)
@@ -87,7 +94,7 @@ class EcbHttpsTransport:
         """A TCP socket to the host, through the proxy when one is configured."""
         if self.proxy is None:
             try:
-                return socket.create_connection((self.host, 443), timeout=CONNECT_TIMEOUT_S)
+                return socket.create_connection((self.host, self.port), timeout=CONNECT_TIMEOUT_S)
             except socket.gaierror:
                 raise ClientFailure("dns_resolution_failed") from None
             except OSError as exc:
@@ -101,7 +108,8 @@ class EcbHttpsTransport:
         except OSError as exc:
             raise ClientFailure(f"proxy_unreachable:{exc.__class__.__name__}") from None
         sock.settimeout(CONNECT_TIMEOUT_S)
-        request = f"CONNECT {self.host}:443 HTTP/1.1\r\nHost: {self.host}:443\r\n\r\n"
+        request = (f"CONNECT {self.host}:{self.port} HTTP/1.1\r\n"
+                   f"Host: {self.host}:{self.port}\r\n\r\n")
         # Read to the end of the proxy's reply, not one `recv`. A status line
         # split across two segments would otherwise read as a refusal, and a
         # refusal here is classified PERMANENT — a transient read would retire
@@ -202,7 +210,12 @@ class EcbHttpsTransport:
         headers = {}
         for line in lines[1:]:
             name, _, value = line.partition(":")
-            headers[name.strip().lower()] = value.strip()
+            key = name.strip().lower()
+            # Two different Content-Lengths are a framing contradiction, and last-wins would
+            # pick one of them silently. Refused.
+            if key == "content-length" and key in headers and headers[key] != value.strip():
+                raise ClientFailure("duplicate_content_length", transient=False) from None
+            headers[key] = value.strip()
         body = rest
         while len(body) < MAX_BODY_BYTES:
             try:
@@ -214,8 +227,36 @@ class EcbHttpsTransport:
             if not chunk:
                 break
             body += chunk
+        # Phase 3.7-L S2 found this: a connection that ended part-way through the
+        # body was returned as a complete 200 with a short body, because only an
+        # ERROR on recv was treated as a reset and an orderly close was not. The
+        # live reset case classified as `no_data_row`, and a truncated prefix
+        # that happened to parse as one full CSV row would have been accepted as
+        # a value — the partial response AD-5 §7.3 forbids. A promised length
+        # that did not arrive is the same whole-response rejection as a reset.
         if len(body) >= MAX_BODY_BYTES:
             truncated = True
+        declared = headers.get("content-length")
+        # Checked AFTER truncation, and not when the read stopped at the cap: an
+        # oversized body is already a whole-response rejection with its own
+        # reason (`truncated`), and reporting it as a reset instead would change
+        # a permanent refusal into a retried one. Not with a transfer encoding
+        # either: there the length is the encoding's, and the dechunker below is
+        # what decides the body is complete.
+        if declared is not None and not truncated and headers.get("transfer-encoding", "") == "":
+            try:
+                expected = int(declared)
+            except ValueError:
+                raise ClientFailure("unparsable_content_length", transient=False) from None
+            if expected < 0:
+                raise ClientFailure("unparsable_content_length", transient=False) from None
+            if len(body) < expected:
+                raise ClientFailure("connection_reset_mid_response") from None
+            # Longer than declared is not a short read but a SURPLUS, and on a CSV path a
+            # surplus is an extra row. Refused rather than truncated to the declared length:
+            # a response that disagrees with its own framing is not one to guess about.
+            if len(body) > expected:
+                raise ClientFailure("content_length_mismatch", transient=False) from None
         # Chunked transfer: the adapter's parser needs the entity, so unwrap the
         # one encoding that is not the entity itself. Anything else is refused
         # rather than guessed at.

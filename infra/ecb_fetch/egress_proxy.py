@@ -67,13 +67,14 @@ def parse_connect(request: bytes) -> tuple:
 
 
 class Proxy:
-    def __init__(self, allowlist, port: int) -> None:
+    def __init__(self, allowlist, port: int, bind: str = "0.0.0.0") -> None:
         # A tuple, lower-cased once: the policy is fixed at start and cannot be
         # changed by a request.
         self.allowlist = tuple(host.strip().lower() for host in allowlist if host.strip())
         if not self.allowlist:
             raise SystemExit("an empty allowlist would allow nothing; pass --allow HOST")
         self.port = int(port)
+        self.bind = str(bind)
         self.refusals = 0
         self.tunnels = 0
 
@@ -163,7 +164,11 @@ class Proxy:
     def serve(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("0.0.0.0", self.port))
+        # Defaults to every interface, which is right INSIDE the gateway-less `ecb_private`
+        # network where there is no other interface to reach. Phase 3.7-L's harness runs this
+        # same proxy as a HOST process, where that default would publish a CONNECT proxy on the
+        # LAN, so it passes --bind 127.0.0.1. The container's behaviour is unchanged.
+        listener.bind((self.bind, self.port))
         listener.listen(8)
         LOG.info("allowlist=%s port=%s", ",".join(self.allowlist), self.port)
         print(f"PROXY READY allowlist={','.join(self.allowlist)} port={self.port}", flush=True)
@@ -177,10 +182,13 @@ def main(argv=None) -> int:
     parser.add_argument("--allow", action="append", default=[],
                         help="a host that CONNECT may reach; repeatable")
     parser.add_argument("--port", type=int, default=8888)
+    parser.add_argument("--bind", default="0.0.0.0",
+                        help="the address to listen on; 0.0.0.0 inside the gateway-less Compose "
+                             "network, 127.0.0.1 when this runs as a host process (3.7-L S2)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
                         stream=sys.stdout)
-    Proxy(args.allow, args.port).serve()
+    Proxy(args.allow, args.port, args.bind).serve()
     return 0
 
 

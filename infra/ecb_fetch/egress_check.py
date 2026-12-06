@@ -23,6 +23,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 PROXY = os.environ.get("ECB_EGRESS_PROXY", "egress-proxy:8888")
 ALLOWED = os.environ.get("ECB_EGRESS_ALLOW", "data-api.ecb.europa.eu")
@@ -147,6 +148,38 @@ def main() -> int:
                         and k.upper() not in BASE_IMAGE_VARIABLES)
     record("no credential-like variable is present in the fetcher's environment",
            not suspicious, ",".join(suspicious))
+
+    # --- 7. Phase 3.7-L S3: WHICH container this ran in.
+    # Every check above is made from inside the container, by this process — the
+    # point A-9 T-5 asks for, and the reason it is not an external probe. What
+    # was missing is that it ran in the `egress-check` container rather than the
+    # one the adapter runs in. The `egress-check-service` service in
+    # infra/compose.ecb-egress.yaml mounts the SHIPPED adapter package, exactly
+    # as `ecb-fetch` does, so this reports which of the two is present instead
+    # of leaving it to the reader.
+    # "Ran inside the container" is true of this process by construction, so it is stated and
+    # NOT counted: a check that cannot fail is not evidence. What CAN fail, and is the fact S3
+    # needs, is that the container is the one the adapter runs in. That check exists only in
+    # the `egress-check-service` service, so the pre-existing `egress-check` run is unchanged.
+    adapter_present = any((Path(p) / "cbdc_ingestion" / "adapters" / "ecb_fx.py").is_file()
+                          for p in ("/work", "."))
+    print("INFO every check above was made from INSIDE this container, by this process, not by "
+          "an external probe", flush=True)
+    # In the service container the mount is REQUIRED, so its absence is a FAIL rather than a
+    # missing line: a typo in the compose target would otherwise leave the run green with the
+    # claim silently dropped. CBDC_S3_SERVICE_CONTAINER is set by that service and nothing else.
+    if os.environ.get("CBDC_S3_SERVICE_CONTAINER") == "1":
+        record("S3: this is the SERVICE container, and the shipped adapter package IS mounted "
+               "here, so the confinement is asserted where a request would be made",
+               adapter_present,
+               "the adapter package is missing: check the bind in compose.ecb-egress.yaml"
+               if not adapter_present else "")
+    elif adapter_present:
+        record("S3: the shipped adapter package is mounted here, so the confinement is asserted "
+               "where a request would be made", True)
+    else:
+        print("INFO the adapter package is NOT mounted here, so this run says nothing about the "
+              "service container: use the `egress-check-service` service for S3", flush=True)
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} egress checks as specified", flush=True)

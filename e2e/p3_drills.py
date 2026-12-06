@@ -43,7 +43,9 @@ Exit status: 0 when every drill passed, 1 on any failure, 2 on unusable argument
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -328,6 +330,47 @@ def drill_r6(ctx) -> None:
               "R-6: and it starts again afterwards, so the drill leaves the stack usable")
 
 
+# ------------------------------------------------------------------- 3.7-L S5: the TLS configuration
+def check_tls_endpoint(ctx, state: dict) -> None:
+    """Asserts the TLS listener is live before and after the drills (Phase 3.7-L S5).
+
+    **What this does and does not claim.** The drills are re-run on the TLS
+    CONFIGURATION: the stack carries `infra/compose.tls.yaml`, so TLS is
+    terminated, HSTS is set, and the certificate is the run's own. The drills
+    themselves still drive the plaintext loopback port, which that configuration
+    publishes too (acceptance criterion 1 requires it to keep working) — so this
+    is recovery evidenced ON the deployable configuration, not every drill step
+    re-driven over TLS. `e2e/p3_tls.py` is what proves the TLS endpoint serves
+    the API, with 19 checks of its own.
+    """
+    tls = state["tls"]
+    context = ssl.create_default_context(cafile=str(Path(tls["dir"]) / "ca.crt"))
+    connection = http.client.HTTPSConnection("localhost", int(tls["port"]), context=context, timeout=20)
+    status, body, hsts, detail = 0, b"", "", ""
+    try:
+        connection.request("GET", "/healthz")
+        response = connection.getresponse()
+        status, body = response.status, response.read()
+        hsts = response.getheader("strict-transport-security") or ""
+    except (ssl.SSLError, OSError) as error:
+        # Recorded as a failed check, not raised: a dead TLS listener is a result, and a
+        # traceback here would skip every drill instead of reporting the one thing wrong.
+        detail = f"{error.__class__.__name__}: {error}"
+    finally:
+        connection.close()
+    ctx.check(status == 200 and body.strip() == b"ok",
+              "S5: the drills run on the TLS CONFIGURATION, and its TLS endpoint answers",
+              detail or f"status={status}")
+    ctx.check(hsts.replace(" ", "") == f"max-age={tls['hsts_max_age']}",
+              f"S5: with HSTS at the deliberately short {tls['hsts_max_age']} s", hsts or "absent")
+    ctx.info("S5 LIMITATION: the drills drive the plaintext loopback port, which this same "
+             "configuration publishes; e2e/p3_tls.py is the TLS endpoint's own evidence.")
+    ctx.info("S5 LIMITATION: verify-db-roles.mjs is NOT re-run after R-5. This disposable stack "
+             "never had db-roles.sql applied, so there is no `as before` to compare with, and "
+             "applying roles here would be a privilege change this slice may not make "
+             "(acceptance criterion 6).")
+
+
 # ------------------------------------------------------------------------------------ run
 def run_drills(ctx, only, work: Path) -> int:
     baseline = fingerprint(ctx, "baseline")
@@ -359,6 +402,10 @@ def main(argv=None) -> int:
     ap.add_argument("--project", help="run against a stack already made by p3_stack.py up --fault")
     ap.add_argument("--root", type=Path, default=p3.default_root())
     ap.add_argument("--out", type=Path, help="where to write the JSON report")
+    ap.add_argument("--tls", action="store_true",
+                    help="Phase 3.7-L S5: run the drills on the TLS CONFIGURATION — the stack is started with "
+                         "infra/compose.tls.yaml, so recovery is evidenced on the configuration that would be "
+                         "deployed rather than only on the plaintext one")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args(argv)
     only = [d.strip().upper() for d in (args.only or "").split(",") if d.strip()]
@@ -371,15 +418,25 @@ def main(argv=None) -> int:
     extra = {"OBSERVABILITY": "on"}
     try:
         state = (p3.load_state(args.root, args.project) if not owned
-                 else p3.up(args.root, None, True, 3, True, None, extra))
+                 else p3.up(args.root, None, True, 3, True, None, extra, tls=args.tls))
     except p3.HarnessError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     # make_ctx reads the stack's own token file and the shared message schemas, so every check
     # below goes through the same validated client the stream probe uses.
+    # 3.7-L S5: --tls must never be silently ignored. Against an existing stack the flag
+    # cannot start an overlay, so a run that says TLS and is not would otherwise report green.
+    if args.tls and not state.get("tls"):
+        print("error: --tls needs a stack started with the TLS overlay; with --project, start it "
+              "as `p3_stack.py up --fault --tls` first", file=sys.stderr)
+        if owned:
+            p3.cleanup(state, args.root)
+        return 2
     ctx = sp.make_ctx(state)
     status = 1
     try:
+        if state.get("tls"):
+            check_tls_endpoint(ctx, state)
         run_drills(ctx, only, Path(state["work"]))
         status = sp.finish(ctx, full=False)
     finally:

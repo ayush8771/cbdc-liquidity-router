@@ -1,7 +1,7 @@
 import type { Logger } from "../logger.js";
 import { FUTURE_TOLERANCE_MS, PAIR_KEYS, pairKey } from "./constants.js";
 import { NO_INSTRUMENTS, type ObservationInstruments } from "../metrics/port.js";
-import { timestampMs, validateEnvelope, type FxEnvelope } from "./envelope.js";
+import { BOUNDARY_REJECT_REASONS, timestampMs, validateEnvelope, type FxEnvelope } from "./envelope.js";
 
 // The latest-observation state (AD-1 v0.5 §3.4): at most one current event
 // per allowlisted pair, so at most 4 events in memory. Nothing is persisted,
@@ -91,6 +91,12 @@ export function createObservationStore(options: {
     const validated = validateEnvelope(raw);
     if (!validated.ok) {
       instruments.event("rejected");
+      // Phase 3.7-L S4: a refusal that is the TRUST BOUNDARY'S, not a schema
+      // slip — an unapproved source, an event type this boundary never admits,
+      // or real data offered where only synthetic is allowed. AD-8 §7.3's B-1
+      // calls it a safety property, not a performance one, and until now the
+      // counter it reads was never written by anything.
+      if (BOUNDARY_REJECT_REASONS.includes(validated.reason)) instruments.adapterFault("boundary");
       refuse("rejected", validated.reason, validated.eventId);
       return { kind: "rejected", reason: validated.reason };
     }

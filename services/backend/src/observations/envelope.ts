@@ -25,6 +25,23 @@ export type RejectReason =
   | "retrieved_after_emitted"
   | "hash_mismatch";
 
+/**
+ * The refusals that are the TRUST BOUNDARY'S, as against a malformed message
+ * (Phase 3.7-L S4): an unapproved source, and real data offered where only synthetic is
+ * allowed. Each is a PROVENANCE refusal, which is what AD-8 §7.3's B-1 is for — a safety
+ * property, not a performance one — and neither can be produced by a well-behaved peer.
+ *
+ * `unsupported_event_type` is deliberately NOT here, on this milestone's adversarial review:
+ * B-1 is `error_paged` with no debounce, and 3.6-S admits `announcement` and `bank_holiday` at
+ * the review intake, so the day ingestion offers one on `GET /v1/latest` every poll would page
+ * a safety alert for a refusal that is merely "not this slice's event type". A schema slip, a
+ * bad date and a hash mismatch are not boundary refusals either.
+ */
+export const BOUNDARY_REJECT_REASONS: readonly RejectReason[] = Object.freeze([
+  "not_synthetic",
+  "observed_source_not_approved",
+]);
+
 export interface FxPayload {
   base_currency: string;
   quote_currency: string;

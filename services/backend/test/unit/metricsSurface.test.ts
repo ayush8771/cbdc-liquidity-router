@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { FORBIDDEN_LABEL_NAMES, SPECS, createObservabilityRegistry } from "../../src/metrics/catalogue.js";
 import { createCollector, createInstruments } from "../../src/metrics/instruments.js";
 import { MAX_SERIES_PER_METRIC, MetricError, createRegistry } from "../../src/metrics/registry.js";
-import { EXPOSITION_CONTENT_TYPE, SurfaceError, createSurface, handle } from "../../src/metrics/surface.js";
+import { EXPOSITION_CONTENT_TYPE, SurfaceError, bearerAccepted, createSurface, handle } from "../../src/metrics/surface.js";
 import { parseExposition, quantile } from "../../src/metrics/alerts.js";
 import { createObservationStore } from "../../src/observations/store.js";
 import { SOURCE_ID } from "../../src/observations/constants.js";
@@ -218,5 +218,54 @@ describe("the instrument port cannot cost an event (AD-6 T-1)", () => {
     // Every instrument call hits "unknown metric"; the event is still accepted.
     assert.equal(store.ingest(eventAt(T0), T0 + 10).kind, "update");
     assert.equal(store.counters().accepted, 1);
+  });
+});
+
+// Phase 3.7-L S6: authentication on the metrics surface (P-4).
+describe("3.7-L S6: the metrics surface can require a bearer token", () => {
+  const registry = createObservabilityRegistry();
+  const token = "tkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk";
+
+  it("without a token configured, nothing changes: this is the D-24 default", () => {
+    assert.equal(handle({ registry }, "GET", "/metrics").status, 200);
+    assert.equal(handle({ registry, token: undefined }, "GET", "/metrics").status, 200);
+    assert.equal(handle({ registry, token: "" }, "GET", "/metrics").status, 200);
+  });
+
+  it("with a token configured, /metrics without it is 401 and exposes no counter", () => {
+    const answer = handle({ registry, token }, "GET", "/metrics");
+    assert.equal(answer.status, 401);
+    assert.doesNotMatch(answer.body, /observation_/);
+  });
+
+  it("a wrong token, a wrong scheme and a prefix of the right token are all refused", () => {
+    for (const header of [
+      "Bearer wrong",
+      `Basic ${token}`,
+      token,
+      `Bearer ${token.slice(0, -1)}`,
+      `Bearer ${token}x`,
+      "Bearer ",
+    ]) {
+      assert.equal(handle({ registry, token }, "GET", "/metrics", header).status, 401, header);
+    }
+  });
+
+  it("the right token is accepted, and the scheme is case-insensitive as RFC 7235 requires", () => {
+    for (const header of [`Bearer ${token}`, `bearer ${token}`, `BEARER  ${token}  `]) {
+      assert.equal(handle({ registry, token }, "GET", "/metrics", header).status, 200, header);
+    }
+  });
+
+  it("/ready stays open, so a token can never stop a restart from being observed", () => {
+    const answer = handle({ registry, token, ready: () => ({ ready: true, detail: {} }) }, "GET", "/ready");
+    assert.equal(answer.status, 200);
+  });
+
+  it("the comparison does not throw on a length mismatch, which would itself leak the length", () => {
+    assert.equal(bearerAccepted(token, "Bearer short"), false);
+    assert.equal(bearerAccepted(token, `Bearer ${"x".repeat(500)}`), false);
+    assert.equal(bearerAccepted(token, undefined), false);
+    assert.equal(bearerAccepted(undefined, undefined), true);
   });
 });

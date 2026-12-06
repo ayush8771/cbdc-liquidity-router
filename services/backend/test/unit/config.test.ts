@@ -345,12 +345,13 @@ describe("loadConfig: OBSERVABILITY (Phase 3.7-S, S1)", () => {
 
   it('is off for "off" and on only for "on", with the default port', () => {
     assert.equal(loadConfig(validEnv({ OBSERVABILITY: "off" })).observability, undefined);
-    assert.deepEqual(loadConfig(validEnv({ OBSERVABILITY: "on" })).observability, { port: 9464 });
+    assert.deepEqual(loadConfig(validEnv({ OBSERVABILITY: "on" })).observability, { port: 9464, token: undefined });
   });
 
   it("takes a port, and refuses one that is not a port", () => {
     assert.deepEqual(loadConfig(validEnv({ OBSERVABILITY: "on", OBSERVABILITY_PORT: "19464" })).observability, {
       port: 19464,
+      token: undefined,
     });
     for (const value of ["0", "65536", "-1", "9464.5", "abc"]) {
       assert.ok(problemsFor(validEnv({ OBSERVABILITY_PORT: value })).some((p) => p.includes("OBSERVABILITY_PORT")), value);
@@ -365,8 +366,22 @@ describe("loadConfig: OBSERVABILITY (Phase 3.7-S, S1)", () => {
 
   it("needs no database, no feed and no stream: it only reads counters", () => {
     const config = loadConfig(validEnv({ OBSERVABILITY: "on", DATABASE_URL: undefined, OBSERVATIONS_URL: undefined }));
-    assert.deepEqual(config.observability, { port: 9464 });
+    assert.deepEqual(config.observability, { port: 9464, token: undefined });
     assert.equal(config.observations, undefined);
+  });
+
+  // Phase 3.7-L S6 (P-4): the surface's bearer token. Absent is the D-24 state.
+  it("the metrics token is absent by default, and a short one is refused rather than accepted", () => {
+    const token = "k".repeat(32);
+    assert.deepEqual(loadConfig(validEnv({ OBSERVABILITY: "on", OBSERVABILITY_TOKEN: token })).observability, {
+      port: 9464,
+      token,
+    });
+    assert.ok(
+      problemsFor(validEnv({ OBSERVABILITY: "on", OBSERVABILITY_TOKEN: "short" })).some((p) =>
+        p.includes("OBSERVABILITY_TOKEN"),
+      ),
+    );
   });
 });
 

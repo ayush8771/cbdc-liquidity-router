@@ -1,0 +1,44 @@
+# Phase 3.7-L S1: the PRIVATE TLS overlay. Owner decisions Q-1, Q-2, Q-3.
+#
+# It is an overlay, used as a third -f after the base file and any other overlay:
+#
+#   CBDC_TLS_DIR=<dir outside the checkout> CBDC_ENV_DIR=... \
+#     docker compose -f infra/compose.yaml -f infra/compose.observations.yaml \
+#                    -f infra/compose.tls.yaml --profile full --profile observations up
+#
+# Without this -f nothing below applies: the web service listens on port 80 only and the
+# D-24 default is byte-for-byte what Phase 2 approved. That is acceptance criterion 1.
+#
+# It changes ONE service. It adds no service, no network, no volume, no database, no
+# privilege and no environment file, and it publishes on host loopback only (D-16; Gate 4
+# governs every exposure beyond the private environment and stays CLOSED).
+#
+# CBDC_TLS_DIR holds server.crt and server.key, generated at run time OUTSIDE the
+# checkout by infra/scripts/gen_tls_cert.sh. Neither is ever committed (BL-1), and this
+# file refuses to start without the directory rather than inventing one.
+services:
+  web:
+    environment:
+      # The image's filter plus WEB_HSTS_, which tls.conf.template needs. Restated in
+      # full because `environment` replaces the value rather than extending it.
+      NGINX_ENVSUBST_FILTER: "^(BACKEND_|IDP_|NGINX_LOCAL_RESOLVERS|WEB_HSTS_)"
+      # Deliberately short (Q-2, BL-7). 60 s is long enough for a test run and too short
+      # to strand unrelated local work on 127.0.0.1.
+      WEB_HSTS_MAX_AGE: ${WEB_HSTS_MAX_AGE:-60}
+    ports:
+      # Compose MERGES ports across files, so 8080 -> 80 from the base file stays and the
+      # plaintext path keeps working beside TLS, which criterion 1 requires.
+      - "127.0.0.1:${WEB_TLS_HOST_PORT:-8443}:443"
+    volumes:
+      - type: bind
+        source: ${CBDC_TLS_DIR:?set CBDC_TLS_DIR to the directory holding server.crt and server.key (infra/scripts/gen_tls_cert.sh)}
+        target: /etc/nginx/tls
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../services/web/tls.conf.template
+        target: /etc/nginx/templates/tls.conf.template
+        read_only: true
+        bind:
+          create_host_path: false

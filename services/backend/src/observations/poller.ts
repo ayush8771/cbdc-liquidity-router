@@ -14,6 +14,7 @@ import {
   type SourceStatus,
 } from "./constants.js";
 import { parseLatestResponse } from "./latestResponse.js";
+import { NO_INSTRUMENTS, type ObservationInstruments } from "../metrics/port.js";
 import type { ApplyResult, ObservationStore } from "./store.js";
 
 // Express as a client of ingestion's `GET /v1/latest` (AD-1 v0.5 §3.1).
@@ -131,6 +132,37 @@ export function retryAfterDelayMs(value: string | undefined): number {
 /** What a poll's outcome means for the schedule. */
 export type PollVerdict = { ok: true; events: unknown[] } | { ok: false; reason: string; delayMs: number };
 
+/**
+ * AD-5 §7.1's fault class for a poll failure reason (Phase 3.7-L S4).
+ *
+ * The classes are the adapter's own set, so S-3's `rate_limited` and the
+ * permanent classes mean here what they mean in `cbdc_ingestion.adapters.faults`.
+ * A permanent class never self-heals, which is the whole point of S-2: it is
+ * indistinguishable from an outage on the wire, so the metric is the only place
+ * the difference is actionable (AD-8 §7.3's own words).
+ */
+export function faultClassFor(reason: string): string {
+  if (reason === "http_429") return "rate_limited";
+  if (reason === "http_5xx") return "provider_unavailable";
+  if (reason === "network" || reason === "timeout" || reason === "aborted") return "transient_network";
+  // Everything left is the source breaking its contract: a redirect, a 4xx, the
+  // wrong content type, a body that is not the agreed shape.
+  return "contract_violation";
+}
+
+/**
+ * The failure REASONS that do not self-heal, so `down` rather than `outage` (AD-5 §7.2).
+ *
+ * Keyed on the reason, not on the class, and this milestone's adversarial review is why: most
+ * of what `faultClassFor` labels `contract_violation` DOES self-heal. `invalid_json`,
+ * `content_type`, `bad_response` and `too_large` are exactly what a restarting ingestion
+ * container produces for a moment, and keying `down` on the class would have paged S-2 —
+ * "error_paged", no debounce, "it never self-heals" — for a source that recovers on the next
+ * poll. `contract_fault` is the one that means what S-2 means: a 3xx, a 401, a 403 or another
+ * 4xx, which retrying does not make allowed.
+ */
+export const PERMANENT_FAULT_REASONS: readonly string[] = Object.freeze(["contract_fault"]);
+
 export function classify(outcome: FetchOutcome): PollVerdict {
   if (outcome.kind !== "response") return { ok: false, reason: outcome.kind, delayMs: POLL_INTERVAL_MS };
   const { status } = outcome;
@@ -160,6 +192,13 @@ export interface Poller {
   status(): SourceStatus;
   /** Polls currently in flight; never more than 1. */
   inFlight(): number;
+  /**
+   * True when the last failure was a class that never self-heals (3.7-L S4).
+   * Read only by the metrics collector, to tell `down` from `outage`. The wire,
+   * the panel and `status()` are unchanged: SourceStatus is still the approved
+   * three-value set, so no displayed state and no response changes.
+   */
+  permanentFault(): boolean;
 }
 
 export interface PollerOptions {
@@ -171,10 +210,13 @@ export interface PollerOptions {
   onUpdate?: (result: Extract<ApplyResult, { kind: "update" }>) => void;
   /** Called on every source-status change. */
   onStatus?: (status: SourceStatus) => void;
+  /** Phase 3.7-L: AD-8 §7.1 instruments. Absent records nothing. */
+  instruments?: ObservationInstruments;
 }
 
 export function createPoller(options: PollerOptions): Poller {
   const { fetch, store, logger } = options;
+  const instruments = options.instruments ?? NO_INSTRUMENTS;
   const clock = options.clock ?? systemClock;
   let status: SourceStatus = "starting";
   let running = false;
@@ -185,6 +227,7 @@ export function createPoller(options: PollerOptions): Poller {
   let consecutiveFailures = 0;
   let inFlight = 0;
   let lastFailureReason: string | undefined;
+  let lastFaultClass: string | undefined;
 
   const setStatus = (next: SourceStatus) => {
     if (next === status) return;
@@ -235,6 +278,7 @@ export function createPoller(options: PollerOptions): Poller {
       }
       consecutiveFailures = 0;
       lastFailureReason = undefined;
+      lastFaultClass = undefined;
       armOutageTimer();
       setStatus("ok");
       schedule(Math.max(0, POLL_INTERVAL_MS - (clock.now() - startedAt)));
@@ -242,6 +286,8 @@ export function createPoller(options: PollerOptions): Poller {
     }
 
     consecutiveFailures += 1;
+    lastFaultClass = faultClassFor(verdict.reason);
+    instruments.adapterFault(lastFaultClass);
     // One log line per change of failure reason, never a body or header.
     if (verdict.reason !== lastFailureReason) {
       logger.warn("observation poll failed", { reason: verdict.reason });
@@ -271,5 +317,6 @@ export function createPoller(options: PollerOptions): Poller {
     },
     status: () => status,
     inFlight: () => inFlight,
+    permanentFault: () => lastFailureReason !== undefined && PERMANENT_FAULT_REASONS.includes(lastFailureReason),
   };
 }

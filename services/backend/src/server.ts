@@ -219,6 +219,9 @@ server.once("listening", () => {
     const collect = createCollector(metrics.registry, {
       sourceId: SOURCE_ID,
       status: () => observations?.poller.status() ?? "starting",
+      // 3.7-L S4: the only reader of this. It makes the INTERNAL gauge `down`
+      // rather than `outage`; `status()` above, and so the wire, is unchanged.
+      permanentFault: () => observations?.poller.permanentFault() ?? false,
       connections: () => observations?.hub.stats().total ?? 0,
       values: () =>
         observations === undefined
@@ -232,6 +235,7 @@ server.once("listening", () => {
       registry: metrics.registry,
       logger,
       port: config.observability.port,
+      token: config.observability.token,
       collect,
       // Readiness of the OBSERVATION path only: the API's own readiness stays
       // `GET /api/v1/health`, unchanged, and never depends on this (AD-1 §3.5).

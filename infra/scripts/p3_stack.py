@@ -45,6 +45,9 @@ REPO = Path(__file__).resolve().parents[2]
 COMPOSE = REPO / "infra" / "compose.yaml"
 OVERLAY = REPO / "infra" / "compose.observations.yaml"
 FAULT_OVERLAY = REPO / "infra" / "compose.observations-test.yaml"  # TEST-ONLY: the fake ingestion (infra/testing/fault_ingestion/)
+TLS_OVERLAY = REPO / "infra" / "compose.tls.yaml"  # Phase 3.7-L S1: the private TLS listener, off unless --tls
+CERT_GENERATOR = REPO / "infra" / "scripts" / "gen_tls_cert.sh"
+HSTS_MAX_AGE = 60  # deliberately short (Q-2, BL-7): 127.0.0.1 is shared with every other local project
 SMOKE = REPO / "e2e" / "api-smoke.py"
 ENV_EXAMPLES = REPO / "infra" / "env"
 PROJECT_RE = re.compile(r"^cbdc-p3s-[0-9a-f]{8}$")
@@ -112,7 +115,7 @@ ALLOWED_EXTRA_ENV = ("CBDC_INGESTION_LOAD_MODE", "CBDC_INGESTION_SPOOL_DIR", "OB
 
 
 def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: bool = False, load_users: int = 0, observations: bool = True,
-                   extra_env: dict | None = None) -> dict:
+                   extra_env: dict | None = None, tls: bool = False) -> dict:
     """Writes the disposable configuration for one project and returns its state. Secrets are written, never returned."""
     root = Path(root)
     if is_inside(root, REPO):
@@ -146,6 +149,21 @@ def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: 
     if unknown:
         raise HarnessError(f"refusing to set {', '.join(unknown)}: only {', '.join(ALLOWED_EXTRA_ENV)} may be injected")
     state = {"project": project, "suffix": suffix, "port": port, "work": str(work), "commit": commit, "fault": bool(fault), "users": len(users), "observations": bool(observations), "extra_env": extra}
+    if tls:
+        # Phase 3.7-L S1: generated here, under the disposable work directory,
+        # which is outside the checkout by the check at the top of this function.
+        # The generator refuses a directory inside the repository as well, and the
+        # certificate is valid for a day, so nothing left behind keeps working.
+        certs = work / "tls"
+        subprocess.run(["bash", str(CERT_GENERATOR), str(certs), "good", "localhost"],
+                       check=True, capture_output=True, text=True)
+        # A second ephemeral port, which the kernel may hand back as the web port it just
+        # released. A duplicate host binding fails `compose up` loudly, but asserting it here
+        # costs one loop.
+        tls_port = pick_port(None)
+        while tls_port == port:
+            tls_port = pick_port(None)
+        state["tls"] = {"dir": str(certs), "port": tls_port, "hsts_max_age": HSTS_MAX_AGE}
     (work / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
     return state
 
@@ -171,7 +189,7 @@ def compose_args(state: dict, *extra_profiles: str) -> list[str]:
     work = Path(state["work"])
     plain = state.get("observations", True) is False  # the Phase 2 stack alone: the baseline for "observations absent" (AD-6 T-1)
     profiles = ["full", *([] if plain else ["observations"]), *extra_profiles]
-    files = [COMPOSE] + ([] if plain else [OVERLAY] + ([FAULT_OVERLAY] if state.get("fault") else [])) + [work / "images.yaml"]  # images last: they win
+    files = [COMPOSE] + ([] if plain else [OVERLAY] + ([FAULT_OVERLAY] if state.get("fault") else [])) +             ([TLS_OVERLAY] if state.get("tls") else []) + [work / "images.yaml"]  # images last: they win
     return ["docker", "compose", "-p", state["project"], *[a for f in files for a in ("-f", str(f))],
             *[a for p in profiles for a in ("--profile", p)]]
 
@@ -183,6 +201,10 @@ def compose_env(state: dict) -> dict:
         env.pop(k, None)  # the command line is the only source of files, project and profiles
     env.update(CBDC_ENV_DIR=str(work / "env"), CBDC_DEV_TOKENS_FILE=str(work / "dev-tokens.json"),
                WEB_HOST_PORT=str(state["port"]), CBDC_GIT_COMMIT=state.get("commit", ""))
+    tls = state.get("tls")
+    if tls:
+        env.update(CBDC_TLS_DIR=str(tls["dir"]), WEB_TLS_HOST_PORT=str(tls["port"]),
+                   WEB_HSTS_MAX_AGE=str(tls["hsts_max_age"]))
     for key, value in (state.get("extra_env") or {}).items():
         if key in ALLOWED_EXTRA_ENV:  # checked again here: the state file is on disk between calls
             env[key] = str(value)
@@ -283,17 +305,19 @@ def seed(state: dict) -> None:
 
 
 def up(root: Path, port: int | None = None, fault: bool = False, load_users: int = 0, observations: bool = True, web_args: list | None = None,
-       extra_env: dict | None = None) -> dict:
+       extra_env: dict | None = None, tls: bool = False) -> dict:
     """`web_args`: web image build arguments, only for the browser acceptance (default: VITE_OBSERVATIONS=on, as before).
 
     `extra_env`: ALLOWED_EXTRA_ENV pass-throughs for one disposable stack (Phase 3.7-S).
     """
     suffix = new_suffix()
-    state = prepare_config(root, suffix, pick_port(port), git_commit(), fault, load_users, observations, extra_env)
+    state = prepare_config(root, suffix, pick_port(port), git_commit(), fault, load_users, observations, extra_env, tls)
     if web_args is not None:
         state["web_args"] = list(web_args)
         (Path(state["work"]) / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
-    print(f"project {state['project']} (port {state['port']}, root {Path(state['work']).parent})", flush=True)
+    print(f"project {state['project']} (port {state['port']}"
+          + (f", TLS {state['tls']['port']}" if state.get("tls") else "")
+          + f", root {Path(state['work']).parent})", flush=True)
     try:
         for cmd in build_commands(state):
             run(cmd)
@@ -386,11 +410,12 @@ def main(argv=None) -> int:
     ap.add_argument("--service", help=f"restart: the service to bounce ({', '.join(RESTARTABLE)})")
     ap.add_argument("--load-users", type=int, default=0, help="up, run: extra viewer users (for global stream-limit checks)")
     ap.add_argument("--no-observations", action="store_true", help="up, run: the plain Phase 2 stack, without the overlay (AD-6 T-1 baseline)")
+    ap.add_argument("--tls", action="store_true", help="up, run: also publish a TLS listener with HSTS (Phase 3.7-L S1); the plaintext port stays")
     ap.add_argument("--keep", action="store_true", help="run: leave the stack up afterwards")
     args = ap.parse_args(argv)
     try:
         if args.command == "up":
-            up(args.root, args.port, args.fault, args.load_users, not args.no_observations)
+            up(args.root, args.port, args.fault, args.load_users, not args.no_observations, tls=args.tls)
             return 0
         if args.command in ("smoke", "down", "fault", "restart"):
             state = load_state(args.root, args.project)
@@ -404,7 +429,7 @@ def main(argv=None) -> int:
                 return 1 if smoke(state) else 0
             cleanup(state, args.root)
             return 0
-        state = up(args.root, args.port, args.fault, args.load_users, not args.no_observations)
+        state = up(args.root, args.port, args.fault, args.load_users, not args.no_observations, tls=args.tls)
         try:
             return 1 if smoke(state) else 0
         finally:

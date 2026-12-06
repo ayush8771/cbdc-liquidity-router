@@ -68,6 +68,7 @@ export function createObservationService(options: ObservationServiceOptions): Ob
     clock,
     onUpdate: ({ event }) => hub?.publishUpdate(event.payload.base_currency, event.payload.quote_currency),
     onStatus: () => hub?.publishHeartbeat(),
+    instruments,
   });
   // Phase 3.5-L: the observed family takes precedence for its own pair. The
   // two families never share a map — this one is read from the observed view,
