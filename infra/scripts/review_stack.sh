@@ -414,7 +414,8 @@ check "and refused nothing in the synthetic document" ok "$(grep -q '0 refused' 
 check "the mapper refuses to run without --confirm-real-intake" 2 "$( (cd services/ingestion && python -m cbdc_ingestion.govuk_intake "$PIPE_DOC" --retrieved-at-ms "$RETRIEVED_MS" >/dev/null 2>&1); echo $? )"
 PIPELINE_ENVELOPE="$(head -1 "$PIPE_ENVELOPES")"
 PIPELINE_ID="$(printf '%s' "$PIPELINE_ENVELOPE" | jqv event_id)"
-check "its payload carries exactly country, date and name" '["country","date","name"]' "$(printf '%s' "$PIPELINE_ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(Object.keys(d.payload).sort()))")"
+check "its payload carries the four B1-A keys" '["country","date","name","subdivision"]' "$(printf '%s' "$PIPELINE_ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(Object.keys(d.payload).sort()))")"
+check "the subdivision is ISO 3166-2" ok "$(printf '%s' "$PIPELINE_ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/^GB-(EAW|SCT|NIR)$/.test(d.payload.subdivision)?'ok':'no')")"
 check "the country is GBR" GBR "$(printf '%s' "$PIPELINE_ENVELOPE" | jqv payload.country)"
 check "the basis is retrieved" retrieved "$(printf '%s' "$PIPELINE_ENVELOPE" | jqv timestamps.source_timestamp_basis)"
 
@@ -437,7 +438,7 @@ check "and no observation event exists after the whole pipeline" 0 "$(sql 'SELEC
 check "every stored item is real: none of this wrote a synthetic row" 3 "$(sql "SELECT count(*) FROM \"QuarantinedEvent\" WHERE \"provenanceClass\" = 'real'")"
 
 echo
-echo "== 8f. a non-ASCII title is REFUSED by the mapper, never rewritten"
+echo "== 8f. B1-B (ii): U+2019 is CARRIED verbatim; an unhashable title is refused"
 DOC_BAD="$WORK/bad.json"
 (cd services/ingestion && python -c "
 import json, sys
@@ -446,13 +447,75 @@ from datetime import datetime, timezone
 from govuk_fixture import document, event
 year = datetime.fromtimestamp(int(sys.argv[1]) / 1000, tz=timezone.utc).year
 doc = document(years=(year, year + 1))
-doc['scotland']['events'][0] = event(f'{year}-01-01', 'New Year’s Day')
+doc['scotland']['events'][0] = event(f'{year}-01-01', 'New Year' + chr(0x2019) + 's Day')
+doc['scotland']['events'][1] = event(f'{year}-01-02', 'Bad' + chr(1) + 'Title')
 print(json.dumps(doc))
 " "$RETRIEVED_MS") > "$DOC_BAD"
 (cd services/ingestion && python -m cbdc_ingestion.govuk_intake "$DOC_BAD"     --retrieved-at-ms "$RETRIEVED_MS" --confirm-real-intake) > "$WORK/bad.jsonl" 2>"$WORK/bad.err"
-check "the item with U+2019 is refused and counted" ok "$(grep -q '1 refused' "$WORK/bad.err" && echo ok || echo "no: $(cat "$WORK/bad.err")")"
-check "no envelope carries that character" ok "$(grep -q "$(printf '’')" "$WORK/bad.jsonl" && echo no || echo ok)"
-check "and the other items still mapped" ok "$([ "$(grep -c . "$WORK/bad.jsonl")" -eq 11 ] && echo ok || echo "no: $(grep -c . "$WORK/bad.jsonl")")"
+check "exactly one item is refused: the control character, not the apostrophe" ok "$(grep -q '11 admissible, 1 refused' "$WORK/bad.err" && echo ok || echo "no: $(cat "$WORK/bad.err")")"
+check "the refusal names the control character" ok "$(grep -q 'control character' "$WORK/bad.err" && echo ok || echo no)"
+check "and the U+2019 title IS carried, verbatim" ok "$(node -e "
+const fs = require('fs');
+const lines = fs.readFileSync(process.argv[1], 'utf8').trim().split(String.fromCharCode(10));
+const apos = String.fromCharCode(0x2019);
+const carried = lines.filter(l => l).map(l => JSON.parse(l)).filter(e => e.payload.name.includes(apos));
+console.log(carried.length === 1 ? 'ok' : 'no: ' + carried.length);
+" "$WORK/bad.jsonl")"
+
+# C-11: ONE GENUINE record from the Z-6 evidence, into this DISPOSABLE database only.
+# Owner authorization of 7 December 2026. Opt-in: without GOVUK_EVIDENCE_FILE naming the
+# evidence file in local secure storage OUTSIDE the repository, this block does not run.
+# NO provider request is made -- the file is the already-recorded response -- and NO raw
+# provider text is printed: the checks name the event_id, the subdivision and lengths only.
+if [ -n "${GOVUK_EVIDENCE_FILE:-}" ]; then
+echo
+echo "== 8g. C-11: one GENUINE Z-6 record, in the disposable database only"
+GENUINE="$WORK/genuine.jsonl"
+(cd services/ingestion && python -c "
+import json, sys
+from datetime import datetime
+from pathlib import Path
+from cbdc_ingestion.adapters.govuk_bank_holidays import GovUkBankHolidaysAdapter, parse_payload
+from cbdc_ingestion.govuk_intake import envelopes_for
+evidence = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+at = datetime.fromisoformat(evidence['run_at'])
+observations = GovUkBankHolidaysAdapter().normalize(
+    parse_payload(evidence['response_body'].encode('utf-8'), today=at.date()), at)
+envelopes, refusals = envelopes_for(observations)
+# ONE item, and the one that matters: a title the old ASCII rule refused.
+chosen = next((e for e in envelopes if chr(0x2019) in e['payload']['name']), envelopes[0])
+print(json.dumps(chosen, separators=(',', ':'), sort_keys=True))
+print(f'INFO {len(observations)} observations, {len(envelopes)} admissible, {len(refusals)} refused',
+      file=sys.stderr)
+" "$GOVUK_EVIDENCE_FILE") > "$GENUINE" 2>"$WORK/genuine.err"
+check "the evidence mapped with nothing refused" ok "$(grep -q '0 refused' "$WORK/genuine.err" && echo ok || echo "no: $(cat "$WORK/genuine.err")")"
+check "253 observations came out of the real response" ok "$(grep -q '253 observations, 253 admissible' "$WORK/genuine.err" && echo ok || echo "no: $(cat "$WORK/genuine.err")")"
+GENUINE_ENVELOPE="$(cat "$GENUINE")"
+GENUINE_ID="$(printf '%s' "$GENUINE_ENVELOPE" | jqv event_id)"
+echo "   event_id=$GENUINE_ID (the title itself is NOT printed)"
+check "it is a real, quarantined bank_holiday" real "$(printf '%s' "$GENUINE_ENVELOPE" | jqv provenance_class)"
+check "on the retrieved basis" retrieved "$(printf '%s' "$GENUINE_ENVELOPE" | jqv timestamps.source_timestamp_basis)"
+check "carrying an ISO 3166-2 subdivision" ok "$(printf '%s' "$GENUINE_ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/^GB-(EAW|SCT|NIR)$/.test(d.payload.subdivision)?'ok':'no')")"
+check "and a name carrying the provider's own U+2019" ok "$(printf '%s' "$GENUINE_ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.payload.name.includes(String.fromCharCode(0x2019))?'ok':'no')")"
+
+r="$(req POST /api/rt/v1/review/quarantine "$SUBMITTER_TOKEN" "$GENUINE_ENVELOPE")"
+check "the GENUINE record is admitted end to end" 201 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
+check "it appears in the observed queue" ok "$(payload "$r" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items.some(i=>i.event_id===process.argv[1])?'ok':'no')" "$GENUINE_ID")"
+check "its subject carries the subdivision" ok "$(sql "SELECT subject FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$GENUINE_ID'" | grep -qE '^bank_holiday\.GBR\.GB-(EAW|SCT|NIR)$' && echo ok || echo no)"
+# The name itself is never printed: the two SHA-256s are compared instead, so a
+# byte-identical store is proved without logging raw provider text.
+NAME_SHA="$(printf '%s' "$GENUINE_ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(require('crypto').createHash('sha256').update(d.payload.name,'utf8').digest('hex'))")"
+check "the stored name hashes to the provider's own bytes" "$NAME_SHA" "$(sql "SELECT encode(sha256(convert_to(envelope->'payload'->>'name', 'UTF8')), 'hex') FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$GENUINE_ID'")"
+check "and it is stored as real" real "$(sql "SELECT \"provenanceClass\" FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$GENUINE_ID'")"
+r="$(req POST "/api/rt/v1/review/items/$GENUINE_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"approved","reason":"C-11: genuine record, disposable database only"}')"
+check "a decision on the genuine record is recorded" 201 "$(status "$r")"
+check "P-5 now holds three decisions" 3 "$(sql 'SELECT count(*) FROM "ReviewRecord"')"
+check "the genuine item is STILL quarantined: nothing released" 1 "$(sql "SELECT count(*) FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$GENUINE_ID'")"
+check "no observation event exists after the genuine record" 0 "$(sql 'SELECT count(*) FROM "ObservationEvent"')"
+check "still NO AuditLog row" 0 "$(sql 'SELECT count(*) FROM "AuditLog"')"
+check "exactly ONE genuine record was admitted" 4 "$(sql 'SELECT count(*) FROM "QuarantinedEvent"')"
+fi
 fi
 
 echo

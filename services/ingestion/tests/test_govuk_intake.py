@@ -13,8 +13,10 @@ from cbdc_ingestion.adapters.govuk_bank_holidays import (DIVISIONS,
                                                          GovUkBankHolidaysAdapter,
                                                          parse_payload)
 from cbdc_ingestion.canonical import payload_sha256
-from cbdc_ingestion.govuk_intake import (COUNTRY, NotAdmissible, envelope_for,
-                                         envelopes_for, event_id_for, main)
+from cbdc_ingestion.govuk_intake import (COUNTRY, SUBDIVISIONS, NotAdmissible,
+                                         envelope_for, envelopes_for, event_id_for, main)
+
+APOSTROPHE = chr(0x2019)
 
 from tests.govuk_fixture import body, document, event
 
@@ -28,20 +30,38 @@ def observations(doc=None):
     return GovUkBankHolidaysAdapter().normalize(parsed, RETRIEVED)
 
 
-def test_the_payload_is_exactly_the_three_keys_the_intake_accepts():
+def test_the_payload_is_exactly_the_four_keys_the_intake_accepts():
+    """B1-A: `subdivision` joins the three, and the hash covers it."""
     for envelope in envelopes_for(observations())[0]:
-        assert sorted(envelope["payload"]) == ["country", "date", "name"]
+        assert sorted(envelope["payload"]) == ["country", "date", "name", "subdivision"]
         assert envelope["payload"]["country"] == COUNTRY == "GBR"
+        assert envelope["payload"]["subdivision"] in set(SUBDIVISIONS.values())
         assert envelope["payload_sha256"] == payload_sha256("bank_holiday", envelope["payload"])
 
 
-def test_every_division_maps_to_GBR_and_the_division_is_lost_from_the_payload():
-    """ISO 3166-1 alpha-3 cannot express a UK division; it is NOT invented."""
+def test_every_division_maps_to_GBR_and_its_own_ISO_3166_2_code():
+    """B1-A: alpha-3 cannot express a UK division, so 3166-2 carries it."""
     envelopes, refusals = envelopes_for(observations())
     assert refusals == ()
     assert {e["payload"]["country"] for e in envelopes} == {"GBR"}
+    assert {e["payload"]["subdivision"] for e in envelopes} == {"GB-EAW", "GB-SCT", "GB-NIR"}
+    assert SUBDIVISIONS == {"england-and-wales": "GB-EAW", "scotland": "GB-SCT",
+                            "northern-ireland": "GB-NIR"}
+    # The provider's own slug is never put in the payload: the contract's field
+    # is ISO 3166-2, not a GOV.UK division name.
     for envelope in envelopes:
         assert not any(d in json.dumps(envelope["payload"]) for d in DIVISIONS)
+
+
+def test_an_unmapped_division_is_refused_not_guessed():
+    class Fake:
+        event_type = "bank_holiday"
+        source_timestamp_basis = "retrieved"
+        source_timestamp_ms = 1
+        payload = {"division": "wales", "date": "2027-01-01", "title": "A Holiday"}
+
+    with pytest.raises(NotAdmissible, match="3166-2"):
+        envelope_for(Fake())
 
 
 def test_the_division_still_separates_identities():
@@ -74,17 +94,34 @@ def test_the_envelope_is_real_quarantined_and_retrieved():
     assert envelope["source"]["source_url"] == "https://www.gov.uk/bank-holidays.json"
 
 
-def test_a_non_ascii_title_is_refused_and_counted_never_transliterated():
-    """54 of the 253 REAL titles carry U+2019; both the intake rule and the
-    P-9 canonicalizer refuse them, so such an item has no admissible hash."""
+def test_a_non_ascii_title_is_carried_verbatim_and_hashed():
+    """B1-B (ii): 54 of the 253 REAL titles carry U+2019. They are now admitted,
+    unchanged: nothing transliterates, normalizes or rewrites provider text."""
     doc = document(YEARS)
-    doc["scotland"]["events"][0] = event("2026-01-01", "New Year’s Day")
+    title = "New Year" + APOSTROPHE + "s Day"
+    doc["scotland"]["events"][0] = event("2026-01-01", title)
     envelopes, refusals = envelopes_for(observations(doc))
-    assert len(refusals) == 1 and "printable ASCII" in refusals[0]
-    assert "scotland" in refusals[0]
-    assert all("’" not in json.dumps(e) for e in envelopes)
-    # And the rest of the document still passes: the refusal is per item.
-    assert len(envelopes) == sum(len(b["events"]) for b in doc.values()) - 1
+    assert refusals == ()
+    carried = [e for e in envelopes if e["payload"]["name"] == title]
+    assert len(carried) == 1
+    assert carried[0]["payload"]["name"] == title  # byte for byte, U+2019 intact
+    assert carried[0]["payload_sha256"] == payload_sha256("bank_holiday", carried[0]["payload"])
+    assert len(envelopes) == sum(len(b["events"]) for b in doc.values())
+
+
+@pytest.mark.parametrize("title", [
+    "a" + chr(1) + "b",            # a C0 control: unhashable
+    "a" + chr(0x7F) + "b",         # DEL
+    "a" + chr(0xFFFF) + "b",       # a non-character
+    chr(0xD800),                   # an unpaired surrogate: no UTF-8 encoding
+    "x" + chr(0xDC00),
+])
+def test_a_title_that_cannot_be_hashed_is_still_refused(title):
+    doc = document(YEARS)
+    doc["scotland"]["events"][0] = event("2026-01-01", title)
+    envelopes, refusals = envelopes_for(observations(doc))
+    assert len(refusals) == 1, refusals
+    assert "control character" in refusals[0] or "surrogate" in refusals[0]
 
 
 def test_a_long_title_is_refused():

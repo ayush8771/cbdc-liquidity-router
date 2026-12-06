@@ -1149,3 +1149,192 @@ and B-8** are limitations to carry into any exit record.
 knowledge write**, Gate 3 two sources and two event types, every flag **off by
 default**, D-24 defaults unchanged, **no provider request, no release, no
 display, no knowledge write, no PR, no merge, no deployment.**
+
+## 14. B1-A, B1-B (ii), C-4 and C-11 (7 December 2026)
+
+**The owner approved B1-A and B1-B option (ii)**, authorized **C-4**'s fault set
+and **C-11** verification on a genuine Z-6 record in a **disposable private test
+database only**. **No provider request was made** — Z-6 and G-TS1 remain spent
+and the genuine record came from the stored evidence file, read offline from
+local secure storage **outside the repository**.
+
+### 14.1 B1-A — the optional ISO 3166-2 subdivision
+
+`services/backend/src/review/validate.ts`, `bank_holiday` only:
+
+- `subdivision` is **optional**: `{country, date, name}` is still valid **byte
+  for byte**, and its subject is still `bank_holiday.GBR` — asserted.
+- It is a **closed list of three**, `GB-EAW | GB-SCT | GB-NIR`, **not** a
+  `GB-[A-Z]{3}` pattern as the proposal first drafted: a fourth division in the
+  provider's document is a provider change to review, so it is **refused rather
+  than guessed**. The mapper refuses an unmapped division too.
+- **Subject and identity, verified.** With a subdivision the subject becomes
+  `bank_holiday.GBR.GB-SCT`; without one it is unchanged. The `event_id` was
+  **already** keyed on `division|date|title`, so **no identity moved**: the same
+  envelope maps to the same id as before this change, and a redelivery is still
+  a 409. An unknown fifth key is still refused.
+- `notes` and `bunting` are **still dropped**: the contract has no field for
+  either and adding one was not part of B1-A.
+
+### 14.2 B1-B option (ii) — RFC 8785 over full Unicode, provider text untouched
+
+`services/ingestion/cbdc_ingestion/canonical.py`. **Two things changed and
+nothing else:** string escaping follows RFC 8785 §3.2.2.2 for **every** code
+point (the two-character escapes, `\u00xx` for the other C0 controls, everything
+else literal), and object keys sort by **UTF-16 code unit** (§3.2.3) instead of
+by code point. Numbers and booleans **stay refused** — AD-4 §4 carries numbers
+as decimal strings precisely so that number formatting cannot move a hash — and
+an **unpaired surrogate** or **U+FFFE/U+FFFF** is refused in a value *and* in a
+key, because it has no UTF-8 encoding at all.
+
+**Compatibility, asserted rather than claimed:**
+
+| Check | Result |
+|---|---|
+| Every committed cross-language vector's canonical string and digest | **unchanged**, byte for byte (`test_payload_hash.py`, plus a new test that asserts exactly this) |
+| AD-4 §10's documented hash `22fe8747…8ca4` | **reproduced** |
+| Against the `rfc8785` reference package on seven Unicode cases, U+2019, accents, C0 controls, non-BMP and escapes included | **identical output** |
+| The one case where code-unit and code-point order disagree (`U+10000` vs `U+E000`) | **matches the RFC**, and `sorted()` would have got it wrong |
+| T-7 protected paths, `check_event_contracts.py`, import boundaries | **unaffected / conforming** |
+
+The intake's rule was widened to the **same** subset, for a bank holiday's
+`name` **only**: no control character, no non-character, no unpaired surrogate,
+length in **code points**. **`announcement` text is unchanged** and stays
+printable ASCII.
+
+**The effect on real data:** the stored Z-6 response now maps **253
+observations → 253 admissible, 0 refused** (it was 199 / 54). The **54 titles
+carrying U+2019** — `New Year's Day`, `St Andrew's Day`, `St Patrick's Day`,
+`Battle of the Boyne (Orangemen's Day)` — are carried **verbatim** and hashed.
+**Nothing is transliterated, normalized or rewritten.**
+
+**Stopped short, as instructed:** the backend's TypeScript twin
+`src/observations/canonical.ts` is **still ASCII-only and was NOT changed**. It
+is not on this path — the intake does **not** recompute `payload_sha256` (the
+documented `shortcut` in `validate.ts`) — so nothing is inconsistent today. But
+it is a **real residual**: if the backend is ever made to recompute the hash, or
+the observation path is ever given a non-ASCII payload, that module must be
+upgraded first. Changing it now would touch approved 3.4-S/3.5-S code and is
+**not authorized**. Carried as **B-9**.
+
+### 14.3 C-4 — the fault set, against a local in-process injector
+
+`services/ingestion/tests/test_govuk_faults.py`, **17 tests**, classification
+read from **the adapter's own `last_fault`**, never from the test's expectation:
+
+- **T-1** `tls_handshake_failed`, **T-2** `dns_resolution_failed`, **T-3**
+  `connection_reset_mid_response` → `transient_network`; **T-4**
+  `redirect_refused`, **T-5** `egress_host_not_allowed`, and
+  `certificate_verification_failed` → `contract_violation`; an **unknown**
+  client reason → `transient_network`, so a new reason cannot retire the source.
+- **T-6**, eight cases: 500, 429, **301** (a redirect is a status here, never
+  followed), the wrong content type, a **truncated** body, an empty document, a
+  non-JSON body and an **insufficient coverage** horizon — each produces **no
+  value at all** and the adapter's own reason.
+- Two behaviours worth naming: a **failed** attempt still spends the daily
+  ceiling (it bounds *requests*, not successes), and the next day's cycle
+  recovers and produces a full document.
+
+**These faults are SIMULATED in process.** A real TLS handshake failure, a real
+DNS failure, a real socket reset and redirect following on the wire are the
+**live-transport set**, done for the ECB source in 3.7-L S2 and **still
+outstanding for this one** — recorded, not implied.
+
+### 14.4 C-11 — one genuine Z-6 record, disposable database only
+
+`CBDC_REVIEW_OBSERVED=1 GOVUK_EVIDENCE_FILE=<outside the repo> bash
+infra/scripts/review_stack.sh` — **80 passed, 0 failed, `RESULT: OK`** on one
+disposable private-dev stack, through **real Nginx**, backend as **`cbdc_app`**,
+the queue on **`cbdc_review_reader_observed`**, brought down with its volume at
+the end.
+
+The genuine half (§8g), opt-in and skipped entirely without the evidence path:
+the stored response maps **253 → 253 admissible, 0 refused**; **one** item is
+chosen, deliberately one whose title carries **U+2019**; it is `real`,
+`quarantined`, on the **`retrieved`** basis, with an ISO 3166-2 subdivision; the
+intake **admits it (201)**; it appears in the **observed** queue; its stored
+**subject carries the subdivision**; **the stored name hashes to the provider's
+own bytes** — compared as two SHA-256s **so no raw provider text is printed**;
+it is stored `real`; a decision is recorded; P-5 holds three decisions; the item
+is **still quarantined**; **no `ObservationEvent`**; **no `AuditLog` row**; and
+**exactly one** genuine record was admitted (4 rows: 3 synthetic-shaped
+fixtures + 1 genuine).
+
+**No raw-data logging:** the run prints the `event_id`, the subdivision pattern
+result and hash comparisons. The title is never echoed, and the evidence file is
+never copied into the repository.
+
+### 14.5 Full test evidence
+
+| Suite | Result |
+|---|---|
+| `review_stack.sh` observed + pipeline + C-11 | **80 passed, 0 failed, `RESULT: OK`** |
+| `services/ingestion` | **1800 passed** (+26: 6 mapper, 17 fault, 3 canonicalizer) |
+| Backend `run-tests.mjs` unit | **2444 pass, 0 fail** (+10 for B1-A/B1-B) |
+| `tsc --noEmit` | clean |
+| Phase 1 `python -m pytest tests/` | **193 passed, 9 warnings** — the known pandas `pct_change` warnings, unchanged |
+| `check_event_contracts.py` | conforms, envelope 4 valid + 19 invalid |
+| `check_import_boundaries.py` | AD-6 B-3 import rules hold |
+
+Three failures on the way, all **stale assertions of the pre-approval
+behaviour** in the stack script, each fixed and disclosed: the payload-key check
+expected three keys; §8f expected U+2019 to be *refused*; and one inline Node
+check had a literal newline inside a regular expression (`split(/\n/)` through
+two layers of quoting) and crashed rather than asserting — it now splits on
+`String.fromCharCode(10)`.
+
+### 14.6 Acceptance criteria, rechecked in full
+
+| # | State |
+|---|---|
+| **C-1** default build mounts no GOV.UK path | **MET** — four controls now stand in front of it: the record's own flag pair, `REVIEW_REAL_INTAKE`, `REVIEW_OBSERVED`, and the mapper's `--confirm-real-intake` |
+| **C-2** live privilege checks | **MET** — 125/125 `verify-db-roles.mjs`; both roles' refusals asserted live in the run |
+| **C-3 / C-3a** V-M6, A-M8 | **MET at S2**, unchanged |
+| **C-4** fault set T-1 to T-6, local injector | **NOW MET** — §14.3, 17 tests, classification from the adapter's own report |
+| **C-5** ≤ 1 fetch/day in code | **MET**, and a failed attempt spends it too |
+| **C-6** unrecognised key/division/date/shape is a reported fault | **MET** — 13 schema deviations plus the unmapped-division refusal |
+| **C-7** no HTML parser, no ScrapeGraphAI | **MET** — asserted at source level on both modules |
+| **C-8 / C-8a** egress, G-E8 both ways | **MET at S5** |
+| **C-9** no displayed value | **MET** — no display path exists |
+| **C-10** no knowledge write | **MET** — asserted at source level |
+| **C-11** end to end on a **real item** through real Nginx | **NOW MET** — §14.4, a genuine Z-6 record, approval's effect a P-5 row plus one `SecurityEvent` in one transaction and nothing else |
+| **C-12** suites green with `DATABASE_URL` set | **MET** — §12.4's 2434 + 38 run, now 2444 unit; ingestion 1800; Phase 1 193 |
+
+**All twelve acceptance criteria are now met.** That is **not** a milestone exit:
+an exit is the owner's to grant, on a record of its own, and the blockers below
+are part of any such record.
+
+### 14.7 Remaining blockers and risks
+
+| # | State |
+|---|---|
+| **B-3** | **Release stays `[OPEN]`** (AD-12 §6.2). Asserted again: the approved genuine item is **still in P-4** and **no `ObservationEvent` exists** |
+| **B-4** | **Display stays blocked** — **D-1**, **L-G1**, **L-G8** (the OGL attribution wording is still unread). A genuine record is now **stored**, which makes this the sharpest remaining limit: the project holds real GOV.UK text it may not show |
+| **B-5** | **No knowledge write**; **Gate 2 authorizes none** (O-2) |
+| **B-6** | **`ReviewRecord`/`ReviewerIdentity` still unsplit** — owner **D-5**, accepted |
+| **B-7** | **No capacity or latency evidence**, and **none of this runs in CI**: every figure here is developer-machine evidence |
+| **B-8** | **G-FLAKE1** still unidentified (§10.4) |
+| **B-9** | **NEW. The backend's TypeScript canonicalizer is still ASCII-only.** Harmless today because the intake does not recompute the hash, and **a blocker for anything that would** (§14.2) |
+
+**Risks:**
+
+- **A genuine record is now in a database for the first time on this path** —
+  a disposable one, destroyed with its volume, but the precedent is set. The
+  only controls between that and a persistent environment are flags and the
+  absence of an automatic submit path.
+- **The mapper is still a human step** (B-2): there is no audit trail of what an
+  operator chose to submit beyond the stored rows.
+- **A retitled holiday arrives as a new item**, because the identity includes
+  the title. Deliberate; it means a provider rename is reviewed twice.
+- **The U+2019 decision widened a trust boundary.** The intake now accepts
+  non-ASCII in one field. It is bounded to `bank_holiday.name`, the subset is
+  exactly what the canonicalizer can hash, and announcement text is untouched —
+  but it is a widening, and the text is stored and returned as plain text,
+  never rendered as HTML (AD-4 §4).
+- **`notes` and `bunting` are still discarded**, so "substitute day" is
+  invisible to a reviewer.
+
+**State:** **Gates 1 and 4 CLOSED**, **Gate 2 APPROVED and authorizing no
+knowledge write**, Gate 3 two sources and two event types, every flag **off by
+default**, D-24 defaults unchanged, **no provider request, no release, no
+display, no knowledge write, no PR, no merge, no deployment.**

@@ -12,29 +12,24 @@ the backend: it writes envelopes to stdout and a person submits them.
 `bank_holiday` payload of exactly `{country, date, name}`
 (`services/backend/src/review/validate.ts`), and that is what this module emits:
 
-* `country` is **`GBR`** for all three divisions. That is correct and
-  **deliberately under-determined**: ISO 3166-1 alpha-3, which the intake
-  requires, has no code for *England and Wales*, *Scotland* or *Northern
-  Ireland* -- those are ISO 3166-**2** subdivisions. So the division CANNOT be
-  carried in `country`.
-* `date` is the holiday's own date, verbatim as published.
-* `name` is the holiday's title, verbatim.
+* `country` is **`GBR`** for all three divisions -- ISO 3166-1 alpha-3, which
+  the intake requires, has no code for *England and Wales*, *Scotland* or
+  *Northern Ireland*;
+* `subdivision` is the division as **ISO 3166-2** (`GB-EAW`, `GB-SCT`,
+  `GB-NIR`), added under the owner's approval of **B1-A** on 7 December 2026. It
+  is **optional in the contract**, so every payload written before it stays
+  valid and its subject is unchanged; present, the subject becomes
+  `bank_holiday.GBR.GB-SCT` and a reviewer can see the jurisdiction;
+* `date` is the holiday's own date, verbatim as published;
+* `name` is the holiday's title, **verbatim, including U+2019**, under the
+  owner's approval of **B1-B option (ii)** on 7 December 2026: the P-9
+  canonicalizer is now RFC 8785 over full Unicode and the intake accepts the
+  same subset, so the provider's own text is hashed and stored as written.
+  **Nothing is transliterated, normalized or rewritten.**
 
-**Three fields are therefore DROPPED at this boundary**: `division`, `notes`
-(`""` or `"Substitute day"`) and `bunting`. They are present in the adapter's
-observation and are **not** in the envelope. The division survives only as part
-of the deterministic `event_id`, which is an identity, not a readable field: a
-reviewer sees `GBR` and cannot tell which division an item came from. Carrying
-it needs an **amendment to the intake payload contract**, which this work is not
-authorized to make; the exact proposed change is in
-`docs/PHASE3_36L_PARTIAL_PROGRESS.md` §13.
-
-**A non-ASCII title is REFUSED, never transliterated.** 54 of the 253 real
-titles contain U+2019 (`New Year's Day`, `St Andrew's Day`, `St Patrick's Day`,
-`Battle of the Boyne (Orangemen's Day)`). Both the intake's printable-ASCII rule
-and this package's own P-9 canonicalizer refuse them, so such an item has no
-admissible `payload_sha256` at all. Rewriting the provider's text to fit would
-be altering real data, so it is refused and counted instead.
+**Two fields are still dropped at this boundary**: `notes` (`""` or
+`"Substitute day"`) and `bunting`. The intake's payload has no field for either,
+and adding one was not part of B1-A.
 """
 from __future__ import annotations
 
@@ -48,6 +43,14 @@ from .adapters.registry import load_registry
 from .canonical import payload_sha256
 
 COUNTRY = "GBR"
+# B1-A: the division as ISO 3166-2. A closed map, not a transformation: a fourth
+# division in the provider's document is a provider change to review, and it is
+# refused here rather than guessed at.
+SUBDIVISIONS = {
+    "england-and-wales": "GB-EAW",
+    "scotland": "GB-SCT",
+    "northern-ireland": "GB-NIR",
+}
 SCHEMA_VERSION = "1.0"
 REVIEW_REQUIRED = "REVIEW_REQUIRED"
 MAX_NAME_CHARS = 200
@@ -81,9 +84,27 @@ class NotAdmissible(ValueError):
     """One observation cannot be made into an envelope. Refused, never coerced."""
 
 
-def _ascii_text(value: object) -> bool:
-    return (isinstance(value, str) and 1 <= len(value) <= MAX_NAME_CHARS
-            and all(32 <= ord(c) < 127 for c in value))
+def _admissible_text(value: object) -> bool:
+    """B1-B (ii): the intake's Unicode subset, which is what RFC 8785 can hash.
+
+    No control character, no non-character, no unpaired surrogate. U+2019 and
+    every other printable code point pass, so provider text is never rewritten.
+    """
+    if not isinstance(value, str) or not 1 <= len(value) <= MAX_NAME_CHARS:
+        return False
+    for index, ch in enumerate(value):
+        point = ord(ch)
+        if point < 0x20 or 0x7F <= point <= 0x9F or point in (0xFFFE, 0xFFFF):
+            return False
+        if 0xD800 <= point <= 0xDBFF:
+            following = ord(value[index + 1]) if index + 1 < len(value) else 0
+            if not 0xDC00 <= following <= 0xDFFF:
+                return False
+        elif 0xDC00 <= point <= 0xDFFF:
+            preceding = ord(value[index - 1]) if index else 0
+            if not 0xD800 <= preceding <= 0xDBFF:
+                return False
+    return True
 
 
 def event_id_for(division: str, day: str, title: str) -> str:
@@ -102,11 +123,15 @@ def envelope_for(observation) -> dict:
     division = str(payload_in["division"])
     day = payload_in["date"]
     title = payload_in["title"]
-    if not _ascii_text(title):
-        # The provider's own text, kept as the provider wrote it. See the module
-        # docstring: altering it is not an option this code takes.
-        raise NotAdmissible("payload.name: the title is outside printable ASCII "
-                            "(the intake rule and the P-9 canonicalizer both refuse it)")
+    subdivision = SUBDIVISIONS.get(division)
+    if subdivision is None:
+        raise NotAdmissible(f"division {division!r} has no approved ISO 3166-2 code")
+    if not _admissible_text(title):
+        # The provider's own text, kept as the provider wrote it. A control
+        # character or an unpaired surrogate cannot be hashed at all, so it is
+        # refused; nothing here rewrites a title to make it fit.
+        raise NotAdmissible("payload.name: the title carries a control character, "
+                            "a non-character or an unpaired surrogate, or is too long")
     if not isinstance(day, str) or len(day) != 10:
         raise NotAdmissible("payload.date: YYYY-MM-DD")
 
@@ -114,7 +139,7 @@ def envelope_for(observation) -> dict:
         observation.source_timestamp_ms / 1000, tz=timezone.utc,
     ).strftime("%Y-%m-%dT%H:%M:%S.") + f"{observation.source_timestamp_ms % 1000:03d}Z"
     # Exactly the three keys the intake accepts, in the intake's own shape.
-    payload = {"country": COUNTRY, "date": day, "name": title}
+    payload = {"country": COUNTRY, "subdivision": subdivision, "date": day, "name": title}
     return {
         "schema_version": SCHEMA_VERSION,
         "event_id": event_id_for(division, day, title),

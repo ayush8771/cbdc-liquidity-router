@@ -1,9 +1,10 @@
 # B-1: the `bank_holiday` payload — two amendments presented for approval
 
-**Status: `[PROPOSAL — NOT APPROVED. No contract is amended, no code implements
-either change, and the pipeline works today WITHOUT them, lossily and
-fail-closed. Two owner decisions are requested: B1-A and B1-B.]` v1.0,
-6 December 2026.** Branch `feature/phase3-target-b`. Prepared under **D-26**:
+**Status: `[BOTH APPROVED AND IMPLEMENTED. The owner approved B1-A and B1-B
+option (ii) on 7 December 2026. What was built, every figure and every residual
+risk are in `PHASE3_36L_PARTIAL_PROGRESS.md` §14. The one difference from §2's
+draft: the `subdivision` pattern is a CLOSED LIST of the three approved codes,
+not `GB-[A-Z]{3}`.]` v1.1, 7 December 2026.** Branch `feature/phase3-target-b`. Prepared under **D-26**:
 **no independent human review exists, and D-20 is NOT satisfied.**
 
 ## 1. What was reconciled without any amendment

@@ -203,3 +203,112 @@ describe("S6: REVIEW_OBSERVED is off by default and fails closed", () => {
     }
   });
 });
+
+describe("B1-A: the optional ISO 3166-2 subdivision", () => {
+  const withSub = (subdivision: unknown) => real({
+    payload: { country: "GBR", subdivision, date: "2027-01-01", name: "New Year's Day" },
+  });
+
+  it("accepts each approved subdivision and puts it in the subject", () => {
+    for (const [code, subject] of [["GB-EAW", "bank_holiday.GBR.GB-EAW"],
+                                   ["GB-SCT", "bank_holiday.GBR.GB-SCT"],
+                                   ["GB-NIR", "bank_holiday.GBR.GB-NIR"]] as const) {
+      const result = validateIntake(withSub(code), { allowRealSource: true });
+      assert.equal(result.ok, true, code);
+      if (!result.ok) return;
+      assert.equal(result.item.subject, subject);
+    }
+  });
+
+  it("leaves an existing three-key payload valid, with its subject unchanged", () => {
+    const result = validateIntake(real(), { allowRealSource: true });
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.item.subject, "bank_holiday.GBR");
+  });
+
+  it("refuses a subdivision outside the closed list", () => {
+    for (const code of ["GB-WLS", "GB-ENG", "gb-sct", "GBR", "GB-SCTX", "", 7, null]) {
+      const result = validateIntake(withSub(code), { allowRealSource: true });
+      assert.equal(result.ok, false, String(code));
+      if (result.ok) return;
+      assert.ok(result.errors.some((e) => /payload.subdivision: one of GB-EAW, GB-SCT, GB-NIR/.test(e)),
+        JSON.stringify(result.errors));
+    }
+  });
+
+  it("still refuses an unknown fifth key", () => {
+    const result = validateIntake(real({
+      payload: { country: "GBR", subdivision: "GB-SCT", date: "2027-01-01", name: "x", bunting: true },
+    }), { allowRealSource: true });
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.ok(result.errors.some((e) => /optional subdivision/.test(e)));
+  });
+
+  it("applies to a synthetic bank_holiday too, which is the contract being optional", () => {
+    const body = {
+      ...real(),
+      source: { source_id: "synthetic.fx", transport: "synthetic", source_url: null, gate3_decision_ref: null },
+      provenance_class: "synthetic",
+      synthetic: { generator_version: "1.0.0", seed: 1, case_id: "c1" },
+      timestamps: { ...(real().timestamps as Record<string, unknown>), source_timestamp_basis: "observed" },
+      payload: { country: "GBR", subdivision: "GB-NIR", date: "2027-03-17", name: "St Patrick's Day" },
+    };
+    const result = validateIntake(body);
+    assert.equal(result.ok, true, JSON.stringify(result.ok ? "" : result.errors));
+    if (!result.ok) return;
+    assert.equal(result.item.subject, "bank_holiday.GBR.GB-NIR");
+  });
+});
+
+describe("B1-B (ii): a bank holiday's name may carry provider Unicode", () => {
+  const named = (name: unknown) => real({
+    payload: { country: "GBR", subdivision: "GB-SCT", date: "2027-01-01", name },
+  });
+  const APOSTROPHE = String.fromCharCode(0x2019);
+
+  it("accepts U+2019, which 54 of the 253 real titles carry", () => {
+    const title = `New Year${APOSTROPHE}s Day`;
+    const result = validateIntake(named(title), { allowRealSource: true });
+    assert.equal(result.ok, true, JSON.stringify(result.ok ? "" : result.errors));
+    if (!result.ok) return;
+    // Verbatim: nothing transliterates, normalizes or rewrites provider text.
+    assert.equal((result.item.envelope as { payload: { name: string } }).payload.name, title);
+  });
+
+  it("accepts accents and non-BMP code points", () => {
+    for (const name of ["Café Day", "元旦", "🇦🇪 day"]) {
+      assert.equal(validateIntake(named(name), { allowRealSource: true }).ok, true, name);
+    }
+  });
+
+  it("refuses what cannot be canonicalized: controls, non-characters, lone surrogates", () => {
+    for (const name of ["a\u0001b", "a\u007fb", "a\u009fb", "a￾b", "a￿b",
+                        "\ud800", "x\udc00"]) {
+      const result = validateIntake(named(name), { allowRealSource: true });
+      assert.equal(result.ok, false, JSON.stringify(name));
+      if (result.ok) return;
+      assert.ok(result.errors.some((e) => /no control character or unpaired surrogate/.test(e)));
+    }
+  });
+
+  it("counts length in code points, so a 200-emoji name is not refused as 400", () => {
+    const emoji = "🎉";
+    assert.equal(validateIntake(named(emoji.repeat(200)), { allowRealSource: true }).ok, true);
+    assert.equal(validateIntake(named(emoji.repeat(201)), { allowRealSource: true }).ok, false);
+  });
+
+  it("leaves announcement text printable-ASCII only", () => {
+    const body = {
+      ...real(),
+      event_type: "announcement",
+      payload: { issuer: "x", title: `a${APOSTROPHE}b`, summary: "s", country: "GBR" },
+    };
+    const result = validateIntake(body, { allowRealSource: true });
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.ok(result.errors.some((e) => /payload.title: printable ASCII/.test(e))
+      || result.errors.some((e) => /bank_holiday/.test(e)), JSON.stringify(result.errors));
+  });
+});

@@ -95,6 +95,28 @@ function hasExactKeys(value: Obj, keys: readonly string[]): boolean {
   return own.length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(value, k));
 }
 
+/**
+ * B1-A: the only subdivisions this path admits. A closed list, not a pattern
+ * over `GB-???`: Gate 3 approves one source whose document carries exactly
+ * these three divisions, and a fourth would be a provider change to review.
+ */
+export const SUBDIVISIONS = ["GB-EAW", "GB-SCT", "GB-NIR"] as const;
+const SUBDIVISION = /^GB-(EAW|SCT|NIR)$/;
+/** B1-B (ii): no C0 or C1 control character, and no non-character. */
+const CONTROL_OR_NONCHARACTER = /[\u0000-\u001f\u007f-\u009f￾￿]/;
+const SURROGATE_PAIR = /[\ud800-\udbff][\udc00-\udfff]/g;
+const ANY_SURROGATE = /[\ud800-\udfff]/;
+
+/** B1-B (ii): text in the canonicalizable Unicode subset. Length in code points. */
+function unicodeText(value: unknown, max: number): value is string {
+  if (typeof value !== "string") return false;
+  const points = [...value];
+  if (points.length < 1 || points.length > max) return false;
+  if (CONTROL_OR_NONCHARACTER.test(value)) return false;
+  // An unpaired surrogate has no UTF-8 encoding and cannot be canonicalized.
+  return !ANY_SURROGATE.test(value.replace(SURROGATE_PAIR, ""));
+}
+
 function text(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length >= 1 && value.length <= max && PRINTABLE_ASCII.test(value);
 }
@@ -135,8 +157,15 @@ function checkPayload(eventType: ReviewableEventType, p: Obj, errors: string[]):
     // The subject identifies the queue entry; it is never a displayed value.
     return typeof p.country === "string" && typeof p.issuer === "string" ? `announcement.${p.country}` : undefined;
   }
-  if (!hasExactKeys(p, ["country", "date", "name"])) {
-    errors.push("payload: a bank_holiday carries exactly country, date and name");
+  // B1-A, owner approval of 7 December 2026: `subdivision` is OPTIONAL, so
+  // every payload written before it stays valid byte for byte and its subject is
+  // unchanged. It exists because ISO 3166-1 alpha-3 -- which `country` requires
+  // -- has NO code for England and Wales, Scotland or Northern Ireland: those
+  // are ISO 3166-2, and without this field the division a holiday belongs to is
+  // invisible to the reviewer.
+  const withSubdivision = hasExactKeys(p, ["country", "date", "name", "subdivision"]);
+  if (!withSubdivision && !hasExactKeys(p, ["country", "date", "name"])) {
+    errors.push("payload: a bank_holiday carries country, date and name, with an optional subdivision");
     return undefined;
   }
   if (typeof p.country !== "string" || !COUNTRY.test(p.country)) {
@@ -144,8 +173,25 @@ function checkPayload(eventType: ReviewableEventType, p: Obj, errors: string[]):
   }
   // A local calendar date, with no time zone conversion (AD-4 §4).
   if (!isLocalDate(p.date)) errors.push("payload.date: a real local calendar date, YYYY-MM-DD");
-  if (!text(p.name, MAX_TEXT)) errors.push("payload.name: printable ASCII, 1 to 200 characters");
-  return typeof p.country === "string" ? `bank_holiday.${p.country}` : undefined;
+  // B1-B option (ii), owner approval of 7 December 2026: a bank holiday's NAME
+  // may carry non-ASCII text, because the provider's own titles do -- 54 of the
+  // 253 GOV.UK titles contain U+2019 -- and rewriting provider text to fit a
+  // validator is not an option this path takes. The subset is deliberately
+  // narrow: no control character, no unpaired surrogate, no non-character, which
+  // is exactly what the RFC 8785 canonicalizer producing the hash can serialise.
+  // `announcement` text is UNCHANGED and stays printable ASCII.
+  if (!unicodeText(p.name, MAX_TEXT)) {
+    errors.push("payload.name: 1 to 200 characters, no control character or unpaired surrogate");
+  }
+  if (withSubdivision && !SUBDIVISION.test(String(p.subdivision))) {
+    errors.push(`payload.subdivision: one of ${SUBDIVISIONS.join(", ")}`);
+  }
+  if (typeof p.country !== "string") return undefined;
+  // The subject identifies the queue entry and is never a displayed value. With
+  // no subdivision it is byte for byte what it always was.
+  return withSubdivision && SUBDIVISION.test(String(p.subdivision))
+    ? `bank_holiday.${p.country}.${String(p.subdivision)}`
+    : `bank_holiday.${p.country}`;
 }
 
 /**
