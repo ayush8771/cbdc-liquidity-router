@@ -65,6 +65,13 @@ export interface Config {
   databaseUrl: string | undefined;
   /** Phase 3.3-L S2: the read-only `cbdc_obs_reader_observed` connection. Absent by default. */
   observedReaderUrl: string | undefined;
+  /**
+   * Phase 3.6-L-partial S6: the read-only `cbdc_review_reader_observed`
+   * connection. A THIRD connection on a THIRD role, because the observed
+   * QUARANTINE view is granted to that role alone and not to
+   * `cbdc_obs_reader_observed` (infra/scripts/db-roles.sql). Absent by default.
+   */
+  reviewReaderUrl: string | undefined;
   inference: {
     url: string;
     mode: InferenceMode;
@@ -106,6 +113,18 @@ export interface Config {
    * real envelope that matches every REAL_SOURCE literal may be QUARANTINED.
    */
   reviewRealIntake: boolean;
+  /**
+   * Phase 3.6-L-partial S6: review the OBSERVED quarantine family instead of
+   * the synthetic one. OFF by default, so 3.6-S's synthetic behaviour is
+   * byte-for-byte unchanged in a default build.
+   *
+   * One family per deployment, deliberately: the two views are read on two
+   * DIFFERENT roles, a store instance reads one view, and merging them would
+   * mean one route answering from two connections with no transaction spanning
+   * them. Reviewing the observed family is therefore a deployment choice, not a
+   * per-request one.
+   */
+  reviewObserved: boolean;
   /**
    * Phase 3.4-L S1: admit the one Gate 3-approved real source on the durable
    * acceptance path. OFF unless OBSERVED_INGEST=on, which is the D-24 state.
@@ -250,6 +269,18 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push("OBSERVED_READER_DATABASE_URL requires DATABASE_URL: it is a second, read-only connection, not a replacement");
   }
 
+  // Phase 3.6-L-partial S6: the review queue's observed-family reader. Absent
+  // by default. A secret, so the _FILE form is accepted and it is never logged.
+  const reviewReaderSecret = readSecret(env, "REVIEW_READER_DATABASE_URL");
+  if (reviewReaderSecret.problem !== undefined) problems.push(reviewReaderSecret.problem);
+  const reviewReaderUrl = reviewReaderSecret.value;
+  if (reviewReaderUrl !== undefined && !isPostgresUrl(reviewReaderUrl)) {
+    problems.push("REVIEW_READER_DATABASE_URL must be a postgresql:// or postgres:// URL with a host");
+  }
+  if (reviewReaderUrl !== undefined && databaseUrl === undefined) {
+    problems.push("REVIEW_READER_DATABASE_URL requires DATABASE_URL: it is a second, read-only connection, not a replacement");
+  }
+
   const inferenceUrl = read("INFERENCE_URL") ?? DEFAULTS.inferenceUrl;
   const inferenceUrlProblem = checkInferenceUrl(inferenceUrl);
   if (inferenceUrlProblem) problems.push(inferenceUrlProblem);
@@ -370,6 +401,22 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push("REVIEW_REAL_INTAKE=on requires REVIEW_QUEUE=on: the intake route is not mounted without it");
   }
 
+  // Phase 3.6-L-partial S6. Off by default; an unrecognized value is a
+  // start-up failure rather than a silent off.
+  const reviewObservedRaw = read("REVIEW_OBSERVED");
+  if (reviewObservedRaw !== undefined && !["on", "off"].includes(reviewObservedRaw)) {
+    problems.push('REVIEW_OBSERVED must be "on" or "off"');
+  }
+  const reviewObserved = reviewObservedRaw === "on";
+  if (reviewObserved && !reviewQueue) {
+    problems.push("REVIEW_OBSERVED=on requires REVIEW_QUEUE=on: there are no review routes without it");
+  }
+  if (reviewObserved && reviewReaderUrl === undefined) {
+    problems.push(
+      "REVIEW_OBSERVED=on requires REVIEW_READER_DATABASE_URL: the observed quarantine family is readable only by cbdc_review_reader_observed (AD11-D5)",
+    );
+  }
+
   // Phase 3.7-S: the metrics surface, off by default. It needs nothing else:
   // no database, no feed and no stream, because it only reads counters that
   // already exist. With OBSERVATIONS_URL unset its gauges have no source and
@@ -468,6 +515,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     bindHost,
     databaseUrl,
     observedReaderUrl,
+    reviewReaderUrl,
     observedIngest,
     observedDashboard,
     inference: {
@@ -482,6 +530,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     contextClaims,
     reviewQueue,
     reviewRealIntake,
+    reviewObserved,
     observability: observabilityRaw === "on" ? { port: observabilityPort, token: observabilityToken } : undefined,
   });
 }

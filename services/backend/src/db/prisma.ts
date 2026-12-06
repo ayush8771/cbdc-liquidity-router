@@ -51,14 +51,42 @@ export function getObservedReaderClient(databaseUrl: string, logger: Logger): Pr
   return client;
 }
 
+// Phase 3.6-L-partial S6: the review queue's observed-family reader is a THIRD
+// connection on a THIRD role. It cannot share the observed slot:
+// `cbdc_obs_reader_observed` holds no privilege on the observed QUARANTINE
+// view, and `cbdc_review_reader_observed` holds nothing but that view.
+let reviewReaderInstance: { client: PrismaClient; databaseUrl: string } | undefined;
+
+export function getReviewReaderClient(databaseUrl: string, logger: Logger): PrismaClient {
+  if (reviewReaderInstance !== undefined) {
+    if (reviewReaderInstance.databaseUrl !== databaseUrl) {
+      throw new Error("review reader client already exists for a different REVIEW_READER_DATABASE_URL");
+    }
+    return reviewReaderInstance.client;
+  }
+  const client = new PrismaClient({
+    datasourceUrl: databaseUrl,
+    log: [
+      { emit: "event", level: "warn" },
+      { emit: "event", level: "error" },
+    ],
+  });
+  attachPrismaLogging(client, logger);
+  reviewReaderInstance = { client, databaseUrl };
+  return client;
+}
+
 /** Disconnects and forgets the clients, if any were created. */
 export async function disconnectPrismaClient(): Promise<void> {
   const current = instance;
   const observed = observedInstance;
+  const reviewReader = reviewReaderInstance;
   instance = undefined;
   observedInstance = undefined;
+  reviewReaderInstance = undefined;
   if (current !== undefined) await current.client.$disconnect();
   if (observed !== undefined) await observed.client.$disconnect();
+  if (reviewReader !== undefined) await reviewReader.client.$disconnect();
 }
 
 export interface PrismaEventSource {

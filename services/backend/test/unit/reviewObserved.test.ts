@@ -1,0 +1,205 @@
+// Phase 3.6-L-partial S6: the observed-family review wiring and the
+// source-scoped `retrieved` basis.
+//
+// Pure validator, configuration and store-wiring tests: no database, no
+// provider and no row. The live privilege and end-to-end halves are
+// `infra/scripts/review_stack.sh` with CBDC_REVIEW_OBSERVED=1.
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
+
+import { ConfigError, loadConfig } from "../../src/config/config.js";
+import { REAL_SOURCE, validateIntake } from "../../src/review/validate.js";
+import {
+  QUARANTINE_OBSERVED_VIEW,
+  QUARANTINE_SYNTHETIC_VIEW,
+  createPrismaReviewStore,
+  quarantineViewFor,
+} from "../../src/review/store.js";
+import { makeTempDir, validTokenFile } from "../helpers/devTokens.js";
+
+const EVENT = "9f1d2c3b-4a5e-4b7c-8d9e-0f1a2b3c4d5e";
+
+const real = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  schema_version: "1.0",
+  event_id: EVENT,
+  event_type: "bank_holiday",
+  usage: "display_only",
+  source: {
+    source_id: REAL_SOURCE.sourceId,
+    transport: REAL_SOURCE.transport,
+    source_url: REAL_SOURCE.sourceUrl,
+    gate3_decision_ref: { ref: REAL_SOURCE.gate3Ref, status: "active" },
+  },
+  provenance_class: "real",
+  derived_from: [],
+  derivation: null,
+  timestamps: {
+    source_timestamp: "2026-12-06T14:51:43.000Z",
+    source_timestamp_basis: "retrieved",
+    retrieved_at: "2026-12-06T14:51:43.000Z",
+    emitted_at: "2026-12-06T14:51:43.000Z",
+  },
+  source_sequence: null,
+  payload: { country: "GBR", date: "2027-01-01", name: "New Year's Day" },
+  payload_sha256: "b".repeat(64),
+  raw_sha256: null,
+  validation: { status: "quarantined", reasons: ["REVIEW_REQUIRED"] },
+  extraction: null,
+  review: null,
+  supersedes: null,
+  synthetic: null,
+  ...over,
+});
+
+const synthetic = (basis: string): Record<string, unknown> => ({
+  ...real(),
+  source: { source_id: "synthetic.fx", transport: "synthetic", source_url: null, gate3_decision_ref: null },
+  provenance_class: "synthetic",
+  event_type: "announcement",
+  synthetic: { generator_version: "1.0.0", seed: 1, case_id: "c1" },
+  timestamps: { ...(real().timestamps as object), source_timestamp_basis: basis },
+});
+
+describe("S6: `retrieved` is admitted for the one real source only", () => {
+  it("accepts a retrieved basis on the approved real source", () => {
+    const result = validateIntake(real(), { allowRealSource: true });
+    assert.equal(result.ok, true, JSON.stringify(result.ok ? "" : result.errors));
+  });
+
+  it("still accepts published and observed on that source", () => {
+    for (const basis of ["published", "observed"]) {
+      const stamps = { ...(real().timestamps as Record<string, unknown>), source_timestamp_basis: basis };
+      assert.equal(validateIntake(real({ timestamps: stamps }), { allowRealSource: true }).ok, true, basis);
+    }
+  });
+
+  it("refuses retrieved on a synthetic envelope, with the flag on or off", () => {
+    for (const options of [{ allowRealSource: true }, {}]) {
+      const result = validateIntake(synthetic("retrieved"), options);
+      assert.equal(result.ok, false);
+      if (result.ok) return;
+      assert.ok(result.errors.some((e) => /source_timestamp_basis: "observed" or "published"$/.test(e)),
+        JSON.stringify(result.errors));
+    }
+  });
+
+  it("refuses retrieved when the real branch is off, and never names the source", () => {
+    const result = validateIntake(real(), {});
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.ok(!result.errors.join(" ").includes(REAL_SOURCE.sourceId));
+  });
+
+  it("refuses an unknown basis", () => {
+    const stamps = { ...(real().timestamps as Record<string, unknown>), source_timestamp_basis: "guessed" };
+    assert.equal(validateIntake(real({ timestamps: stamps }), { allowRealSource: true }).ok, false);
+  });
+});
+
+describe("S6: the store reads one family, on the connection it is given", () => {
+  it("maps each family to its own view", () => {
+    assert.equal(quarantineViewFor("observed"), QUARANTINE_OBSERVED_VIEW);
+    assert.equal(quarantineViewFor("synthetic"), QUARANTINE_SYNTHETIC_VIEW);
+    assert.notEqual(QUARANTINE_OBSERVED_VIEW, QUARANTINE_SYNTHETIC_VIEW);
+  });
+
+  it("reads the observed view on the reader's connection, not the writer's", async () => {
+    const reads: { sql: string; on: string }[] = [];
+    const reader = { $queryRawUnsafe: async (sql: string) => { reads.push({ sql, on: "reader" }); return []; } };
+    const writer = {
+      $queryRawUnsafe: async (sql: string) => { reads.push({ sql, on: "writer" }); return []; },
+      reviewRecord: { findMany: async () => [] },
+    };
+    const store = createPrismaReviewStore(
+      writer as never, { family: "observed", reader: reader as never },
+    );
+    await store.queue(10);
+    await store.findItem(EVENT);
+    assert.equal(reads.length, 2);
+    for (const read of reads) {
+      assert.equal(read.on, "reader");
+      assert.ok(read.sql.includes(QUARANTINE_OBSERVED_VIEW));
+      assert.ok(!read.sql.includes(QUARANTINE_SYNTHETIC_VIEW));
+    }
+  });
+
+  it("defaults to the synthetic view on the writer's own connection", async () => {
+    const seen: string[] = [];
+    const writer = {
+      $queryRawUnsafe: async (sql: string) => { seen.push(sql); return []; },
+      reviewRecord: { findMany: async () => [] },
+    };
+    await createPrismaReviewStore(writer as never).queue(10);
+    assert.ok(seen[0]?.includes(QUARANTINE_SYNTHETIC_VIEW));
+  });
+});
+
+describe("S6: REVIEW_OBSERVED is off by default and fails closed", () => {
+  const tmp = makeTempDir();
+  const tokenPath = tmp.write("dev-tokens.json", validTokenFile());
+  after(() => tmp.cleanup());
+
+  const env = (over: Record<string, string> = {}): NodeJS.ProcessEnv => ({
+    AUTH_MODE: "dev",
+    ALLOW_DEV_AUTH: "true",
+    DATABASE_URL: "postgresql://cbdc:s3cret-db-password@localhost:5432/cbdc",
+    DEV_TOKENS_FILE: tokenPath,
+    ...over,
+  });
+  const READER = "postgresql://cbdc_review_reader_observed:s3cret-db-password@localhost:5432/cbdc";
+
+  const problemsFor = (over: Record<string, string>): readonly string[] => {
+    try {
+      loadConfig(env(over));
+    } catch (error) {
+      assert.ok(error instanceof ConfigError, String(error));
+      return error.problems;
+    }
+    assert.fail("expected loadConfig to throw ConfigError");
+  };
+
+  it("is false when unset, and the reader URL is absent", () => {
+    const config = loadConfig(env());
+    assert.equal(config.reviewObserved, false);
+    assert.equal(config.reviewReaderUrl, undefined);
+  });
+
+  it("is on only with the queue and the reader connection", () => {
+    const config = loadConfig(env({
+      REVIEW_QUEUE: "on", REVIEW_OBSERVED: "on", REVIEW_READER_DATABASE_URL: READER,
+    }));
+    assert.equal(config.reviewObserved, true);
+    assert.equal(config.reviewReaderUrl, READER);
+  });
+
+  it("requires REVIEW_QUEUE=on", () => {
+    assert.ok(problemsFor({ REVIEW_OBSERVED: "on", REVIEW_READER_DATABASE_URL: READER })
+      .some((p) => /REVIEW_OBSERVED=on requires REVIEW_QUEUE=on/.test(p)));
+  });
+
+  it("requires the reader connection, naming the role", () => {
+    assert.ok(problemsFor({ REVIEW_QUEUE: "on", REVIEW_OBSERVED: "on" })
+      .some((p) => /requires REVIEW_READER_DATABASE_URL.*cbdc_review_reader_observed/.test(p)));
+  });
+
+  it("refuses a truthy-but-not-on value rather than defaulting off", () => {
+    for (const value of ["1", "true", "ON", "yes"]) {
+      assert.ok(problemsFor({ REVIEW_QUEUE: "on", REVIEW_OBSERVED: value })
+        .some((p) => /REVIEW_OBSERVED must be/.test(p)), `${value} was accepted`);
+    }
+  });
+
+  it("refuses a reader URL that is not PostgreSQL, and one with no writer", () => {
+    assert.ok(problemsFor({ REVIEW_READER_DATABASE_URL: "http://localhost" })
+      .some((p) => /REVIEW_READER_DATABASE_URL must be a postgresql/.test(p)));
+    const noWriter = { ...env({ REVIEW_READER_DATABASE_URL: READER }) };
+    delete noWriter.DATABASE_URL;
+    try {
+      loadConfig(noWriter);
+      assert.fail("expected ConfigError");
+    } catch (error) {
+      assert.ok(error instanceof ConfigError && error.problems
+        .some((p) => /REVIEW_READER_DATABASE_URL requires DATABASE_URL/.test(p)));
+    }
+  });
+});

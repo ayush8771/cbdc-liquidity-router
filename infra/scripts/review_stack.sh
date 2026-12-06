@@ -35,6 +35,12 @@ COMPOSE=(docker compose -p "$PROJECT" -f infra/compose.yaml -f infra/compose.rev
 # at once, which 3.4-S limitation L-7 records as never done. Opt-in, and OFF by default: with
 # CBDC_ALL_FEATURES unset this script and its stack are byte-for-byte what 3.6-S verified.
 ALL_FEATURES="${CBDC_ALL_FEATURES:-0}"
+
+# Phase 3.6-L-partial S6: review the OBSERVED family instead of the synthetic one, on
+# `cbdc_review_reader_observed`'s own connection, with ONE Gate 3-approved real envelope admitted
+# end to end. Opt-in and OFF by default: unset, this script is byte-for-byte the 3.6-S run.
+# No provider request is made - the envelope is a fixture built below.
+REVIEW_OBSERVED_MODE="${CBDC_REVIEW_OBSERVED:-0}"
 if [ "$ALL_FEATURES" = "1" ]; then
   PROJECT="cbdc-allfeatures-37s"
   COMPOSE=(docker compose -p "$PROJECT"
@@ -55,6 +61,13 @@ if [ "$ALL_FEATURES" = "1" ]; then
   export OBSERVABILITY=on
   echo "== A-10: every 3.4-S / 3.5-S / 3.6-S feature ON at once, backend as cbdc_app"
 fi
+if [ "$REVIEW_OBSERVED_MODE" = "1" ]; then
+  PROJECT="cbdc-review-36l-observed"
+  COMPOSE=(docker compose -p "$PROJECT"
+           -f infra/compose.yaml -f infra/compose.review-test.yaml
+           -f infra/compose.review-observed-test.yaml --profile full)
+  echo "== S6: the OBSERVED review family, backend as cbdc_app, queue on cbdc_review_reader_observed"
+fi
 
 PASS=0
 FAIL=0
@@ -72,7 +85,7 @@ cleanup() {
   echo "== bringing the stack down and removing its volume"
   CBDC_ENV_DIR="$WORK/env" CBDC_SECRETS_DIR="$WORK/secrets" \
     CBDC_DEV_TOKENS_FILE="$WORK/dev-tokens.json" \
-    CBDC_APP_DATABASE_URL="x" WEB_HOST_PORT="$PORT" \
+    CBDC_APP_DATABASE_URL="x" CBDC_REVIEW_READER_DATABASE_URL="x" WEB_HOST_PORT="$PORT" \
     "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -87,9 +100,15 @@ mkdir -p "$WORK/env" "$WORK/secrets"
 PG_PW="$(rnd)"; APP_PW="$(rnd)"; RET_PW="$(rnd)"; SEED_PW="$(rnd)"
 SUBMITTER_TOKEN="$(rnd)"; REVIEWER_TOKEN="$(rnd)"; VIEWER_TOKEN="$(rnd)"
 
+OBS_READER_PW="$(rnd)"; REVIEW_READER_PW="$(rnd)"
+
 printf '%s' "$APP_PW"  > "$WORK/secrets/db_app_password"
 printf '%s' "$RET_PW"  > "$WORK/secrets/db_retention_password"
 printf '%s' "$SEED_PW" > "$WORK/secrets/db_seed_password"
+# The two read-only roles db-roles.sql creates. Their secret files are required by
+# infra/compose.review-test.yaml whether or not a reader connection is used.
+printf '%s' "$OBS_READER_PW"    > "$WORK/secrets/db_obs_reader_password"
+printf '%s' "$REVIEW_READER_PW" > "$WORK/secrets/db_review_reader_password"
 
 cat > "$WORK/env/postgres.env" <<EOF
 POSTGRES_USER=cbdc
@@ -134,6 +153,7 @@ export CBDC_ENV_DIR="$WORK/env"
 export CBDC_SECRETS_DIR="$WORK/secrets"
 export CBDC_DEV_TOKENS_FILE="$WORK/dev-tokens.json"
 export CBDC_APP_DATABASE_URL="postgresql://cbdc_app:$APP_PW@postgres:5432/cbdc"
+export CBDC_REVIEW_READER_DATABASE_URL="postgresql://cbdc_review_reader_observed:$REVIEW_READER_PW@postgres:5432/cbdc"
 export CBDC_GIT_COMMIT="$(git rev-parse HEAD)"
 export WEB_HOST_PORT="$PORT"
 
@@ -173,6 +193,10 @@ else
   check "backend port 4000 is NOT published" unreachable unreachable
 fi
 
+# Sections 1 to 5b are the 3.6-S SYNTHETIC flow. In S6's observed mode the queue reads the
+# OBSERVED view only, so a synthetic item is stored and deliberately not listed; the real flow in
+# section 8 replaces them.
+if [ "$REVIEW_OBSERVED_MODE" != "1" ]; then
 echo
 echo "== 1. the synthetic item comes from the real S1 generator"
 # One deterministic announcement, produced by the ingestion module's own CLI.
@@ -265,6 +289,108 @@ out="$(appsql 'UPDATE "SecurityEvent" SET outcome = outcome WHERE false')"
 check "cbdc_app cannot UPDATE a security event" ok "$(node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$out")"
 out="$(appsql 'SELECT 1 FROM "SecurityEvent" LIMIT 1')"
 check "cbdc_app cannot even SELECT one" ok "$(node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$out")"
+
+fi  # end of the synthetic flow
+
+if [ "$REVIEW_OBSERVED_MODE" = "1" ]; then
+echo
+echo "== 8. S6: the OBSERVED family, end to end, with ONE Gate 3-approved real envelope"
+sql() { "${COMPOSE[@]}" exec -T postgres psql -U cbdc -d cbdc -At -c "$1"; }
+appsql() { "${COMPOSE[@]}" exec -T -e PGPASSWORD="$APP_PW" postgres psql -h 127.0.0.1 -U cbdc_app -d cbdc -At -c "$1" 2>&1 || true; }
+rdrsql() { "${COMPOSE[@]}" exec -T -e PGPASSWORD="$REVIEW_READER_PW" postgres psql -h 127.0.0.1 -U cbdc_review_reader_observed -d cbdc -At -c "$1" 2>&1 || true; }
+denied() { node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$1"; }
+
+# A FIXTURE, not a provider response: no request is made to www.gov.uk here, and none is
+# authorized (Z-6 and G-TS1 are both spent). The timestamps are Z-6's recorded fetch instant,
+# and the basis is `retrieved` -- the provider publishes none (F-2A-1 option (i)).
+REAL_ID="$(node -e "console.log(require('crypto').randomUUID())")"
+REAL_ENVELOPE="$(node -e '
+const id = process.argv[1];
+const at = "2026-12-06T14:51:43.000Z";
+console.log(JSON.stringify({
+  schema_version: "1.0", event_id: id, event_type: "bank_holiday", usage: "display_only",
+  source: { source_id: "govuk.bank_holidays", transport: "scheduled",
+            source_url: "https://www.gov.uk/bank-holidays.json",
+            gate3_decision_ref: { ref: "docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md", status: "active" } },
+  provenance_class: "real", derived_from: [], derivation: null,
+  timestamps: { source_timestamp: at, source_timestamp_basis: "retrieved", retrieved_at: at, emitted_at: at },
+  source_sequence: null,
+  payload: { country: "GBR", date: "2027-01-01", name: "New Years Day" },
+  payload_sha256: require("crypto").createHash("sha256").update("s6-fixture").digest("hex"),
+  raw_sha256: null, validation: { status: "quarantined", reasons: ["REVIEW_REQUIRED"] },
+  extraction: null, review: null, supersedes: null, synthetic: null,
+}));' "$REAL_ID")"
+echo "   event_id=$REAL_ID"
+
+r="$(req POST /api/rt/v1/review/quarantine "$REVIEWER_TOKEN" "$REAL_ENVELOPE")"
+check "D-2 holds on the real path too: a reviewer may not submit" 403 "$(status "$r")"
+r="$(req POST /api/rt/v1/review/quarantine "$SUBMITTER_TOKEN" "$REAL_ENVELOPE")"
+check "the real envelope is admitted (REVIEW_REAL_INTAKE=on, as cbdc_app)" 201 "$(status "$r")"
+r="$(req POST /api/rt/v1/review/quarantine "$SUBMITTER_TOKEN" "$REAL_ENVELOPE")"
+check "a redelivery is 409, not an error" 409 "$(status "$r")"
+check "the row is stored as real, not synthetic" real "$(sql "SELECT \"provenanceClass\" FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")"
+check "its stored basis is retrieved" retrieved "$(sql "SELECT envelope->'timestamps'->>'source_timestamp_basis' FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")"
+
+echo
+echo "== 8a. the queue reads the OBSERVED view on cbdc_review_reader_observed's connection"
+r="$(req GET /api/rt/v1/review/queue "$VIEWER_TOKEN")"
+check "a viewer is still refused" 403 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
+check "the reviewer gets the queue" 200 "$(status "$r")"
+body="$(payload "$r")"
+check "and the REAL item is listed -- which only the observed reader can see" "$REAL_ID" "$(printf '%s' "$body" | jqv items.0.event_id)"
+check "it is returned display_only" display_only "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items[0].envelope.usage)")"
+check "with the retrieved basis intact" retrieved "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items[0].envelope.timestamps.source_timestamp_basis)")"
+REF="$(printf '%s' "$body" | jqv reviewer_ref)"
+check "the reviewer reference is an opaque UUID" ok "$(node -e "console.log(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(process.argv[1])?'ok':'no')" "$REF")"
+
+echo
+echo "== 8b. the decision, on cbdc_app's EXISTING privileges (no new grant)"
+r="$(req POST "/api/rt/v1/review/items/$REAL_ID/decision" "$SUBMITTER_TOKEN" '{"outcome":"approved","reason":"not a reviewer"}')"
+check "a non-reviewer decision is refused" 403 "$(status "$r")"
+r="$(req POST "/api/rt/v1/review/items/$REAL_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"approved","reason":"S6 end-to-end verification of the observed family"}')"
+check "the approval is recorded" 201 "$(status "$r")"
+body="$(payload "$r")"
+check "it says display_only, no knowledge write" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/display_only/.test(d.effect)&&/Gate 2/.test(d.effect)?'ok':'no')")"
+r="$(req POST "/api/rt/v1/review/items/$REAL_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"refused","reason":"a second attempt"}')"
+check "a second decision is 409 (the unique index)" 409 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
+check "the decided item has left the queue" "[]" "$(payload "$r" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(d.items))")"
+
+echo
+echo "== 8c. the audit record, and NO downstream release"
+check "P-5 holds exactly one decision" 1 "$(sql 'SELECT count(*) FROM "ReviewRecord"')"
+check "it is the approval" approved "$(sql 'SELECT outcome FROM "ReviewRecord"')"
+check "the approval wrote one review_approved security event" 1 "$(sql $'SELECT count(*) FROM "SecurityEvent" WHERE action = \'review_approved\'')"
+check "by the reviewer" u-reviewer-1 "$(sql $'SELECT DISTINCT "userId" FROM "SecurityEvent" WHERE action = \'review_approved\'')"
+check "the P-10 enrolment wrote one reviewer_enrolled event" 1 "$(sql $'SELECT count(*) FROM "ReviewerIdentity" WHERE kind = \'enrolment\'')"
+check "the review flow wrote NO AuditLog row" 0 "$(sql 'SELECT count(*) FROM "AuditLog"')"
+# AD-12 §6.2: release stays [OPEN]. The approved item is still quarantined, and nothing
+# downstream received it: no observation row, no knowledge write, no display path.
+check "the approved item is STILL in P-4 (nothing is released)" 1 "$(sql "SELECT count(*) FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")"
+check "and no observation event exists at all" 0 "$(sql 'SELECT count(*) FROM "ObservationEvent"')"
+
+echo
+echo "== 8d. AD11-D5 isolation, asserted live from both roles"
+out="$(appsql 'SELECT 1 FROM "QuarantinedEventObserved" LIMIT 1')"
+check "cbdc_app cannot read the OBSERVED quarantine view" ok "$(denied "$out")"
+out="$(appsql 'SELECT 1 FROM "QuarantinedEvent" LIMIT 1')"
+check "cbdc_app cannot read the quarantine BASE table" ok "$(denied "$out")"
+check "but it can still read the synthetic view" 0 "$(appsql 'SELECT count(*) FROM "QuarantinedEventSynthetic"')"
+check "the review reader can read the observed view" 1 "$(rdrsql 'SELECT count(*) FROM "QuarantinedEventObserved"')"
+out="$(rdrsql 'SELECT 1 FROM "QuarantinedEventSynthetic" LIMIT 1')"
+check "and cannot read the synthetic view" ok "$(denied "$out")"
+out="$(rdrsql 'SELECT 1 FROM "QuarantinedEvent" LIMIT 1')"
+check "nor the base table" ok "$(denied "$out")"
+out="$(rdrsql 'SELECT 1 FROM "ReviewRecord" LIMIT 1')"
+check "nor any review record" ok "$(denied "$out")"
+out="$(rdrsql 'DELETE FROM "QuarantinedEvent" WHERE false')"
+check "and it can delete nothing" ok "$(denied "$out")"
+out="$(appsql 'UPDATE "ReviewRecord" SET reason = reason WHERE false')"
+check "cbdc_app still cannot UPDATE a review record" ok "$(denied "$out")"
+out="$(appsql 'DELETE FROM "QuarantinedEvent" WHERE false')"
+check "nor DELETE a quarantined item" ok "$(denied "$out")"
+fi
 
 echo
 echo "== 6. Phase 2 is unaffected with the feature on"

@@ -3,7 +3,12 @@ import { createOidcAuth } from "./auth/oidc.js";
 import { createSessionAuth } from "./auth/session.js";
 import { ConfigError, isLoopbackHost, loadConfig, type Config } from "./config/config.js";
 import { createDatabaseProbe } from "./db/health.js";
-import { disconnectPrismaClient, getObservedReaderClient, getPrismaClient } from "./db/prisma.js";
+import {
+  disconnectPrismaClient,
+  getObservedReaderClient,
+  getPrismaClient,
+  getReviewReaderClient,
+} from "./db/prisma.js";
 import { createPrismaContextClaimStore } from "./contextClaims/store.js";
 import { createPrismaReviewStore } from "./review/store.js";
 import { createPrismaComparisonStore } from "./db/comparisons.js";
@@ -139,7 +144,22 @@ const contextClaims =
 // Phase 3.6-S (AD-12 Part B §6): only with REVIEW_QUEUE=on, and only with a
 // database for the P-4, P-5 and P-10 tables. Off by default, so a D-24 default
 // run registers no review route at all.
-const review = config.reviewQueue !== true || prisma === undefined ? undefined : createPrismaReviewStore(prisma);
+// Phase 3.6-L-partial S6: with REVIEW_OBSERVED=on the queue reads the OBSERVED
+// quarantine view on `cbdc_review_reader_observed`'s own connection, while the
+// decision, its security event and the P-10 enrolment keep being written on
+// `cbdc_app`'s EXISTING privileges — no new grant, role or schema change. Off by
+// default, so a default build is 3.6-S's synthetic store unchanged.
+const reviewReader =
+  config.reviewObserved !== true || config.reviewReaderUrl === undefined
+    ? undefined
+    : getReviewReaderClient(config.reviewReaderUrl, logger);
+const review =
+  config.reviewQueue !== true || prisma === undefined
+    ? undefined
+    : createPrismaReviewStore(
+        prisma,
+        reviewReader === undefined ? {} : { family: "observed", reader: reviewReader },
+      );
 
 const routeStatusPort =
   config.observations?.routeStatus !== true || observations === undefined ? undefined : createRouteStatusPort();

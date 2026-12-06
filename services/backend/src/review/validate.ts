@@ -302,8 +302,16 @@ export function validateIntake(body: unknown, options: IntakeOptions = {}): Inta
       const ms = typeof t.source_timestamp === "string" ? timestampMs(t.source_timestamp) : undefined;
       if (ms === undefined) errors.push("timestamps.source_timestamp: an AD-4 §5 timestamp, or null");
       else sourceTimestamp = new Date(ms);
-      if (t.source_timestamp_basis !== "observed" && t.source_timestamp_basis !== "published") {
-        errors.push('timestamps.source_timestamp_basis: "observed" or "published"');
+      // Phase 3.6-L-partial S6, under the owner's approval of F-2A-1 option (i):
+      // `retrieved` — the instant of OUR own fetch — is admitted ONLY on the real
+      // branch, which has already required every REAL_SOURCE literal, so it is
+      // admitted for `govuk.bank_holidays` and for nothing else. The provider
+      // publishes no instant (no `Last-Modified`; `Date` and `Age` are CDN
+      // artefacts), so `published` there would be invented. A synthetic envelope,
+      // and any other source, still may use `observed` or `published` only.
+      const bases = asReal ? ["observed", "published", "retrieved"] : ["observed", "published"];
+      if (typeof t.source_timestamp_basis !== "string" || !bases.includes(t.source_timestamp_basis)) {
+        errors.push(`timestamps.source_timestamp_basis: ${bases.map((b) => `"${b}"`).join(" or ")}`);
       }
     }
   }

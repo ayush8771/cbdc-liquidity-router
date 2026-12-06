@@ -875,3 +875,139 @@ reaching S6 is **not** 3.6-L.
 **State:** **Gates 1 and 4 CLOSED**, **Gate 2 APPROVED and authorizing no
 knowledge write**, Gate 3 two sources and two event types, **S3 disabled**, D-24
 defaults unchanged, **no further provider request authorized**.
+
+## 12. S6 — IMPLEMENTED and VERIFIED end to end, real intake still OFF by default (6 December 2026)
+
+**The owner authorized bounded S6 implementation** on 6 December 2026. No
+provider request was made: the real envelope driven end to end is a **fixture**
+built by the test driver, carrying Z-6's recorded fetch instant. **Z-6 and
+G-TS1 are both spent and no further request is authorized.**
+
+### 12.1 The envelope contract, extended and scoped
+
+`contracts/events/event-envelope.v1.schema.json`: `retrieved` is added to the
+`source_timestamp_basis` enum (and to the non-null branch), and a **new first
+`allOf` member scopes it** — `if source.source_id == "govuk.bank_holidays"` then
+unconstrained, `else` the basis enum is the original
+`observed | published | none`. Probed with `jsonschema`'s Draft 2020-12
+validator: `govuk.bank_holidays`/`retrieved` **accepted**;
+`ecb.fx.reference`/`retrieved` and `synthetic.fx`/`retrieved` **refused at
+`allOf.0.else`**; `govuk.bank_holidays`/`published` still accepted. **ECB
+controls are untouched.**
+
+The **intake** matches it: `validateIntake` admits `retrieved` **only on the
+real branch**, which has already required every `REAL_SOURCE` literal, so it is
+admitted for `govuk.bank_holidays` and nowhere else. A synthetic envelope — flag
+on or off — is still `"observed" or "published"`, and with the real branch off a
+`retrieved` envelope is refused **without naming the approved source**.
+
+### 12.2 The observed-family wiring, on separate read access
+
+| Where | What |
+|---|---|
+| `config.ts` | **`REVIEW_OBSERVED`**, off by default, requiring `REVIEW_QUEUE=on` **and** `REVIEW_READER_DATABASE_URL`; an unrecognized value is a start-up failure. **`reviewReaderUrl`** is read with `readSecret`, so the `_FILE` form works and it is never logged |
+| `db/prisma.ts` | **`getReviewReaderClient`**, a THIRD slot — not a relaxed refusal. It cannot share the observed one: `cbdc_obs_reader_observed` holds **no** privilege on the observed quarantine view, and `cbdc_review_reader_observed` holds **nothing but** that view. `disconnectPrismaClient` disconnects it too |
+| `server.ts` | with the flag on, the store is built `{ family: "observed", reader }`; with it off, it is 3.6-S's synthetic store **unchanged** |
+
+**No new grant was needed, and none was made.** S2 had already created
+`cbdc_review_reader_observed` with `GRANT SELECT ON "QuarantinedEventObserved"`
+and nothing else, and the decision, its `SecurityEvent` and the P-10 enrolment
+run on `cbdc_app`'s **existing** `SELECT, INSERT` on `"ReviewRecord"` and
+`"ReviewerIdentity"` and its existing `INSERT` on `"SecurityEvent"`. **No SQL
+was presented for approval because none is required**: no role, privilege,
+migration, trigger or schema change was made.
+
+**One family per deployment, deliberately.** The two views are read on two
+different roles; a store instance reads one view; merging them would mean one
+route answering from two connections with no transaction spanning them. So
+reviewing the observed family is a deployment choice, not a per-request one —
+and with `REVIEW_OBSERVED=on` a **synthetic** item is stored and deliberately
+**not listed**.
+
+### 12.3 AD-12: quarantine, decision and audit only — no release
+
+The approved item **stays in P-4**, asserted live, and **no observation row
+exists at all**. There is no release path, no downstream consumer and **no
+knowledge write**: Gate 2 is **APPROVED and authorizes none** (its O-2).
+AD-12 §6.2's `fx_rate` release stays **`[OPEN]`**, and the intake still admits
+`REVIEW_REQUIRED` alone.
+
+### 12.4 Evidence
+
+| Run | Result |
+|---|---|
+| `CBDC_REVIEW_OBSERVED=1 bash infra/scripts/review_stack.sh` — one disposable private-dev stack, **real Nginx**, backend as **`cbdc_app`**, queue on **`cbdc_review_reader_observed`** | **41 passed, 0 failed, `RESULT: OK`** |
+| `bash infra/scripts/review_stack.sh` — the 3.6-S **synthetic** flow, unchanged | **49 passed, 0 failed, `RESULT: OK`** — the same 49 as 3.6-S |
+| `verify-db-roles.mjs`, live, disposable PostgreSQL 18 with the migrations and the **unchanged** `db-roles.sql` applied | **125/125, `RESULT: OK`** (the same 125 as S2; no grant changed) |
+| Backend `run-tests.mjs` with a live `DATABASE_URL` | **2434 unit pass + 38 integration pass, 0 fail, 0 skipped** |
+| The 14 new S6 unit tests | included above |
+| `services/ingestion` | **1760 passed**, after the envelope change |
+| `tsc --noEmit` | clean |
+
+What the end-to-end run proves, in its own words: the real envelope is
+**admitted as `cbdc_app`** and stored **`provenanceClass real`** with its stored
+basis **`retrieved`**; a redelivery is **409**; **D-2 holds on the real path**
+(a reviewer may not submit); the queue **lists the real item**, which only the
+observed reader can see, `display_only` and with the basis intact; the reviewer
+reference is an opaque UUID; a non-reviewer decision is **403**; the approval is
+**201** and says display_only with no knowledge write; a second decision is
+**409**; the item leaves the queue; **P-5 holds one decision**, one
+`review_approved` event by the reviewer, one `reviewer_enrolled`, and **no
+`AuditLog` row at all**; the approved item is **still quarantined** and **no
+observation event exists**; and the isolation, from both roles: **`cbdc_app`
+cannot read the observed view or the base table** (it can still read the
+synthetic one), and the **review reader cannot read the synthetic view, the base
+table or any review record, and can delete nothing**.
+
+The two reader password files that `compose.review-test.yaml` requires were
+**missing from the driver script** — S2 added the secrets to the overlay but not
+their creation — so the stack could not have started as it stood. Both are now
+generated per run, outside the checkout.
+
+### 12.5 Real intake stays disabled
+
+**`REVIEW_REAL_INTAKE` and `REVIEW_OBSERVED` are both OFF by default.**
+`REVIEW_REAL_INTAKE=on` is set **only** inside
+`infra/compose.review-observed-test.yaml`, a test-only third `-f` passed only by
+the driver with `CBDC_REVIEW_OBSERVED=1`, on a **disposable** stack that is
+destroyed with its volume at the end of the run. **No default, and no other
+stack, admits a real envelope.**
+
+### 12.6 Remaining blockers, and the acceptance position
+
+**S6's own deliverables are satisfied** — the contract is extended and scoped,
+the observed family is wired on separate read access with isolation preserved
+and no new grant, the AD-12 flow is quarantine/decision/audit only, and the
+end-to-end verification passes. **What is NOT satisfied, and blocks 3.6-L:**
+
+| # | Blocker |
+|---|---|
+| **B-1** | **The adapter's payload shape and the intake's do not match.** S4 emits `{division, date, title, notes, bunting, retrieved_at, content_identity}`; the intake requires a `bank_holiday` payload of **exactly `{country, date, name}`**. So **no S4 observation can be admitted as it stands** — the end-to-end run used a conforming fixture. Reconciling them changes an **approved payload contract** and needs an owner decision; it is **not** in S6's authorization |
+| **B-2** | **Nothing connects the adapter to the intake.** There is no code path from `GovUkBankHolidaysAdapter` to `POST /api/rt/v1/review/quarantine`, by design: the ingestion service refuses every real record outright, and building that path needs its own authorization |
+| **B-3** | **Release stays `[OPEN]`** (AD-12 §6.2). An approved item goes nowhere, so the flow ends at the decision |
+| **B-4** | **Display stays blocked** — **D-1**, **L-G1** and the unread OGL attribution wording (**L-G8**) |
+| **B-5** | **No knowledge write** exists or may be built: **Gate 2 authorizes none** (O-2). This is why reaching S6 is **not** 3.6-L |
+| **B-6** | **`ReviewRecord` and `ReviewerIdentity` are still not privilege-split** (owner **D-5**, an accepted limitation): "which rows concern real data" stays answerable from an unisolated table |
+| **B-7** | **No capacity or latency evidence** for these routes, and **none of this runs in CI** — every figure is developer-machine evidence |
+| **B-8** | **G-FLAKE1** remains open and unidentified (§10.4) |
+
+**One measurement artefact, disclosed:** passing the two reader connections to
+the **whole** backend suite makes one pre-existing start-up test fail
+(*"refuses AUTH_MODE=oidc without DATABASE_URL"*), because a reader URL with no
+`DATABASE_URL` adds a second start-up problem to the set that test asserts. It
+is **test-environment pollution, not a regression**: without those variables the
+suite is **2434 + 38, 0 fail**, and the reader connection is configured per
+service in Compose, never process-wide. The integration count is 38 here
+against the 115 recorded on the full Compose stack, which supplies more
+environment; the end-to-end evidence for this slice is the 41-check stack run.
+
+**`verify-db-roles.mjs` needed one row, not a grant:** on a bare database
+`INSERT Session` fails with **23503**, a foreign-key violation, because no
+`User` row exists — the check expects the seeded `u-analyst-1`. With that row
+inserted as the owner it is **125/125, `RESULT: OK`**. Recorded so the 124/125
+first reading is not mistaken for a privilege defect.
+
+**State:** **Gates 1 and 4 CLOSED**, **Gate 2 APPROVED and authorizing no
+knowledge write**, Gate 3 two sources and two event types, **`REVIEW_REAL_INTAKE`
+and `REVIEW_OBSERVED` off by default**, D-24 defaults unchanged, **no provider
+request, no display, no PR, no merge, no deployment.**
