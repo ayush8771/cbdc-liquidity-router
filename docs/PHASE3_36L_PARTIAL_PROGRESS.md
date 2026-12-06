@@ -178,7 +178,7 @@ passing** (**Z-8**).
 
 ## 6. S2 readiness, prepared and not started
 
-`docs/PHASE3_36L_S2_READINESS.md` v1.0 turns the S2 design into an executable
+`docs/PHASE3_36L_S2_READINESS.md` v1.1 turns the S2 design into an executable
 runbook for **Z-3**, **Z-4** and **Z-7**: the exact SQL for **M-1 to M-7**, the
 **four `REVOKE ALL` lines the new role is most easily missed from**, Z-7's three
 credential touch points beside the observed reader's (including the **`NOT RUN`
@@ -186,7 +186,21 @@ rather than silently passing** behaviour `verify-db-roles.mjs` already has), the
 **V-M6** harness that must pass **before M-4**, the **three M-8 call sites**
 (`store.ts:140` and `:150` break; `:116` and `:139` do not), the six-step
 atomic runbook, and the seven evidence assertions. **Nothing is decided and S2
-is not started.**
+is not started.** Its §6 records the verdict: **Z-3, Z-4 and Z-7 are all
+grantable now**, and the only thing a decision cannot bring forward is the
+**V-M6 capture**, which needs a **connection string, not Docker** — a native
+PostgreSQL 18 is running on `127.0.0.1:5432`.
+
+`docs/PHASE3_36L_FIRST_FETCH_PROCEDURE.md` v1.0 defines the **evidence-only**
+first fetch under **F-2(c)**: one request, one day, one host, one path, inside
+`govuk_private` through the CONNECT-only proxy, TLS verified, **no redirect
+followed**, a **bounded read**, and the **body recorded verbatim with its
+SHA-256 and not interpreted**. The record must **omit** `observations`,
+`source_timestamp` and `source_timestamp_basis` — with no adapter and no
+documented publication timestamp, writing any of them would be the invented
+timestamp F-2(c) refuses. **Its two missing preconditions are P-1, the named
+permission (Z-6), and P-2, S5's live egress evidence**, so it **cannot be
+executed today** with or without a permission.
 
 ## 7. State
 
