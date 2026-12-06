@@ -1014,3 +1014,138 @@ first reading is not mistaken for a privilege defect.
 knowledge write**, Gate 3 two sources and two event types, **`REVIEW_REAL_INTAKE`
 and `REVIEW_OBSERVED` off by default**, D-24 defaults unchanged, **no provider
 request, no display, no PR, no merge, no deployment.**
+
+## 13. B-1 / B-2 — the complete pipeline, offline and default-off (6 December 2026)
+
+**The owner authorized bounded B-1/B-2 integration work.** No provider request
+was made: **Z-6 and G-TS1 are spent**, the pipeline reads a **file**, and the
+only real data involved is the already-stored Z-6 response, read **offline**
+from local secure storage.
+
+### 13.1 B-1 — reconciled inside the existing contract, with two amendments presented
+
+`services/ingestion/cbdc_ingestion/govuk_intake.py` maps S4's observations to
+the intake's **unchanged** `bank_holiday` payload: **`{country: "GBR", date,
+name}`**, the date and the title **verbatim**. **Nothing in the intake, the
+envelope schema, the store or any privilege changed.**
+
+**The country/division semantics, verified:** `country` must be ISO 3166-1
+**alpha-3**, which has **no code** for England and Wales, Scotland or Northern
+Ireland — those are ISO 3166-**2** (`GB-EAW`, `GB-SCT`, `GB-NIR`). So `GBR` is
+**correct and deliberately under-determined**, and **the division cannot be
+carried**; `notes` and `bunting` have no field at all. The division survives
+only inside the deterministic `event_id`, so items stay distinct and a
+redelivery is a 409 — but **a reviewer sees `GBR` and cannot tell which division
+an item came from**.
+
+**The second finding, measured:** **54 of the 253** real titles contain
+**U+2019** (`New Year's Day`, `St Andrew's Day`, `St Patrick's Day`, `Battle of
+the Boyne (Orangemen's Day)`). They are refused by **two** independent rules —
+the intake's printable-ASCII rule **and this package's own P-9 canonicalizer**,
+so such an item has **no admissible `payload_sha256`** and relaxing the text
+rule alone would not help. The pipeline **refuses and counts** them and **never
+rewrites provider text**.
+
+**Two decisions are requested, in
+`docs/PHASE3_36L_B1_PAYLOAD_AMENDMENT_PROPOSAL.md` v1.0** — **B1-A**, an optional
+ISO 3166-2 `subdivision` field (recommended), and **B1-B**, how to handle
+U+2019: accept the refusal, implement a full RFC 8785 canonicalizer
+(recommended), or normalize explicitly. **Neither is implemented**; the pipeline
+works today **without** them, lossily and fail-closed.
+
+### 13.2 B-2 — the connection, and what kind of connection it is
+
+**A hand-run CLI, and nothing else.** `python -m cbdc_ingestion.govuk_intake
+<document> --retrieved-at-ms <ms> --confirm-real-intake` writes envelopes to
+stdout; a person submits them. It makes **no network request of any kind** —
+not to the provider and **not to the backend**. Nothing in the service calls it,
+the ingestion service still refuses every real record outright, and
+`GOVUK_BANK_HOLIDAYS_ADAPTER`, `REVIEW_REAL_INTAKE` and `REVIEW_OBSERVED` are
+all **off by default**. Building an automatic service-to-service submit path
+would need its own authorization and **was not built**.
+
+**Fail-closed, four ways, each tested:** `--confirm-real-intake` is **required**
+(exit 2 without it, asserted in the live run); an observation on any basis but
+`retrieved` is refused; any event type but `bank_holiday` is refused; and a
+non-ASCII or over-long title is refused **per item, with a count**, never
+coerced. The source URL and the Gate 3 reference are read from the **registry
+record**, never from a literal — so `tests/test_boundary.py`'s rule that no
+provider URL appears in this package's code still holds, and the record is the
+single source of truth.
+
+### 13.3 Evidence
+
+| Run | Result |
+|---|---|
+| `CBDC_REVIEW_OBSERVED=1 bash infra/scripts/review_stack.sh` — one disposable private-dev stack, **real Nginx**, backend as **`cbdc_app`**, queue on **`cbdc_review_reader_observed`**, now including the complete pipeline | **62 passed, 0 failed, `RESULT: OK`** (was 41) |
+| The **shipped parser + normalizer + mapper** against the **real stored Z-6 response**, offline | **253 observations → 199 admissible, 54 refused**, 199 distinct `event_id`s, every `country` `GBR`, `source_url` taken from the record |
+| `tests/test_govuk_intake.py` | **13 passed** — exact payload keys, the hash recomputed with the shipped canonicalizer, GBR for all three divisions with the division absent from the payload, division-separated and deterministic identities, the real/quarantined/`retrieved` envelope shape, the U+2019 refusal, the over-long title, the wrong basis, the wrong event type, both CLI paths, and **C-7/C-10 at source level** for both GOV.UK modules |
+| `services/ingestion`, whole suite | **1774 passed** |
+| Backend `run-tests.mjs`, unit | **2434 pass, 0 fail**; `tsc` clean |
+| `infra/scripts/tests` compose + import boundaries | **106 passed** |
+
+What the pipeline half of the live run proves: the mapper produces envelopes
+**from the adapter's own output**, refusing nothing in a clean document and
+**refusing to run at all** without the explicit flag; the envelope's payload
+carries **exactly `country`, `date`, `name`** with `GBR` and the **`retrieved`**
+basis; the intake admits it **unmodified**; a redelivery is **409** because the
+identity is deterministic; a second holiday is a second item; **both appear in
+the observed queue**; a **refusal** is recorded, P-5 holds two decisions with
+one `review_refused` security event; **no `AuditLog` row**; the refused item is
+**still in P-4**; **no `ObservationEvent` exists after the whole pipeline**;
+**all three stored items are `real`**; and the U+2019 item is refused with the
+character **absent from every envelope** while its eleven siblings still map.
+
+### 13.4 B-3 to B-8 against the agreed acceptance criteria (C-1 to C-12)
+
+| Criterion | State |
+|---|---|
+| **C-1** default build mounts no GOV.UK path | **MET** — asserted by `test_govuk_registry.py`; three further flags (`REVIEW_REAL_INTAKE`, `REVIEW_OBSERVED`, the mapper's `--confirm-real-intake`) now stand in front of it |
+| **C-2** live privilege checks | **MET** — §12.4 and §13.3: **125/125** `verify-db-roles.mjs`, both roles' refusals asserted live, 3.6-S's synthetic run **49/49** unchanged |
+| **C-3 / C-3a** V-M6 and A-M8 | **MET at S2** (§6.1, §7.5), unchanged by this work |
+| **C-4** fault set T-1 to T-6 | **NOT MET** — the adapter's fault classification is unit-tested, but **no local in-process injector run** exists for it. S4's authorization deferred the fault set; it is **outstanding work**, not a passed criterion |
+| **C-5** ≤ 1 fetch/day in code | **MET** — `MAX_REQUESTS_PER_DAY = 1`, asserted |
+| **C-6** unrecognised key/division/date/shape is a reported fault | **MET** — 13 parametrised deviations, each by reason, no coercion |
+| **C-7** no HTML parser, no ScrapeGraphAI | **MET** — asserted at source level for both GOV.UK modules |
+| **C-8 / C-8a** egress checks, G-E8 both ways | **MET at S5** (§2.2): 26/26, 26/26, 27/27 |
+| **C-9** no displayed value | **MET** — no display path exists; **B-4** keeps it so |
+| **C-10** no knowledge write on the path | **MET** — asserted at source level; **B-5** |
+| **C-11** end to end on a real item through real Nginx | **MET for the capability, with one honest qualification**: the flow runs end to end through real Nginx on **`cbdc_app`**, and the approval's effect is a P-5 row plus a `SecurityEvent` in one transaction and nothing else — but the item is a **synthetic fixture in the real shape**, not the provider's own 199. Admitting one of those needs **B1-A/B1-B** and a further authorization |
+| **C-12** suites green with `DATABASE_URL` set | **MET** — §12.4: 2434 unit + 38 integration, 0 fail; ingestion 1774; Phase 1 untouched |
+
+**B-3 to B-8, unchanged by this work and all still open:**
+
+| # | State |
+|---|---|
+| **B-3** | **Release stays `[OPEN]`** (AD-12 §6.2). Asserted again: an approved item is **still in P-4** and **no `ObservationEvent` exists** |
+| **B-4** | **Display stays blocked** — **D-1**, **L-G1**, **L-G8**. Out of scope by exclusion |
+| **B-5** | **No knowledge write**; **Gate 2 authorizes none** (O-2). Asserted at source level |
+| **B-6** | **`ReviewRecord`/`ReviewerIdentity` still unsplit** — owner **D-5**, an **accepted** limitation, excluded by the authorization |
+| **B-7** | **No capacity or latency evidence**, and **none of this runs in CI**: every figure here is developer-machine evidence |
+| **B-8** | **G-FLAKE1** still unidentified (§10.4) |
+
+**So: 3.6-L-partial is NOT complete.** The criteria that remain are **C-4** (the
+fault set), **C-11's real-item half**, and the two **B1-A/B1-B** decisions;
+**B-3 to B-6 are excluded or accepted by the authorization itself**, and **B-7
+and B-8** are limitations to carry into any exit record.
+
+### 13.5 Risks
+
+- **A reviewer cannot see the division** (B1-A). A decision recorded against
+  `GBR` is a weaker audit record than the data supports, and the queue cannot be
+  filtered by jurisdiction.
+- **A fifth of the calendar is unreachable** (B1-B): 54 of 253, **New Year's Day
+  included**.
+- **The mapper's refusals are only as visible as the operator makes them.** They
+  go to stderr with a count; nothing persists them, because nothing on this path
+  may write.
+- **The CLI is a human step.** That is the control, and also the weakness: there
+  is no audit trail of what an operator chose to submit beyond the stored rows.
+- **`event_id` is derived from `division|date|title`.** If the provider
+  **renames** a holiday, the same holiday arrives as a **new item**. Deliberate
+  (a changed title is a changed payload), and worth knowing.
+
+**State:** **Gates 1 and 4 CLOSED**, **Gate 2 APPROVED and authorizing no
+knowledge write**, Gate 3 two sources and two event types, every flag **off by
+default**, D-24 defaults unchanged, **no provider request, no release, no
+display, no knowledge write, no PR, no merge, no deployment.**

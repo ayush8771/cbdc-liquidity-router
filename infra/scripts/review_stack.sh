@@ -390,6 +390,69 @@ out="$(appsql 'UPDATE "ReviewRecord" SET reason = reason WHERE false')"
 check "cbdc_app still cannot UPDATE a review record" ok "$(denied "$out")"
 out="$(appsql 'DELETE FROM "QuarantinedEvent" WHERE false')"
 check "nor DELETE a quarantined item" ok "$(denied "$out")"
+
+echo
+echo "== 8e. B-1/B-2: the COMPLETE pipeline, S4 -> S3 -> S6, from the shipped code"
+# The envelopes come from the SHIPPED pipeline: the S4 adapter's parser and normalizer, then
+# `cbdc_ingestion.govuk_intake`'s mapping, over a SYNTHETIC document. No request is made to
+# www.gov.uk and none is authorized (Z-6 and G-TS1 are both spent). The retrieval instant is
+# Z-6's recorded one and the basis is `retrieved`: the provider publishes none (F-2A-1 (i)).
+RETRIEVED_MS=1765032703000
+PIPE_DOC="$WORK/bank-holidays.json"
+(cd services/ingestion && python -c "
+import json, sys
+sys.path.insert(0, 'tests')
+from datetime import datetime, timezone
+from govuk_fixture import document
+year = datetime.fromtimestamp(int(sys.argv[1]) / 1000, tz=timezone.utc).year
+print(json.dumps(document(years=(year, year + 1))))
+" "$RETRIEVED_MS") > "$PIPE_DOC"
+PIPE_ENVELOPES="$WORK/envelopes.jsonl"
+(cd services/ingestion && python -m cbdc_ingestion.govuk_intake "$PIPE_DOC"     --retrieved-at-ms "$RETRIEVED_MS" --confirm-real-intake --limit 2)     > "$PIPE_ENVELOPES" 2>"$WORK/pipe.err"
+check "the S4 -> S3 mapper produced two envelopes from the adapter's own output" 2 "$(grep -c . "$PIPE_ENVELOPES")"
+check "and refused nothing in the synthetic document" ok "$(grep -q '0 refused' "$WORK/pipe.err" && echo ok || echo "no: $(cat "$WORK/pipe.err")")"
+check "the mapper refuses to run without --confirm-real-intake" 2 "$( (cd services/ingestion && python -m cbdc_ingestion.govuk_intake "$PIPE_DOC" --retrieved-at-ms "$RETRIEVED_MS" >/dev/null 2>&1); echo $? )"
+PIPELINE_ENVELOPE="$(head -1 "$PIPE_ENVELOPES")"
+PIPELINE_ID="$(printf '%s' "$PIPELINE_ENVELOPE" | jqv event_id)"
+check "its payload carries exactly country, date and name" '["country","date","name"]' "$(printf '%s' "$PIPELINE_ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(Object.keys(d.payload).sort()))")"
+check "the country is GBR" GBR "$(printf '%s' "$PIPELINE_ENVELOPE" | jqv payload.country)"
+check "the basis is retrieved" retrieved "$(printf '%s' "$PIPELINE_ENVELOPE" | jqv timestamps.source_timestamp_basis)"
+
+r="$(req POST /api/rt/v1/review/quarantine "$SUBMITTER_TOKEN" "$PIPELINE_ENVELOPE")"
+check "the pipeline's own envelope is admitted, unmodified" 201 "$(status "$r")"
+r="$(req POST /api/rt/v1/review/quarantine "$SUBMITTER_TOKEN" "$PIPELINE_ENVELOPE")"
+check "a redelivery of it is 409: the identity is deterministic" 409 "$(status "$r")"
+r="$(req POST /api/rt/v1/review/quarantine "$SUBMITTER_TOKEN" "$(sed -n 2p "$PIPE_ENVELOPES")")"
+check "a second holiday is a second item" 201 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
+check "both pipeline items are in the OBSERVED queue" 2 "$(payload "$r" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items.length)")"
+r="$(req POST "/api/rt/v1/review/items/$PIPELINE_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"refused","reason":"S6 pipeline verification: refused on purpose"}')"
+check "a refusal is recorded for a pipeline item" 201 "$(status "$r")"
+check "P-5 now holds two decisions" 2 "$(sql 'SELECT count(*) FROM "ReviewRecord"')"
+check "one of them is the refusal" 1 "$(sql "SELECT count(*) FROM \"ReviewRecord\" WHERE outcome = 'refused'")"
+check "the refusal wrote one review_refused security event" 1 "$(sql "SELECT count(*) FROM \"SecurityEvent\" WHERE action = 'review_refused'")"
+check "still NO AuditLog row" 0 "$(sql 'SELECT count(*) FROM "AuditLog"')"
+check "the refused item is STILL in P-4: nothing released, nothing deleted" 1 "$(sql "SELECT count(*) FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$PIPELINE_ID'")"
+check "and no observation event exists after the whole pipeline" 0 "$(sql 'SELECT count(*) FROM "ObservationEvent"')"
+check "every stored item is real: none of this wrote a synthetic row" 3 "$(sql "SELECT count(*) FROM \"QuarantinedEvent\" WHERE \"provenanceClass\" = 'real'")"
+
+echo
+echo "== 8f. a non-ASCII title is REFUSED by the mapper, never rewritten"
+DOC_BAD="$WORK/bad.json"
+(cd services/ingestion && python -c "
+import json, sys
+sys.path.insert(0, 'tests')
+from datetime import datetime, timezone
+from govuk_fixture import document, event
+year = datetime.fromtimestamp(int(sys.argv[1]) / 1000, tz=timezone.utc).year
+doc = document(years=(year, year + 1))
+doc['scotland']['events'][0] = event(f'{year}-01-01', 'New Year’s Day')
+print(json.dumps(doc))
+" "$RETRIEVED_MS") > "$DOC_BAD"
+(cd services/ingestion && python -m cbdc_ingestion.govuk_intake "$DOC_BAD"     --retrieved-at-ms "$RETRIEVED_MS" --confirm-real-intake) > "$WORK/bad.jsonl" 2>"$WORK/bad.err"
+check "the item with U+2019 is refused and counted" ok "$(grep -q '1 refused' "$WORK/bad.err" && echo ok || echo "no: $(cat "$WORK/bad.err")")"
+check "no envelope carries that character" ok "$(grep -q "$(printf '’')" "$WORK/bad.jsonl" && echo no || echo ok)"
+check "and the other items still mapped" ok "$([ "$(grep -c . "$WORK/bad.jsonl")" -eq 11 ] && echo ok || echo "no: $(grep -c . "$WORK/bad.jsonl")")"
 fi
 
 echo
