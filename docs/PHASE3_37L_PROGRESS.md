@@ -2,8 +2,9 @@
 
 **Status: `[IMPLEMENTED AND VERIFIED LOCALLY. 3.7-L is NOT reached: no exit has
 been granted]`. v1.2, 6 December 2026.** **L-3 and L-10 below are now CLOSED**;
-the evidence is in `docs/PHASE3_37L_EXIT.md` §2, which is **PROPOSED, not
-granted**. Branch `feature/phase3-target-b`.
+the evidence is in `docs/PHASE3_37L_EXIT.md`, which the owner **GRANTED** on
+6 December 2026: **3.7-L is REACHED**, within that record's §4 non-claims and
+§5 limitations. Branch `feature/phase3-target-b`.
 Authorization: `docs/PHASE3_37L_AUTHORIZATION.md` **v1.1 GRANTED**, owner
 decisions **Q-1 to Q-8 approved as recommended** on 6 December 2026.
 

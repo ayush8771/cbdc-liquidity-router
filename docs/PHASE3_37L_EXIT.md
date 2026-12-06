@@ -1,22 +1,26 @@
-# Phase 3.7-L exit — PROPOSED, NOT GRANTED
+# Phase 3.7-L exit — GRANTED. 3.7-L is REACHED
 
-**Status: `[PROPOSED — NOT GRANTED. 3.7-L is NOT reached]`. v1.0, 6 December
-2026.** Branch `feature/phase3-target-b`. Prepared under **D-26**: **no
-independent human review of this record exists, and D-20 is NOT satisfied.**
+**Status: `[GRANTED. 3.7-L is REACHED]`. v1.1, 6 December 2026.** Branch
+`feature/phase3-target-b`. Granted under **D-26**: **no independent human
+review of this record exists, and D-20 is NOT satisfied.**
 
-**Nothing here grants anything.** The owner's decision is **§8, X-1,
-undecided**. Until it is taken 3.7-L is **not reached**, no later milestone's
-prerequisite is met by it, and the work stays on this branch with **no PR, no
-`main` merge and no deployment**.
+**On 6 December 2026 the owner granted X-1** (§8), **accepting the documented
+limitations**: 3.7-L is **REACHED**, **strictly within §1's scope, §4's
+non-claims and §5's limitations L-1 to L-15**. The grant was conditioned on CI
+being green at `ee0df0b`, which it is (§3).
 
-**This is a milestone exit, not a gate.** **Gates 1, 2 and 4 remain CLOSED.**
-Gate 3 stays approved for **one source and one event type**.
+**What the grant does not do.** It is a **milestone exit, not a gate**:
+**Gates 1, 2 and 4 stay CLOSED**, Gate 3 stays approved for one source and one
+event type, **official exit criterion 5 is NOT completed** (§4 **N-1**), and the
+work stays on this branch with **no PR, no `main` merge and no deployment**. It
+authorizes no further milestone: **3.6-L, 3.7-L's successors and every `-L`
+variant not already reached each need an authorization of their own.**
 
 Authorization: `docs/PHASE3_37L_AUTHORIZATION.md` **v1.1 GRANTED** (owner
 decisions **Q-1 to Q-8**, 6 December 2026). Implementation and every measured
 figure: `docs/PHASE3_37L_PROGRESS.md` **v1.1**.
 
-## 1. What is proposed for exit
+## 1. What the exit covers
 
 **The claim that matters, and the first thing any later milestone should know: a
 real network fault has now been exercised.** 3.3-L's **N-1**, 3.4-L and 3.5-L
@@ -73,9 +77,12 @@ re-applied.
 
 **So recovery is completable with nothing new authorized** — the file is
 unchanged and idempotent, and re-applying it reproduced the baseline exactly —
-**but R-5 as documented is incomplete.** That is recorded as **L-14** below and
-belongs in AD-8 §8.3's procedure, which is a document change this milestone did
-not make.
+**but R-5 as documented was incomplete.** The owner narrowly authorized the
+correction on the same day, so **AD-8 §8.3.1** now records R-5's three steps —
+restore, re-apply the unchanged `db-roles.sql`, then verify **before** restarting
+the services, with R-5 passing only when that verification is green. **L-14 is
+CLOSED**; what deliberately stays open is only `db_backup.py`'s
+`--no-privileges`, a code change to the recovery path that is not authorized.
 
 ### 2.2 A real session cookie over private TLS — L-10 CLOSED
 
@@ -113,10 +120,13 @@ both with no port set and with `WEB_HOST_PORT=12345`. **No default changed.**
 failures — green on attempt 1, no rerun**, including `tests`, `phase2-docker`,
 `phase3-observations` (all twelve jobs) and `phase3-oidc-smoke`.
 
-The gap-closing work is **not yet in CI** at the time of writing; it is in the
-same push as this record, and `phase3-oidc-smoke` runs on
-`infra/compose.oidc.yaml`, so that job will exercise the parameterised origin at
-its default.
+**Commit `ee0df0b`, the gap-closing work: 21 check runs, 18 success, 3 skipped
+(the three image jobs), 0 failures — green on attempt 1, no rerun.** All four
+workflows report `attempt=1 success`: `tests`, `phase2-docker`,
+`phase3-observations` and `phase3-oidc-smoke`. That last one is the job that
+matters here, because it runs on `infra/compose.oidc.yaml` and so exercised the
+parameterised browser origin **at its default** — the one change this work made
+outside a test harness. **This is the CI state X-1 was granted on.**
 
 ## 4. What this milestone does NOT claim
 
@@ -157,7 +167,8 @@ its default.
 ## 5. Limitations — part of any grant of X-1
 
 Carried from `PHASE3_37L_PROGRESS.md` §4, with **L-3 and L-10 now CLOSED** and
-two added.
+two added. **The owner accepted all of them in granting X-1**, so each is part of
+the grant and none is resolved by it.
 
 * **L-1 — BL-5 stands: three alert windows cannot be covered by any test**
   (Q-1's 15 minutes, F-1's 24 hours, L-1/L-2's 5 minutes). S4 fires the
@@ -202,13 +213,16 @@ two added.
   or `oidc_tls_stack.sh`, so every figure here is **developer-machine
   evidence**. Adding a job is not in this milestone's authorized scope and
   should be its own slice.
-* **L-14 (new) — AD-8 §8.3's R-5 procedure is incomplete as documented.** A
-  restore must be followed by re-applying `db-roles.sql`, or the application
-  cannot read its own database (§2.1). The **code** is unchanged and the
-  **capability** is proven; the **document** is not updated, because amending an
-  approved architecture decision record is not in this milestone's scope. **Any
-  operator following AD-8 §8.3 today would restore a database the application
-  cannot use.** This should be the next thing fixed.
+* **L-14 — CLOSED on 6 December 2026.** The owner narrowly authorized the
+  correction, and **AD-8 §8.3.1** now states R-5's three steps: restore,
+  **re-apply the existing unchanged `db-roles.sql`**, then **verify with
+  `verify-db-roles.mjs` before restarting the services**. R-5 passes only when
+  that verification reports `RESULT: OK`. **What remains open is narrower and
+  deliberate:** `db_backup.py` still carries `--no-privileges` on both the dump
+  and the restore. Removing it would make the dump carry grants and the restore
+  replay them — a **code** change to the recovery path, a different decision,
+  neither proposed nor authorized. The documented procedure is the fix that is
+  proven to work with nothing new granted.
 * **L-15 (new) — §2.2 observes the cookie, not the whole cookie surface.** One
   login, one session cookie and one flow cookie were read. The cleared cookies
   on logout, the `__Host-` prefix question, and cookie behaviour under a real
@@ -222,9 +236,18 @@ two added.
 * **Gate 1** — `ppoProjected` disabled, **D-19** and **D-20** outstanding.
 * **Gate 2** — three of four evidence items unmet, so **3.6-L** stays last.
 * **A second Gate 3 source approval**, which 3.6-L needs structurally.
-* **L-14's document change**, and **L-13's CI job**.
-* **3.3-L, 3.4-L, 3.5-L and 3.6-L are reached; 3.7-L is the last `-L`
-  milestone awaiting its exit.** No further milestone is authorized.
+* **L-13's CI job.** (**L-14's document change was made** — AD-8 §8.3.1 — so
+  what remains there is only the optional `db_backup.py` argument change, which
+  is not authorized.)
+* **3.6-L itself.** **It is NOT reached, NOT authorized and NOT started** — v1.0
+  of this record said it was reached, which was false and contradicted this
+  record's own **N-8** four lines above. The milestones reached on the live
+  path are **3.3-L, 3.4-L and 3.5-L**; `docs/PHASE3_36L_PREPARATION.md` records
+  3.6-L's three structural blockers, the first of which cannot be worked around
+  at all: **Gate 3 approves `fx_rate` only** while the review intake accepts
+  **`announcement` and `bank_holiday` only**, so **no approved provider can
+  supply an item that queue would admit**. **No further milestone is
+  authorized.**
 
 ## 7. Verification commands, as run on 6 December 2026
 
@@ -246,6 +269,10 @@ python infra\scripts\check_import_boundaries.py            # rules hold
 
 | Ref | Decision | Status |
 |---|---|---|
-| **X-1** | Is the bounded **Phase 3.7-L synthetic-and-private exit** granted, strictly within §1's scope, §4's non-claims and §5's limitations **L-1 to L-15**, with **official exit criterion 5 NOT completed** and **all four gates unchanged**? | **UNDECIDED** |
+| **X-1** | Is the bounded **Phase 3.7-L synthetic-and-private exit** granted, strictly within §1's scope, §4's non-claims and §5's limitations **L-1 to L-15**, with **official exit criterion 5 NOT completed** and **all four gates unchanged**? | **GRANTED, 6 December 2026**, on green CI at `ee0df0b`, **accepting the documented limitations** |
 
-**No later milestone may treat 3.7-L as reached until X-1 is recorded.**
+**3.7-L is REACHED.** A later milestone may rely on it only for what §1 claims,
+and must carry §4's non-claims and §5's limitations with it — in particular that
+**official exit criterion 5 is not completed**, that there is **no capacity or
+latency evidence over TLS**, and that **L-13 makes every figure here
+developer-machine evidence**, since no CI job runs these checks.

@@ -5,6 +5,8 @@
 **The status line below is kept verbatim as the record of this document's review state.** Per §11.1 condition 3 it is **not** amended: the changes-requested rounds recorded there were **never re-reviewed**, and this approval does not convert, resolve or re-attribute them (**E-1**). **It authorizes no code, migration, privilege change, role, schema, trigger, network change, deployment, PR or merge; it closes no deferral and meets no evidence requirement.** **All four capability gates remain CLOSED.**
 
 
+**Revision v0.9, 6 December 2026 — a narrow, owner-authorized CORRECTION to §8.3, and nothing else.** Adds **§8.3.1**: drill **R-5** must **re-apply the existing, unchanged `infra/scripts/db-roles.sql`** after a restore and **verify privileges with `verify-db-roles.mjs` before restarting the services**, because `pg_restore` under this project's `--no-privileges` dump and restore brings the tables back **without their grants** — measured, 32 grants to 0 and the verifier failing 28 assertions (`docs/PHASE3_37L_EXIT.md` §2.1). **No threshold, budget, objective, metric, alert, acceptance criterion or other drill changes**, the approval status above is untouched, and **no code, migration, privilege change, role, schema, trigger, network change, deployment, PR or merge is authorized**. **All four capability gates remain CLOSED.**
+
 **Status:** **DRAFT v0.8. PARTIALLY APPROVED — the synthetic rows only.** 26 November 2026. **The document as a whole is NOT approved**, so **F-5's targets stay provisional and official exit criterion 9 is unmet** (scope §2.3, §8.2 item 9). v0.7's text is unchanged by the partial approval; v0.8 records it.
 **What the project owner approved, 26 November 2026 — synthetic-only, as requested in `docs/PHASE3_33A_AUTHORIZATION.md` §5** (relayed in session, not quoted): **§3.5's `synthetic` column only** — outage at 3 consecutive failures or a silence window of 3 × `expected_interval_ms`, `dedup_window` **300 s**, `stop()` shutdown budget **2 000 ms**; **§4.2's `synthetic` row with §4.3** — `expected_interval_ms` 2,000; `live_max_age_ms` **null**, so a synthetic value is **never Live**; `stale_after_ms` 6,000; `unavailable_after_ms` 30,000; `clock_tolerance_ms` 1,000; and **§4.4's plausibility bounds for the synthetic category only**. **These values apply to a newly registered synthetic source**, and the **D-24 slice keeps its own approved values** (§3.5, §4.3) — a test states which of the two it exercises and never applies one set to the other.
 **What that partial approval decides and does not decide:** it decides **AD8-Q6** — age from `source_timestamp`, falling back to `retrieved_at` — because the synthetic profile rests on it directly. It does **not** decide **AD8-Q1, Q2, Q3, Q4, Q5, Q7, Q8, Q9 or Q10**, which stay **open**; `3 × expected_interval_ms` is adopted **for the synthetic category only** and **not** as the general stale rule (Q5). **Q4 and Q8 must be settled before milestone 3.4.** The **§8.2 service-level 10 s shutdown budget is not approved** and was not requested: it concerns Express, the hub and the database. **No gate passes, and all four capability gates remain closed.**
@@ -641,6 +643,54 @@ The D-24 slice runs at **2 events/s** across four pairs (AD-1 §3), so the envel
 | R-5 | Disk or database loss, then restore from backup | Phase 2 records restore; observation loss is bounded as §8.1 states and is **reported, not hidden** |
 | R-6 | Graceful shutdown under full load | §8.2 holds; exit code 0 |
 | R-7 | **Routing non-interference during every drill above** | AD-6 T-1's `decision_id` and engine responses are identical throughout. This is the drill that matters most: it proves the observation path can fail in every way without touching routing |
+
+#### 8.3.1 R-5 has a second step, and without it the restore is not a recovery
+
+**[CORRECTION, narrowly authorized by the project owner on 6 December 2026, on the
+evidence of `docs/PHASE3_37L_EXIT.md` §2.1.]** This subsection **adds a required step to
+R-5 and nothing else**. It moves no threshold, budget, objective, metric, alert or
+acceptance criterion, changes no other drill, and **authorizes no code, migration,
+privilege change, role, schema, trigger, network change, deployment, PR or merge**. Every
+gate stays as it was.
+
+**`pg_restore` does not restore the privilege split.** `infra/scripts/db_backup.py` carries
+**`--no-privileges` in both `DUMP_ARGS` and `RESTORE_ARGS`**, so the dump contains no access
+control list and the restore recreates every table without one. **Measured** by
+`infra/scripts/restore_privileges_check.py` (8/8, `RESULT: OK`) with R-5's own commands:
+`cbdc_app` held **32** table-level grants and `verify-db-roles.mjs` reported `RESULT: OK`
+before; after the dump, `drop schema public cascade` and the restore, the tables were back
+but **0** grants remained and the verifier reported **`RESULT: FAIL (28 mismatched or not
+run)`**, its first problem `FAIL SELECT User expected allowed got denied`.
+
+So the tables come back and the application cannot read them. **An operator who followed
+this section as it stood before this correction would have restored a database the
+application could not use**, and would have discovered it only when the backend failed
+after the restart.
+
+**R-5 therefore has three steps, in this order:**
+
+1. restore from the backup, as the row above describes;
+2. **re-apply the existing `infra/scripts/db-roles.sql`**, through the shipped
+   `services/backend/scripts/apply-db-roles.mjs`, as the schema **owner**. The file is
+   **unchanged and idempotent**: re-applying it reproduced the baseline exactly — **32**
+   grants, not merely a non-zero count — so this needs **no new grant, role, privilege or
+   schema change**, and none is authorized here;
+3. **verify before restarting the services**: `services/backend/scripts/verify-db-roles.mjs`
+   must report `RESULT: OK`. Verification comes **before** the restart deliberately. A
+   backend started against a database whose grants are missing fails with `permission denied`
+   at the first query, which reads as an application fault rather than an incomplete recovery
+   — the privilege gap 3.7-S disclosed and A-10 demonstrated, in exactly the place it is
+   hardest to recognise.
+
+**R-5 passes only when step 3 reports `RESULT: OK`**, in addition to the row above's own
+condition. **§9's N-10 is unchanged**: R-5 is one of the drills it already requires, and this
+subsection states what passing it means rather than adding a criterion.
+
+**What this does not say.** It does not change `db_backup.py`'s arguments. Removing
+`--no-privileges` would make the dump carry grants and the restore replay them, which is a
+**code** change to the recovery path and a different decision from this one; it is neither
+proposed nor authorized here. Re-applying the roles file is the step that is proven to work
+with nothing new granted.
 
 ---
 
