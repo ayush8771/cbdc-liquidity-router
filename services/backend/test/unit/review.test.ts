@@ -871,8 +871,31 @@ describe("A-8: the review module cannot write knowledge (Gate 2 is CLOSED)", () 
       // one transaction is the mechanism. Append-only is unaffected, and is
       // still enforced by privilege (no UPDATE, no DELETE on any of the three
       // tables), which npm run db:roles:verify asserts against a live database.
-      for (const forbidden of ["updateMany", "deleteMany", "upsert", "executeRaw", "queryRaw"]) {
+      for (const forbidden of ["updateMany", "deleteMany", "upsert", "executeRaw"]) {
         assert.ok(!code.includes(forbidden), `src/review/${file} uses ${forbidden}`);
+      }
+      // Phase 3.6-L-partial S2 (M-8): `$queryRawUnsafe` is now REQUIRED in
+      // store.ts, because after the S2 migration cbdc_app holds no SELECT on
+      // "QuarantinedEvent" and a Prisma model method emits the base table
+      // name. The ban is therefore narrowed rather than dropped, and the
+      // intent -- nothing in this feature writes outside the append-only pair
+      // -- is asserted MORE strongly than before: every raw statement must be
+      // a SELECT, and it must name a provenance VIEW, never the base table.
+      // Every occurrence is either a CALL whose statement this test reads, or
+      // the `Pick<PrismaClient, ...>` type that declares the capability. A
+      // third kind would mean a raw statement nobody here checked.
+      const occurrences = code.split("$queryRawUnsafe").length - 1;
+      const typePositions = [...code.matchAll(/Pick<PrismaClient, "\$queryRawUnsafe">/g)].length;
+      const raw = [...code.matchAll(/\$queryRawUnsafe<[\s\S]*?>\(\s*`([\s\S]*?)`/g)].map((m) => m[1]!);
+      assert.equal(raw.length + typePositions, occurrences,
+        `src/review/${file} names $queryRawUnsafe somewhere this test cannot read as a call or a type`);
+      for (const statement of raw) {
+        assert.match(statement.trimStart(), /^SELECT /,
+          `src/review/${file} runs a raw statement that is not a SELECT: ${statement}`);
+        assert.ok(!/"QuarantinedEvent"/.test(statement),
+          `src/review/${file} names the base table in raw SQL instead of a view: ${statement}`);
+        assert.match(statement, /FROM "\$\{view\}"/,
+          `src/review/${file} reads a raw statement from something other than the family's view: ${statement}`);
       }
     }
   });

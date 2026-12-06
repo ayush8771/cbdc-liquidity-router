@@ -41,9 +41,11 @@ services:
       DB_RETENTION_PASSWORD_FILE: /run/secrets/db_retention_password
       DB_SEED_PASSWORD_FILE: /run/secrets/db_seed_password
       DB_OBS_READER_PASSWORD_FILE: /run/secrets/db_obs_reader_password  # Phase 3.3-L S2 (M-4)
+      DB_REVIEW_READER_PASSWORD_FILE: /run/secrets/db_review_reader_password  # 3.6-L-partial S2 (Z-7)
       DB_ROLES_SQL: /app/db-roles.sql
     env_file: ${CBDC_ENV_DIR:?set CBDC_ENV_DIR}/backend.env # DATABASE_URL: the OWNER connection
-    secrets: [db_app_password, db_retention_password, db_seed_password, db_obs_reader_password]
+    secrets: [db_app_password, db_retention_password, db_seed_password, db_obs_reader_password,
+              db_review_reader_password]
     volumes:
       - type: bind
         source: ./scripts/db-roles.sql
@@ -76,3 +78,5 @@ secrets:
     file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR}/db_seed_password
   db_obs_reader_password:
     file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR}/db_obs_reader_password
+  db_review_reader_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR}/db_review_reader_password

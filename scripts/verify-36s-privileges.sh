@@ -37,6 +37,13 @@ SEED_PW="$(node -e "console.log(require('crypto').randomBytes(16).toString('hex'
 printf '%s' "$APP_PW"  > "$WORK/app"
 printf '%s' "$RET_PW"  > "$WORK/retention"
 printf '%s' "$SEED_PW" > "$WORK/seed"
+# apply-db-roles.mjs needs a file per role password. These two were missing:
+# the observed-family reader since Phase 3.3-L S2, and the review queue's own
+# reader from Phase 3.6-L-partial S2 (Z-7).
+OBS_PW="$(openssl rand -hex 16)"
+REVIEW_PW="$(openssl rand -hex 16)"
+printf '%s' "$OBS_PW"    > "$WORK/obs"
+printf '%s' "$REVIEW_PW" > "$WORK/review"
 
 echo "== starting a disposable PostgreSQL on port $PORT"
 docker run -d --rm --name "$NAME" \
@@ -62,6 +69,8 @@ DATABASE_URL="$OWNER_URL" \
   DB_APP_PASSWORD_FILE="$WORK/app" \
   DB_RETENTION_PASSWORD_FILE="$WORK/retention" \
   DB_SEED_PASSWORD_FILE="$WORK/seed" \
+  DB_OBS_READER_PASSWORD_FILE="$WORK/obs" \
+  DB_REVIEW_READER_PASSWORD_FILE="$WORK/review" \
   node scripts/apply-db-roles.mjs
 
 # verify-db-roles.mjs inserts a Session row, which has a foreign key to User.

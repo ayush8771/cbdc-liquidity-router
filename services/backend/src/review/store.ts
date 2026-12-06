@@ -33,6 +33,40 @@ import {
 type Runner = Pick<PrismaClient, "reviewRecord" | "reviewerIdentity" | "securityEvent">;
 
 /**
+ * Phase 3.6-L-partial S2 (M-8). The two provenance views on
+ * `"QuarantinedEvent"`, named as raw SQL identifiers because `schema.prisma`
+ * carries **no model** for either -- exactly as
+ * `src/observations/replayStore.ts` names its own two views.
+ *
+ * Why raw SQL rather than a Prisma model: after the S2 migration `cbdc_app`
+ * holds **no `SELECT` on the base table**, and a Prisma model method emits the
+ * BASE TABLE name, so `findMany`/`findUnique` would fail with
+ * `permission denied for table QuarantinedEvent`. Prisma's `views` preview
+ * feature is deliberately not used: a preview feature on the isolation
+ * boundary is a worse bet than raw SQL with a precedent in this repository.
+ *
+ * These are **read** statements only. Nothing in this file writes through raw
+ * SQL, and the table stays append-only by privilege: `cbdc_app` holds
+ * `INSERT` and no `UPDATE` or `DELETE`.
+ */
+export const QUARANTINE_SYNTHETIC_VIEW = "QuarantinedEventSynthetic";
+export const QUARANTINE_OBSERVED_VIEW = "QuarantinedEventObserved";
+
+/** Which provenance family a store instance reads. */
+export type QuarantineFamily = "synthetic" | "observed";
+
+export function quarantineViewFor(family: QuarantineFamily): string {
+  return family === "observed" ? QUARANTINE_OBSERVED_VIEW : QUARANTINE_SYNTHETIC_VIEW;
+}
+
+/** The queue's columns, quoted, in the same order as `QueueRow` declares them. */
+const QUEUE_COLUMNS =
+  '"eventId", "eventType", "subject", "sourceId", "reason", "payloadHash", "insertedAt", "envelope"';
+
+/** A Prisma client that can run the raw read statements M-8 needs. */
+type RawReader = Pick<PrismaClient, "$queryRawUnsafe">;
+
+/**
  * Writes one case (a) security event INSIDE the caller's transaction
  * (AD-10 §6 case (a); owner decision D-6, option (i), 4 December 2026).
  *
@@ -67,16 +101,6 @@ async function writeSecurityEvent(tx: Runner, event: ReviewSecurityEvent): Promi
 export const REVIEW_DECISION_UNIQUE_INDEX = "ReviewRecord_quarantineEventId_key";
 export const REVIEWER_ENROLMENT_UNIQUE_INDEX = "ReviewerIdentity_enrolment_key";
 
-const QUEUE_SELECT = {
-  eventId: true,
-  eventType: true,
-  subject: true,
-  sourceId: true,
-  reason: true,
-  payloadHash: true,
-  insertedAt: true,
-  envelope: true,
-} as const;
 
 type QueueRow = {
   eventId: string;
@@ -104,7 +128,19 @@ function toEntry(row: QueueRow): QueueEntry {
   };
 }
 
-export function createPrismaReviewStore(prisma: PrismaClient): ReviewStore {
+export function createPrismaReviewStore(
+  prisma: PrismaClient,
+  options: { readonly family?: QuarantineFamily; readonly reader?: RawReader } = {},
+): ReviewStore {
+  // The family this instance reads, and the connection it reads it on. The
+  // default is the synthetic family on the writer's own connection, which is
+  // every pre-S2 caller's behaviour unchanged. The OBSERVED family is readable
+  // only by `cbdc_review_reader_observed`, so an observed store must be given
+  // that connection as `reader`; the writer's role cannot read that view at
+  // all, which `verify-db-roles.mjs` R-Q3 asserts live.
+  const family: QuarantineFamily = options.family ?? "synthetic";
+  const view = quarantineViewFor(family);
+  const reader: RawReader = options.reader ?? prisma;
   return {
     async quarantine(item: QuarantineItem): Promise<boolean> {
       // createMany with skipDuplicates, and the returned count rather than a
@@ -136,19 +172,40 @@ export function createPrismaReviewStore(prisma: PrismaClient): ReviewStore {
       // Only undecided items. A decided item leaves the queue but stays in
       // P-4 forever: nothing is deleted, so the queue is a view over the
       // append-only pair, not a mutable work list.
+      //
+      // M-8, and resolved question S2-3: the items come from the family's VIEW,
+      // which for the observed family is a DIFFERENT CONNECTION from the one
+      // `ReviewRecord` is read on, so these two reads are NOT one transaction
+      // and cannot be made one. The decided set is therefore read AFTER the
+      // items, so the filter is at least as fresh as the rows it filters and
+      // the displayed set can only shrink. A decision that commits in between
+      // leaves a STALE ROW on screen, which is not a correctness defect:
+      // `ReviewRecord`'s unique index on `quarantineEventId` refuses a second
+      // decision, so acting on a stale row returns `count === 0` and the route
+      // answers 409. The filter is applied here rather than in SQL because
+      // `notIn` cannot span two connections.
+      //
+      // `take` is applied AFTER the filter, so a page is not silently short
+      // when the newest items happen to be decided. `limit` is a number from
+      // the route's own validation, never a string, so it is interpolated;
+      // every value-bearing predicate below is parameterized.
+      const rows = await reader.$queryRawUnsafe<QueueRow>(
+        `SELECT ${QUEUE_COLUMNS} FROM "${view}"
+          ORDER BY "insertedAt" ASC, "eventId" ASC`,
+      ) as unknown as QueueRow[];
       const decided = await prisma.reviewRecord.findMany({ select: { quarantineEventId: true } });
-      const rows = await prisma.quarantinedEvent.findMany({
-        where: { eventId: { notIn: decided.map((d) => d.quarantineEventId) } },
-        select: QUEUE_SELECT,
-        orderBy: [{ insertedAt: "asc" }, { eventId: "asc" }],
-        take: limit,
-      });
-      return rows.map(toEntry);
+      const settled = new Set(decided.map((d) => d.quarantineEventId));
+      return rows.filter((row) => !settled.has(row.eventId)).slice(0, limit).map(toEntry);
     },
 
     async findItem(eventId: string): Promise<QueueEntry | undefined> {
-      const row = await prisma.quarantinedEvent.findUnique({ where: { eventId }, select: QUEUE_SELECT });
-      return row === null ? undefined : toEntry(row);
+      // M-8. `$1` is a parameter, not interpolation: the id reaches the
+      // database as a value.
+      const rows = await reader.$queryRawUnsafe<QueueRow>(
+        `SELECT ${QUEUE_COLUMNS} FROM "${view}" WHERE "eventId" = $1::uuid LIMIT 1`,
+        eventId,
+      ) as unknown as QueueRow[];
+      return rows.length === 0 ? undefined : toEntry(rows[0]!);
     },
 
     async decide(decision: Decision, event: ReviewSecurityEvent): Promise<boolean> {

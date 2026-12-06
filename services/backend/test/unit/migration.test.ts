@@ -154,8 +154,8 @@ function migrateDiff(from: string[], to: string[]): string {
 }
 
 describe("prisma migrations", () => {
-  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, the two Phase 3.6-S migrations, then Phase 3.3-L's views, in order", () => {
-    assert.equal(migrationDirs.length, 9);
+  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, the two Phase 3.6-S migrations, Phase 3.3-L's views, then Phase 3.6-L-partial's review views, in order", () => {
+    assert.equal(migrationDirs.length, 10);
     assert.match(migrationDirs[0]!, /^\d{14}_init$/);
     assert.match(migrationDirs[1]!, /^\d{14}_failure_code_fee_cost_usd$/);
     assert.match(migrationDirs[2]!, /^\d{14}_phase32_session_security_event$/);
@@ -165,6 +165,34 @@ describe("prisma migrations", () => {
     assert.match(migrationDirs[6]!, /^\d{14}_phase36s_review_queue$/);
     assert.match(migrationDirs[7]!, /^\d{14}_phase36s_review_security_events$/);
     assert.match(migrationDirs[8]!, /^\d{14}_phase33l_provenance_views$/);
+    assert.match(migrationDirs[9]!, /^\d{14}_phase36l_review_provenance_views$/);
+  });
+
+  // ------------------- Phase 3.6-L-partial S2, owner approvals Z-3 and Z-4
+
+  it("the tenth migration adds two views and REPLACES one CHECK, and touches nothing else", () => {
+    const sql = migrationSql(migrationDirs[9]!)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    const statements = sql.split(";").map((part) => part.trim()).filter((part) => part !== "");
+    assert.equal(statements.length, 4, "two views, one DROP CONSTRAINT, one ADD CONSTRAINT");
+    assert.match(statements[0]!, /^CREATE VIEW "QuarantinedEventSynthetic" AS/);
+    assert.match(statements[1]!, /^CREATE VIEW "QuarantinedEventObserved" AS/);
+    // The partition predicate must match 20261205090000's, or a later
+    // 'derived' or 'assumed' row would fall outside both views.
+    assert.ok(statements[0]!.includes("IN ('synthetic', 'assumed')"));
+    assert.ok(statements[1]!.includes("IN ('real', 'derived')"));
+    // The CHECK becomes a domain constraint. It must be a strict SUPERSET of
+    // the old one: 'synthetic' stays admitted, so no existing row can violate
+    // it, and the isolation moves to privilege (infra/scripts/db-roles.sql).
+    assert.match(statements[2]!, /^ALTER TABLE "QuarantinedEvent" DROP CONSTRAINT "QuarantinedEvent_provenanceClass_check"$/);
+    assert.match(statements[3]!, /ADD CONSTRAINT "QuarantinedEvent_provenanceClass_check"/);
+    assert.ok(statements[3]!.includes("IN ('synthetic', 'real')"));
+    // Nothing else: no privilege statement, no table, no trigger, no delete.
+    for (const forbidden of ["GRANT", "REVOKE", "CREATE TABLE", "DROP TABLE", "CREATE TRIGGER", "DELETE", "UPDATE "]) {
+      assert.ok(!sql.includes(forbidden), `the migration contains ${forbidden}`);
+    }
   });
 
   // ------------------------------- Phase 3.3-L S2, owner approval M-1

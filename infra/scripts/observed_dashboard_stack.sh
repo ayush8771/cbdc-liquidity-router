@@ -57,12 +57,15 @@ sha() { node -e "console.log(require('crypto').createHash('sha256').update(proce
 
 mkdir -p "$WORK/env" "$WORK/secrets"
 PG_PW="$(rnd)"; APP_PW="$(rnd)"; RET_PW="$(rnd)"; SEED_PW="$(rnd)"; OBS_PW="$(rnd)"
+# Phase 3.6-L-partial S2 (Z-7): the review queue's observed-family reader.
+REVIEW_PW="$(rnd)"
 ANALYST_TOKEN="$(rnd)"
 
 printf '%s' "$APP_PW"  > "$WORK/secrets/db_app_password"
 printf '%s' "$RET_PW"  > "$WORK/secrets/db_retention_password"
 printf '%s' "$SEED_PW" > "$WORK/secrets/db_seed_password"
 printf '%s' "$OBS_PW"  > "$WORK/secrets/db_obs_reader_password"
+printf '%s' "$REVIEW_PW" > "$WORK/secrets/db_review_reader_password"
 
 cat > "$WORK/env/postgres.env" <<EOF
 POSTGRES_USER=cbdc

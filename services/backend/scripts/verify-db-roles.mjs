@@ -27,9 +27,16 @@ const userId = process.env.CBDC_VERIFY_USER_ID ?? "u-analyst-1";
 // NOT RUN -- never as passes -- and the half of the boundary that IS checkable
 // from cbdc_app alone still runs.
 const observedUrl = process.env.CBDC_OBS_READER_DATABASE_URL;
+// Phase 3.6-L-partial S2 (owner approvals Z-3, Z-4, Z-7): the REVIEW queue's
+// observed-family reader. Same discipline -- absent, its checks are NOT RUN,
+// never passes.
+const reviewReaderUrl = process.env.CBDC_REVIEW_READER_DATABASE_URL;
 
 const prisma = new PrismaClient({ datasourceUrl: url });
 const observed = observedUrl === undefined ? undefined : new PrismaClient({ datasourceUrl: observedUrl });
+const reviewReader = reviewReaderUrl === undefined
+  ? undefined
+  : new PrismaClient({ datasourceUrl: reviewReaderUrl });
 const SESSION_ID = "f".repeat(64);
 // Phase 3.6-S fixtures. Fixed UUIDs, and the four inserts that must be ALLOWED
 // carry ON CONFLICT DO NOTHING, so a re-run behaves identically: these tables
@@ -59,6 +66,25 @@ async function attempt(name, expected, sql) {
   }
   const actual = allowed ? "allowed" : "denied";
   results.push({ name, expected, actual, code, ok: actual === expected });
+}
+
+/** The same, on the REVIEW queue's observed-family reader's connection. */
+async function attemptReviewReader(name, expected, sql) {
+  if (reviewReader === undefined) {
+    results.push({ name, expected, actual: "not run", code: "no CBDC_REVIEW_READER_DATABASE_URL", ok: false, notRun: true });
+    return;
+  }
+  let allowed;
+  let code = "";
+  try {
+    await reviewReader.$executeRawUnsafe(sql);
+    allowed = true;
+  } catch (error) {
+    allowed = false;
+    code = /Code: `(\w+)`/.exec(String(error.message))?.[1] ?? "unknown";
+  }
+  results.push({ name, expected, actual: allowed ? "allowed" : "denied", code,
+                 ok: (allowed ? "allowed" : "denied") === expected });
 }
 
 /** The same, on the observed-family reader's connection. */
@@ -197,13 +223,61 @@ try {
   // SELECT and INSERT, and NOTHING else, so all three are append-only by
   // PRIVILEGE. These checks are the live evidence for acceptance test A-5 and
   // for the claim that a decision can never be edited or erased.
-  for (const table of ["QuarantinedEvent", "ReviewRecord", "ReviewerIdentity"]) {
+  // Phase 3.6-L-partial S2 changed ONE of these three: cbdc_app no longer holds
+  // SELECT on "QuarantinedEvent" at all, because the isolation moved from the
+  // CHECK to privilege. It reads the SYNTHETIC VIEW instead, asserted below.
+  // The intent of this loop is unchanged and stronger: every one of the three
+  // is append-only by privilege, and cbdc_app can read only what it may.
+  for (const table of ["ReviewRecord", "ReviewerIdentity"]) {
     await attempt(`SELECT ${table}`, "allowed", `SELECT 1 FROM "${table}" LIMIT 1`);
     // WHERE false touches no row: the privilege is what is under test, not the
     // data, so these run safely against a populated database.
     await attempt(`UPDATE ${table}`, "denied", `UPDATE "${table}" SET "${UPDATABLE[table]}" = "${UPDATABLE[table]}" WHERE false`);
     await attempt(`DELETE ${table}`, "denied", `DELETE FROM "${table}" WHERE false`);
   }
+  await attempt("UPDATE QuarantinedEvent", "denied",
+    'UPDATE "QuarantinedEvent" SET reason = reason WHERE false');
+  await attempt("DELETE QuarantinedEvent", "denied", 'DELETE FROM "QuarantinedEvent" WHERE false');
+
+  // ---- Phase 3.6-L-partial S2: AD11-D5 isolation for "QuarantinedEvent" ----
+  // R-Q1 to R-Q6 on cbdc_app. The base table is now WRITE-ONLY for it.
+  await attempt("R-Q1 app base SELECT *", "denied", 'SELECT * FROM "QuarantinedEvent" LIMIT 1');
+  await attempt("R-Q2 app base SELECT col", "denied", 'SELECT "eventId" FROM "QuarantinedEvent" LIMIT 1');
+  await attempt("R-Q3 app observed view", "denied", 'SELECT 1 FROM "QuarantinedEventObserved" LIMIT 1');
+  await attempt("R-Q4 app synthetic view", "allowed", 'SELECT 1 FROM "QuarantinedEventSynthetic" LIMIT 1');
+  await attempt("R-Q5 app TRUNCATE base", "denied", 'TRUNCATE "QuarantinedEvent"');
+  // The CHECK is now a DOMAIN constraint, not the isolation. Its bounds are
+  // asserted WITHOUT writing a row labelled 'real': a provenance lie in an
+  // append-only table cannot be taken back, and labelling a synthetic fixture
+  // 'real' is exactly what "real observed data must not be admitted" forbids.
+  await attempt("R-Q6 CHECK refuses unknown class", "denied",
+    `INSERT INTO "QuarantinedEvent"("eventId", "eventType", subject, "sourceId", reason, "payloadHash", envelope, "submittedBy", "provenanceClass")
+     VALUES (gen_random_uuid(), ${q("announcement")}, ${q("announcement.PHL")}, ${q("synthetic.announcements")}, ${q("REVIEW_REQUIRED")},
+             ${q("0".repeat(64))}, ${q("{}")}::jsonb, ${q(userId)}, ${q("derived")})`);
+
+  // R-Q7 to R-Q12 on the review queue's observed reader: ONE view, nothing else.
+  await attemptReviewReader("R-Q7 rev observed view", "allowed",
+    'SELECT * FROM "QuarantinedEventObserved" LIMIT 1');
+  await attemptReviewReader("R-Q8 rev synthetic view", "denied",
+    'SELECT * FROM "QuarantinedEventSynthetic" LIMIT 1');
+  await attemptReviewReader("R-Q9 rev base SELECT", "denied", 'SELECT * FROM "QuarantinedEvent" LIMIT 1');
+  await attemptReviewReader("R-Q10 rev INSERT", "denied",
+    `INSERT INTO "QuarantinedEvent"("eventId", "eventType", subject, "sourceId", reason, "payloadHash", envelope, "submittedBy")
+     VALUES (gen_random_uuid(), ${q("announcement")}, ${q("x")}, ${q("synthetic.announcements")}, ${q("REVIEW_REQUIRED")},
+             ${q("0".repeat(64))}, ${q("{}")}::jsonb, ${q(userId)})`);
+  await attemptReviewReader("R-Q11 rev UPDATE view", "denied",
+    'UPDATE "QuarantinedEventObserved" SET reason = reason WHERE false');
+  await attemptReviewReader("R-Q12 rev DELETE view", "denied",
+    'DELETE FROM "QuarantinedEventObserved" WHERE false');
+  await attemptReviewReader("R-Q13 rev TRUNCATE base", "denied", 'TRUNCATE "QuarantinedEvent"');
+  // It must hold nothing on the decision tables either, nor on the observation
+  // family: one view is the whole grant.
+  for (const table of ["ReviewRecord", "ReviewerIdentity", "ObservationEvent",
+                       "ObservationEventObserved", "SecurityEvent", "User"]) {
+    await attemptReviewReader(`R-Q14 rev ${table}`, "denied", `SELECT 1 FROM "${table}" LIMIT 1`);
+  }
+  await attemptReviewReader("R-Q15 rev CREATE TABLE", "denied",
+    "CREATE TABLE cbdc_review_should_fail (x int)");
   // The intake and the decision must actually work on this role, or the
   // feature is dead on the OIDC path while passing on the owner-role dev path
   // -- the gap the 3.5-S2 ContextClaim grant closed.
@@ -253,13 +327,16 @@ try {
      VALUES (gen_random_uuid(), ${q("fx_rate")}, ${q("EUR/USD")}, ${q("synthetic.fx")}, ${q("REVIEW_REQUIRED")},
              ${q("0".repeat(64))}, ${q("{}")}::jsonb, ${q(userId)})`,
   );
-  await attempt(
-    "QuarantinedEvent refuses real provenance",
-    "denied",
-    `INSERT INTO "QuarantinedEvent"("eventId", "eventType", subject, "sourceId", reason, "payloadHash", envelope, "submittedBy", "provenanceClass")
-     VALUES (gen_random_uuid(), ${q("announcement")}, ${q("announcement.PHL")}, ${q("real.x")}, ${q("REVIEW_REQUIRED")},
-             ${q("0".repeat(64))}, ${q("{}")}::jsonb, ${q(userId)}, ${q("real")})`,
-  );
+  // Phase 3.6-L-partial S2: the check that USED to live here asserted that the
+  // database refused a row with provenanceClass 'real'. That CHECK is now a
+  // domain constraint admitting 'synthetic' and 'real' (migration
+  // 20261206120000), because the isolation moved to PRIVILEGE. The intent --
+  // real data must not reach this path -- is asserted in three places instead,
+  // and NOT by writing a row labelled 'real' into an append-only table:
+  //   * R-Q1 to R-Q3: cbdc_app cannot READ a real row by any query;
+  //   * R-Q6: an unknown provenance class is still refused by the CHECK;
+  //   * src/review/validate.ts, which requires all four AD-4 §3.2 synthetic
+  //     markers, asserted by the review unit tests.
   // P-10's partial unique index: one enrolment per subject, ever, while a
   // deactivation row can always be inserted (schema.prisma explains why).
   await attempt(
@@ -392,6 +469,7 @@ try {
 } finally {
   await prisma.$disconnect();
   if (observed !== undefined) await observed.$disconnect();
+  if (reviewReader !== undefined) await reviewReader.$disconnect();
 }
 
 let failed = 0;
@@ -404,7 +482,8 @@ for (const r of results) {
 }
 console.log(`\n${results.length - failed}/${results.length} privilege checks as specified`);
 if (notRun > 0) {
-  console.error(`${notRun} check(s) NOT RUN: set CBDC_OBS_READER_DATABASE_URL to assert the observed role's own half (3.3-L S2)`);
+  console.error(`${notRun} check(s) NOT RUN: set CBDC_OBS_READER_DATABASE_URL (3.3-L S2) and `
+    + "CBDC_REVIEW_READER_DATABASE_URL (3.6-L-partial S2) to assert the reader roles' own halves");
 }
 if (failed > 0) {
   console.error(`RESULT: FAIL (${failed} mismatched or not run)`);

@@ -1,7 +1,9 @@
 # Phase 3.6-L-partial — progress: S1 IMPLEMENTED, S4 BLOCKED
 
-**Status: `[S1 and S5 implemented, with S5's live egress evidence TAKEN
-(26/26, 26/26, 27/27) and V-M6 CAPTURED, so M-6 is CONFIRMED. S4 DEFERRED by the
+**Status: `[S1, S2 and S5 implemented. S5's live egress evidence TAKEN
+(26/26, 26/26, 27/27); V-M6 CAPTURED so M-6 is CONFIRMED; S2's live privilege
+evidence TAKEN (125/125). S3 stays BLOCKED until S2 is applied and verified in
+its target environment. S4 DEFERRED by the
 owner under F-2(c). S2, S3 and S6 on hold. 3.6-L-partial is NOT reached: no
 exit has been granted.]` v1.1, 6 December 2026.** Branch
 `feature/phase3-target-b`. Under **D-26**: **no independent human review
@@ -191,6 +193,10 @@ shape is FX-specific and changing it is not authorized**.
 | ECB `egress-check`, live re-run | **26/26, `RESULT: OK`** (was 22/22) |
 | ECB `egress-check-service`, live re-run | **27/27, `RESULT: OK`** (was 23/23) |
 | **V-M6** capture, disposable Docker PostgreSQL | **`RESULT: OK`** — no conflict target, no `RETURNING` (§6.1) |
+| `verify-db-roles.mjs`, disposable Docker PostgreSQL | **125/125, `RESULT: OK`** (was 104; §7.1) |
+| Backend `run-tests.mjs` with a live `DATABASE_URL` (**Z-8**) | **2406 unit + 115 integration, 0 fail, 0 skipped** |
+| `services/ingestion` | **1706 passed** (re-run after S2) |
+| `infra/scripts/tests` selected: compose, db_backup, env_examples, govuk egress, import boundaries | **87 passed** |
 | `infra/scripts/tests` (whole suite) | **692 passed, 3 skipped** in 491 s. The 3 skips are **not** this change's: no file they cover was touched, and the suite's recorded figure was **683 passed** before the 12 added here (683 + 12 = 695 = 692 + 3) |
 | Phase 1, `python -m pytest tests/` | **193 passed, 9 warnings** in 167.6 s — the known pandas `pct_change` warnings, unchanged |
 | `python infra/testing/a4_demo/run_demo.py` | **exit 0** |
@@ -281,7 +287,88 @@ timestamp F-2(c) refuses. **Its two missing preconditions are P-1, the named
 permission (Z-6), and P-2, S5's live egress evidence**, so it **cannot be
 executed today** with or without a permission.
 
-## 7. State
+## 7. S2 — delivered, with live privilege evidence
+
+**Owner approvals Z-3, Z-4 and Z-7, 6 December 2026.** AD11-D5 provenance
+isolation for **`QuarantinedEvent`, and that table only**.
+
+| # | Change | File |
+|---|---|---|
+| **M-1, M-2** | Two views, partition predicate **identical** to 3.3-L's (`IN ('synthetic','assumed')` / `IN ('real','derived')`), `security_invoker` deliberately unset | migration `20261206120000_phase36l_review_provenance_views` |
+| **M-3** | The CHECK **replaced by a strict superset**, `IN ('synthetic','real')`: it stops being the isolation and becomes a domain constraint | same |
+| **M-4, M-5, M-6** | `cbdc_app` → `INSERT` on the base table, `SELECT` on the **synthetic view only**. **M-6 grants NOTHING on the base table**, which the §6.1 capture confirmed | `infra/scripts/db-roles.sql` |
+| **M-7** | New role **`cbdc_review_reader_observed`**: `SELECT` on the observed view and **nothing else anywhere**. Added to all four blanket `REVOKE ALL` lines and the `_prisma_migrations` revoke | same |
+| **M-8** | `store.ts:140`/`:150` rewritten as **raw `SELECT` against the family's view**, following `replayStore.ts`. **No Prisma `views` preview.** `queue()` reads the decided set **after** the items and filters in code (**S2-3**) | `src/review/store.ts` |
+| **Z-7** | `DB_REVIEW_READER_PASSWORD_FILE` and `CBDC_REVIEW_READER_DATABASE_URL`, wired through **every caller** | §7.2 |
+
+### 7.1 Live privilege evidence — 125/125, `RESULT: OK`
+
+On a **disposable Docker PostgreSQL** (`postgres:18.6-bookworm`, host port
+55434), with all ten migrations and the unchanged-plus-S2 `db-roles.sql`
+applied by the shipped `apply-db-roles.mjs` (**35 role statements**). **No
+project database was touched.** `verify-db-roles.mjs` gained **21 checks**
+(104 → 125):
+
+* **R-Q1, R-Q2** `cbdc_app` cannot `SELECT *` or a single column from
+  `"QuarantinedEvent"` — **42501**. The base table is **write-only** for it.
+* **R-Q3** it cannot read `QuarantinedEventObserved` — **42501**.
+* **R-Q4** it **can** read `QuarantinedEventSynthetic`.
+* **R-Q5** `TRUNCATE` denied; plus `UPDATE` and `DELETE` on the base table denied.
+* **R-Q6** the CHECK still refuses an unknown class (`derived`) — **23514**.
+* **R-Q7 to R-Q15** the new role reads the observed view and **nothing else**:
+  synthetic view, base table, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`,
+  `ReviewRecord`, `ReviewerIdentity`, `ObservationEvent`,
+  `ObservationEventObserved`, `SecurityEvent`, `User`, `CREATE TABLE` — all
+  **42501**.
+
+**The `NOT RUN` discipline was verified by removing the URL**: the run then
+reports **77/125 with 48 NOT RUN and `RESULT: FAIL`** — a missing reader URL
+**cannot be mistaken for a pass**.
+
+### 7.2 One judgement call, and the caller sweep it forced
+
+`apply-db-roles.mjs` now **requires** a fifth password file, so **every caller
+had to be wired or it would exit before granting anything**:
+`infra/compose.oidc.yaml`, `infra/compose.review-test.yaml`,
+`infra/scripts/observed_dashboard_stack.sh`, `infra/scripts/oidc_tls_stack.sh`,
+`infra/scripts/restore_privileges_check.py`,
+`.github/workflows/phase3-oidc-smoke.yml` (**Z-9**, which also exports
+`CBDC_REVIEW_READER_DATABASE_URL` so CI asserts both halves), and
+`scripts/verify-36s-privileges.sh`.
+
+**That last one was already broken** and this found it: it never passed
+`DB_OBS_READER_PASSWORD_FILE`, missing since 3.3-L S2, so it would have failed
+at the first `secretFromFile`. **Both** variables are now set there.
+
+### 7.3 Two pre-existing tests changed, with their intent preserved
+
+* **`verify-db-roles.mjs`'s `SELECT QuarantinedEvent` expected `allowed`.** It
+  is now **denied** by design, so the loop covers `ReviewRecord` and
+  `ReviewerIdentity`, and `QuarantinedEvent`'s append-only property is asserted
+  separately alongside R-Q1 to R-Q6. **Stronger, not weaker.**
+* **The old `QuarantinedEvent refuses real provenance` check** asserted the
+  CHECK that M-3 widens. Rather than write a row **labelled `real`** into an
+  append-only table — a provenance lie that cannot be taken back — the intent
+  is asserted three other ways: `cbdc_app` cannot **read** a real row at all
+  (R-Q1 to R-Q3), an unknown class is still refused (R-Q6), and
+  `validate.ts`'s four synthetic markers are asserted by the unit tests.
+* **`review.test.ts` forbade `queryRaw` outright.** M-8 needs raw **reads**, so
+  the ban is **narrowed, not dropped**: every raw statement must begin `SELECT`
+  **and** name the family's view, never the base table, and every
+  `$queryRawUnsafe` occurrence must be a call this test read or the one type
+  position that declares the capability.
+* **`migration.test.ts`** expected 9 migrations; now 10, with a new test
+  asserting the tenth has exactly **four** statements, the matching partition
+  predicates, a **superset** CHECK, and **no `GRANT`, `REVOKE`, table, trigger
+  or row change**.
+
+### 7.4 S3 stays blocked
+
+**S2 is implemented and verified on a disposable database. It is NOT applied in
+its target environment**, so by **A-M8-3** and the owner's instruction, **no S3
+code may land.** The intake still refuses a real envelope by construction.
+
+## 8. State
 
 **Gates 1, 2 and 4 stay CLOSED**; **Gate 3 covers two sources and two event
 types**; **`ppoProjected` stays disabled**; **the D-24 defaults are unchanged** —

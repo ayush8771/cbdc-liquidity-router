@@ -57,7 +57,13 @@ COMPOSE = REPO / "infra" / "compose.yaml"
 ROLES_OVERLAY = REPO / "infra" / "compose.review-test.yaml"  # carries the one-shot db-roles service
 ENV_EXAMPLES = REPO / "infra" / "env"
 SECRET_FILES = ("db_app_password", "db_retention_password", "db_seed_password",
-                "db_obs_reader_password")
+                "db_obs_reader_password",
+                # Phase 3.6-L-partial S2 (Z-7): apply-db-roles.mjs requires one file
+                # per role password, and the review queue's observed-family reader is
+                # the fifth. Without it the db-roles service exits before granting
+                # anything, so R-5's restore step would fail for a missing secret
+                # rather than for the privilege gap this check measures.
+                "db_review_reader_password")
 
 results: list = []
 

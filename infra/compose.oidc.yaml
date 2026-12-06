@@ -42,8 +42,11 @@ services:
       # Phase 3.3-L S2 (M-4): the observed-family reader's password. db-roles.sql
       # requires it, so a stack without this secret does not apply roles at all.
       DB_OBS_READER_PASSWORD_FILE: /run/secrets/db_obs_reader_password
+      # Phase 3.6-L-partial S2 (Z-7): the review queue's observed-family reader.
+      DB_REVIEW_READER_PASSWORD_FILE: /run/secrets/db_review_reader_password
       DB_ROLES_SQL: /app/db-roles.sql
-    secrets: [database_url, db_app_password, db_retention_password, db_seed_password, db_obs_reader_password]
+    secrets: [database_url, db_app_password, db_retention_password, db_seed_password, db_obs_reader_password,
+              db_review_reader_password]
     volumes:
       - type: bind
         source: ./scripts/db-roles.sql
@@ -71,7 +74,7 @@ services:
     #     'export CBDC_APP_DATABASE_URL="$(cat /run/secrets/database_url_app)"; npm run db:roles:verify'
     # database_url_obs_reader is mounted for the same reason as database_url_app: so the
     # 3.3-L S2 provenance boundary can be checked from BOTH roles in one verifier run.
-    secrets: [database_url, database_url_app, database_url_obs_reader]
+    secrets: [database_url, database_url_app, database_url_obs_reader, database_url_review_reader]
 
   # The backend under AUTH_MODE=oidc. Every secret is a file the process reads itself
   # (config.ts readSecret), so none is in the environment.
@@ -218,5 +221,11 @@ secrets:
     file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/db_seed_password
   db_obs_reader_password:
     file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/db_obs_reader_password
+  db_review_reader_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/db_review_reader_password
   database_url_obs_reader:
     file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/database_url_obs_reader
+  # Phase 3.6-L-partial S2 (Z-7): the review queue's observed-family reader, mounted for the
+  # same reason -- so verify-db-roles.mjs can assert that role's own half of the boundary.
+  database_url_review_reader:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/database_url_review_reader

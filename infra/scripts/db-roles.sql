@@ -37,6 +37,12 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cbdc_obs_reader_observed') THEN
         CREATE ROLE cbdc_obs_reader_observed LOGIN;
     END IF;
+    -- Phase 3.6-L-partial S2 (owner approvals Z-3, Z-4, Z-7, 6 December 2026):
+    -- the observed-family reader for the REVIEW QUEUE. Read-only, one view, no
+    -- base-table privilege of any kind, and no write privilege anywhere.
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cbdc_review_reader_observed') THEN
+        CREATE ROLE cbdc_review_reader_observed LOGIN;
+    END IF;
 END
 $$;
 
@@ -44,15 +50,16 @@ ALTER ROLE cbdc_app PASSWORD :app_password;
 ALTER ROLE cbdc_retention PASSWORD :retention_password;
 ALTER ROLE cbdc_seed PASSWORD :seed_password;
 ALTER ROLE cbdc_obs_reader_observed PASSWORD :obs_reader_password;
+ALTER ROLE cbdc_review_reader_observed PASSWORD :review_reader_password;
 
 -- No role may create objects in the schema; only the owner (migrate) may.
-REVOKE ALL ON SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
-GRANT USAGE ON SCHEMA public TO cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
+REVOKE ALL ON SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed, cbdc_review_reader_observed;
+GRANT USAGE ON SCHEMA public TO cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed, cbdc_review_reader_observed;
 
 -- Start from nothing, so a re-run after a privilege change cannot leave a
 -- stale grant behind.
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed, cbdc_review_reader_observed;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed, cbdc_review_reader_observed;
 
 -- cbdc_app: read and append only, on the Phase 2 business and audit tables.
 GRANT SELECT, INSERT ON
@@ -114,13 +121,49 @@ GRANT INSERT ON "ContextClaim" TO cbdc_app;
 -- delete a quarantined item or a review record. AD11-D6's retention values are
 -- recorded in AD-11 §8 and are not implemented.
 --
--- Synthetic-only (E-x3). AD11-D5's table-or-schema + role separation of
--- synthetic from observed data is NOT implemented: these rows are held apart
--- from observed data by query and by a CHECK constraint, not by privilege,
--- exactly as 3.4-S exit L-5 records. Real observed data must not be admitted
--- on this path, which the intake validator enforces by requiring all four
--- AD-4 §3.2 synthetic markers.
-GRANT SELECT, INSERT ON "QuarantinedEvent", "ReviewRecord", "ReviewerIdentity" TO cbdc_app;
+-- Phase 3.6-L-partial S2, owner approvals Z-3, Z-4 and Z-7 of 6 December 2026:
+-- AD11-D5 provenance isolation for "QuarantinedEvent", and that table only.
+-- Before this, the rows were held apart from observed data by query and by a
+-- CHECK constraint, not by privilege (3.4-S exit L-5). The CHECK is now a
+-- domain constraint and the isolation is a PRIVILEGE:
+--
+--   * cbdc_app may INSERT into the base table and may read ONLY the SYNTHETIC
+--     view. It has NO SELECT on "QuarantinedEvent", so it cannot read a real
+--     row by any query, and no UPDATE and no DELETE, so the table stays
+--     append-only by privilege.
+--   * cbdc_review_reader_observed may read ONLY the OBSERVED view, and holds
+--     nothing else anywhere.
+--
+-- M-6, CONFIRMED by capture on 6 December 2026 and not assumed: the writer
+-- needs NO SELECT on the base table. The shipped quarantine() path compiles to
+--   INSERT INTO "public"."QuarantinedEvent" (...) VALUES (...) ON CONFLICT DO NOTHING
+-- with NO conflict target and NO RETURNING, so neither PostgreSQL's
+-- conflict-target SELECT requirement nor a RETURNING read applies. 3.3-L's S2
+-- finding does not fire here. The statement was captured from the shipped code
+-- under log: ["query"] against a disposable database; see
+-- docs/PHASE3_36L_PARTIAL_PROGRESS.md §6.1.
+--
+-- "ReviewRecord" and "ReviewerIdentity" are NOT split: owner decision D-5, an
+-- ACCEPTED limitation. They hold an outcome, a reason, an opaque reviewer
+-- reference and a superseding event id -- decision metadata, not provider
+-- payload -- so no provider value crosses the boundary. The accepted residual,
+-- stated at its worst: "which rows concern real data" stays answerable from an
+-- unisolated table.
+--
+-- Owner decision D-5 (retention): cbdc_retention is deliberately given NOTHING
+-- on any of the three tables, and nothing on either view, so no role in the
+-- system can delete a quarantined item or a review record.
+GRANT INSERT ON "QuarantinedEvent" TO cbdc_app;
+GRANT SELECT ON "QuarantinedEventSynthetic" TO cbdc_app;
+GRANT SELECT, INSERT ON "ReviewRecord", "ReviewerIdentity" TO cbdc_app;
+
+-- The review queue's observed-family reader: SELECT on one view, and nothing
+-- else. No privilege of any kind on the base table, no DELETE, no TRUNCATE, no
+-- INSERT, no UPDATE, no sequence, and no other table or view. Unlike 3.4-L's
+-- replay reader it needs no durable cursor: the queue is re-derived on each
+-- request, as the 3.5-L display path is, so there is no bookkeeping table and
+-- no write privilege to grant (readiness S2-5).
+GRANT SELECT ON "QuarantinedEventObserved" TO cbdc_review_reader_observed;
 
 -- Phase 3.7-S (AD-11 P-2, P-3; AD-2 R-7, AD-3 H-5), owner authorization of
 -- 5 December 2026, recorded in docs/PHASE3_37S_HANDOFF_GRANT.md: the MINIMUM the
@@ -246,4 +289,4 @@ GRANT SELECT, DELETE ON "Session", "SecurityEvent" TO cbdc_retention;
 GRANT SELECT, INSERT, UPDATE ON "User" TO cbdc_seed;
 
 -- Prisma's own migration bookkeeping stays with the owner.
-REVOKE ALL ON "_prisma_migrations" FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed;
+REVOKE ALL ON "_prisma_migrations" FROM cbdc_app, cbdc_retention, cbdc_seed, cbdc_obs_reader_observed, cbdc_review_reader_observed;

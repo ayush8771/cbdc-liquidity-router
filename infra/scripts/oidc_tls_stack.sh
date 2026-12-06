@@ -48,6 +48,8 @@ sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 
 mkdir -p "$WORK/env" "$WORK/secrets"
 PG_PW="$(gen)"; APP_PW="$(gen)"; RET_PW="$(gen)"; SEED_PW="$(gen)"; OBS_PW="$(gen)"
+# Phase 3.6-L-partial S2 (Z-7): the review queue's observed-family reader.
+REVIEW_PW="$(gen)"
 OIDC_SECRET="$(gen)"; KC_PW="$(gen)"; ANALYST_TOKEN="$(gen)"
 
 for n in postgres backend inference web; do
@@ -62,12 +64,14 @@ done
 printf '%s' "postgresql://cbdc:$PG_PW@postgres:5432/cbdc"                      > "$WORK/secrets/database_url"
 printf '%s' "postgresql://cbdc_app:$APP_PW@postgres:5432/cbdc"                 > "$WORK/secrets/database_url_app"
 printf '%s' "postgresql://cbdc_obs_reader_observed:$OBS_PW@postgres:5432/cbdc" > "$WORK/secrets/database_url_obs_reader"
+printf '%s' "postgresql://cbdc_review_reader_observed:$REVIEW_PW@postgres:5432/cbdc" > "$WORK/secrets/database_url_review_reader"
 printf '%s' "$OIDC_SECRET" > "$WORK/secrets/oidc_client_secret"
 printf '%s' "$KC_PW"       > "$WORK/secrets/keycloak_admin_password"
 printf '%s' "$APP_PW"      > "$WORK/secrets/db_app_password"
 printf '%s' "$RET_PW"      > "$WORK/secrets/db_retention_password"
 printf '%s' "$SEED_PW"     > "$WORK/secrets/db_seed_password"
 printf '%s' "$OBS_PW"      > "$WORK/secrets/db_obs_reader_password"
+printf '%s' "$REVIEW_PW"   > "$WORK/secrets/db_review_reader_password"
 chmod 644 "$WORK"/secrets/*
 
 # The User row a login needs: AUTH_MODE=oidc ignores the token entirely, but the row must exist
