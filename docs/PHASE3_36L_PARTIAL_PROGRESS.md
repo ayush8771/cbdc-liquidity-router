@@ -649,3 +649,87 @@ stays off**; turning it on before S6 is pointless, not merely premature.
 covers two sources and two event types, **S3 stays disabled**, and the **D-24
 defaults are unchanged**. **No ingestion, no database write, no
 restricted-data display, no knowledge write, no PR, no merge, no deployment.**
+
+## 10. G-TS1, the mount fix, and F-2(a) (6 December 2026)
+
+### 10.1 G-TS1 — one HEAD request, made and recorded
+
+**Granted 6 December 2026 UTC**: exactly one evidence-only **HEAD** of the
+approved endpoint, that UTC day only, through the verified isolated proxy, no
+retry, no redirect, no ingestion, no database write.
+
+`HEAD https://www.gov.uk/bank-holidays.json`, **15:00:11 UTC**, inside
+`govuk_private` through the CONNECT-only proxy: **HTTP 200**, one transport call,
+no fault, no redirect, no credential, TLS verified, header read bounded to
+**8 KiB**, header block SHA-256 `092890b5…ba1d`. A **HEAD** deliberately: Z-6
+already holds the body with its SHA-256, so this took no second copy of it.
+Raw record in local secure storage outside Git; committed metadata, the
+**selected** headers and the SHA-256 only — the full block carries a long CSP
+and CDN request identifiers, which are not useful evidence and are not
+committed. Runner: `infra/govuk_fetch/run_single_head.py`, which inherits the
+TLS context and CONNECT tunnel from the shipped `EcbHttpsTransport` unmodified
+and **interprets nothing** (no `source_timestamp`, no `observations`, no
+`json.loads`).
+
+**`Last-Modified` is ABSENT.** The headers present are `Date: Sun, 06 Dec 2026
+15:00:10 GMT`, `Age: 508`, `ETag: W/"d699abfad684b428392302cd9f3fd32f"`,
+`Cache-Control: max-age=3600, public`, `X-Cache: HIT`, `Via: 1.1 router, 1.1
+varnish`, plus security and CDN headers.
+
+**Assessment, deliberately not automatic:** none of them is a publication
+instant. `Date` is the CDN's response time — eight minutes after our own GET.
+`Age` dates a **cache entry on one Fastly node**. The **`ETag` is a content
+identity, not a time**: it is exactly the **first 32 hex characters of the
+body's SHA-256**, measured. `Cache-Control` is a policy that bounds staleness to
+about an hour. So **no defensible publication timestamp exists for this source**,
+in the body or in the headers, and the question of equating HTTP modification
+time with publication **does not arise, because there is no `Last-Modified` to
+equate**. **G-TS1 is answered and spent.**
+
+### 10.2 The default-mount risk is fixed — explicit configuration required
+
+The `${GOVUK_EVIDENCE_DIR:-/nonexistent-…}` default recorded in §9 is **gone**.
+The two authorized requests are moved out of `compose.govuk-egress.yaml` into a
+separate overlay, `infra/compose.govuk-fetch.yaml`, which must be named
+explicitly and which **requires `GOVUK_EVIDENCE_DIR` with no default**
+(`:?`, plus `create_host_path: false`). The split is what makes the requirement
+possible: Compose interpolates **every** service in a file before running one,
+so a required variable in the egress file broke `egress-check`.
+
+| Check | Result |
+|---|---|
+| `docker compose -f compose.govuk-egress.yaml -f compose.govuk-fetch.yaml config` with **no** `GOVUK_EVIDENCE_DIR` | **exit 1**, *"required variable GOVUK_EVIDENCE_DIR is missing a value"* — **at interpolation, before any container, network or socket exists, so no network access occurs and no request can be made** |
+| `compose.govuk-egress.yaml config --services` | **`egress-proxy`, `egress-check`** only: no command in that file can make a request |
+| `egress-check`, live, after the split | **26/26, `RESULT: OK`** |
+| `test_compose_govuk_egress.py` | **16 passed** — the overlay holds one service per named permission, the evidence directory is required with **no** `:-` default anywhere, both containers stay confined to `govuk_private`, read-only, `cap_drop: ALL`, no published port, and both runners are pinned to one host and one path with no invented timestamp |
+
+### 10.3 F-2(a): the narrowest adjustment, proposed not approved
+
+`docs/PHASE3_36L_F2A_TIMESTAMP_PROPOSAL.md` v1.0 requests **one** decision,
+**F-2A-1**, and recommends **option (i)**: a **source-scoped `retrieved` basis
+for the single literal `source_id` `govuk.bank_holidays`**, with the **`ETag`
+recorded as the content identity**, keyed in source the way S3's `REAL_SOURCE`
+is — no pattern, no prefix, no environment variable, no second source.
+**`ecb.fx.reference` is untouched**: it keeps `published`, its calendar refusal,
+its D-G3-7 ceiling and its one-host allowlist. Deriving a timestamp from `Date`
+or `Age` is **recorded as rejected**. **No timestamp rule is relaxed by this
+document and no code is written.**
+
+### 10.4 G-FLAKE1 — not identifiable from the logs available
+
+Searched: this work's own session logs (`infra/scripts` whole suite **695
+passed**, backend **115 integration pass, fail 0**, ingestion **1706 passed**)
+and every retained session scratchpad. **No failing run of this work exists in
+any log reachable from here** — the failures that do appear in older scratchpads
+belong to 3.7-S and 3.7-L runs that are already recorded and explained. So
+**G-FLAKE1 cannot honestly be identified**, and it is **not** being attributed
+to either documented flake (3.7-S's `observations.spec.ts` slot-release poll, or
+3.7-L's ten `services/web` tests that fail only in a full parallel run) without
+evidence. It stays open, with the follow-up unchanged: **name it from the
+original terminal or CI output before any suite result is treated as clean.**
+No retry, tolerance window or skip has been introduced anywhere.
+
+**State unchanged:** **Gates 1, 2 and 4 CLOSED**, Gate 3 two sources and two
+event types, **S3 disabled**, **no display, no knowledge write, no ingestion, no
+database write, no PR, no merge, no deployment**, D-24 defaults unchanged. **Z-6
+and G-TS1 are both spent; no further provider request is authorized.**

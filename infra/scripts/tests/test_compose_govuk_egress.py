@@ -7,9 +7,10 @@ machine can hold without one.
 
 The tests that matter are the symmetry ones: each egress instance must prove it
 **cannot reach the other provider** (**G-E8**), and the GOV.UK stack must carry
-carry exactly **one** fetch service, the one request the owner named in **Z-6**,
-bounded to one host and one path and writing its evidence outside the
-repository.
+carry **no request service at all**: the authorized requests (**Z-6**'s one GET
+and **G-TS1**'s one HEAD) live in the `compose.govuk-fetch.yaml` overlay, which
+must be named explicitly and which **requires** an evidence directory outside
+the repository with no default.
 """
 import importlib.util
 import os
@@ -21,12 +22,18 @@ import yaml
 INFRA = Path(__file__).resolve().parents[2]
 GOVUK = INFRA / "compose.govuk-egress.yaml"
 ECB = INFRA / "compose.ecb-egress.yaml"
+OVERLAY = INFRA / "compose.govuk-fetch.yaml"
 CHECK = INFRA / "ecb_fetch" / "egress_check.py"
 
 
 @pytest.fixture(scope="module")
 def govuk():
     return yaml.safe_load(GOVUK.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def overlay():
+    return yaml.safe_load(OVERLAY.read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
@@ -95,39 +102,53 @@ def test_the_proxy_is_the_unmodified_shared_script(govuk, ecb):
             == "ecb_fetch/egress_proxy.py")
 
 
-def test_the_only_fetch_service_is_the_one_z6_names(govuk):
-    """Z-6: one request, and the evidence check may not be able to make it."""
-    fetchers = [name for name, svc in govuk["services"].items()
-                if "run_single_fetch" in str(svc.get("command"))]
-    assert fetchers == ["govuk-fetch"]
-    assert govuk["services"]["govuk-fetch"]["command"][2] == "govuk_fetch/run_single_fetch.py"
-    # The evidence run stays a check, not a request.
-    assert "run_single_fetch" not in str(govuk["services"]["egress-check"]["command"])
+def test_the_egress_file_carries_no_request_service(govuk):
+    """The requests live in the overlay, so no command here can make one."""
+    commands = " ".join(str(svc.get("command")) for svc in govuk["services"].values())
+    assert "run_single_fetch" not in commands and "run_single_head" not in commands
+    assert set(govuk["services"]) == {"egress-proxy", "egress-check"}
 
 
-def test_the_fetch_writes_its_evidence_outside_the_repository(govuk):
-    """The owner's amendment to X-9: the raw response is not committed."""
-    sources = [v["source"] for v in govuk["services"]["govuk-fetch"]["volumes"]]
-    evidence = [s for s in sources if "GOVUK_EVIDENCE_DIR" in s]
-    assert len(evidence) == 1, sources
-    # Unset, it points outside the repository at a path that does not exist,
-    # with create_host_path false: the run fails rather than writing a provider
-    # response into the checkout.
-    assert evidence[0] == "${GOVUK_EVIDENCE_DIR:-/nonexistent-set-GOVUK_EVIDENCE_DIR}"
-    mount = [v for v in govuk["services"]["govuk-fetch"]["volumes"]
+def test_the_overlay_holds_one_service_per_named_permission(overlay):
+    """Z-6 is one GET and G-TS1 is one HEAD; each is its own hand-run service."""
+    assert set(overlay["services"]) == {"govuk-fetch", "govuk-head"}
+    assert overlay["services"]["govuk-fetch"]["command"][2] == "govuk_fetch/run_single_fetch.py"
+    assert overlay["services"]["govuk-head"]["command"][2] == "govuk_fetch/run_single_head.py"
+
+
+def test_the_overlay_requires_an_evidence_directory_with_no_default():
+    """Unset, Compose fails at interpolation: no container, no network, no request.
+
+    The raw response is held outside Git (the owner's amendment to X-9), so a
+    default of any kind could let a request run with nowhere safe to write.
+    """
+    text = OVERLAY.read_text(encoding="utf-8")
+    assert "${GOVUK_EVIDENCE_DIR:?" in text
+    assert "${GOVUK_EVIDENCE_DIR:-" not in text
+    assert "GOVUK_EVIDENCE_DIR" not in GOVUK.read_text(encoding="utf-8").split("services:")[1]
+    mount = [v for v in yaml.safe_load(text)["x-request"]["volumes"]
              if "GOVUK_EVIDENCE_DIR" in v["source"]][0]
     assert mount["bind"]["create_host_path"] is False
-    assert not any(s.startswith("./govuk_fetch/evidence") for s in sources)
+    assert mount["target"] == "/work/evidence"
 
 
-def test_the_fetch_script_is_bound_to_one_host_and_one_path():
-    text = (INFRA / "govuk_fetch" / "run_single_fetch.py").read_text(encoding="utf-8")
-    assert 'HOST = "www.gov.uk"' in text
-    assert 'PATH = "/bank-holidays.json"' in text
-    # X-7: no invented timestamp, and X-6: nothing is interpreted.
-    for key in ('"source_timestamp"', '"source_timestamp_basis"', '"observations"'):
-        assert key not in text, key
-    assert "json.loads" not in text  # X-6: the body is recorded, not interpreted
+def test_the_overlay_is_confined_like_the_checks(overlay):
+    for name, svc in overlay["services"].items():
+        assert svc["networks"] == ["govuk_private"], name
+        assert svc["read_only"] is True and svc["cap_drop"] == ["ALL"], name
+        assert not svc.get("ports"), name
+        assert svc["environment"]["ECB_EGRESS_ALLOW"] == "www.gov.uk", name
+
+
+def test_the_request_scripts_are_bound_to_one_host_and_one_path():
+    for script in ("run_single_fetch.py", "run_single_head.py"):
+        text = (INFRA / "govuk_fetch" / script).read_text(encoding="utf-8")
+        assert 'HOST = "www.gov.uk"' in text, script
+        assert 'PATH = "/bank-holidays.json"' in text, script
+        # X-7: no invented timestamp. X-6: nothing is interpreted.
+        for key in ('"source_timestamp"', '"source_timestamp_basis"', '"observations"'):
+            assert key not in text, (script, key)
+        assert "json.loads" not in text, script
 
 
 def test_nothing_is_published_to_the_host(govuk):

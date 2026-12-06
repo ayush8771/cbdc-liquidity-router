@@ -16,14 +16,12 @@
 # project file but the scripts it runs, and touches no database, token, secret
 # or environment file. The D-24 defaults are unchanged.
 #
-# `govuk-fetch` carries the ONE request the owner named in **Z-6** (6 December
-# 2026), under T-1 to T-4 and X-1 to X-9 of
-# `docs/PHASE3_36L_FIRST_FETCH_PROCEDURE.md` v1.1. It is evidence-only: there is
-# still **no adapter** (S4 deferred under F-2(c) until this response's schema is
-# verified), so nothing validates, normalizes, stores or displays the result.
-# It is never part of `egress-check`, and it needs GOVUK_EVIDENCE_DIR, a host
-# path OUTSIDE the repository: per the owner's amendment to X-9 the raw response
-# stays out of Git and only its metadata and SHA-256 are committed.
+# THERE IS NO FETCH SERVICE HERE. The authorized requests live in a SEPARATE
+# overlay, `infra/compose.govuk-fetch.yaml`, which must be named explicitly and
+# which REQUIRES `GOVUK_EVIDENCE_DIR` with no default. They are kept out of this
+# file because Compose interpolates every service in a file before it runs one,
+# so a required variable here would break `egress-check`, and a defaulted one
+# would let a request run with nowhere safe to write its evidence.
 #
 # The two controls are §3.5.1's, with their own network and their own process:
 #
@@ -97,43 +95,6 @@ services:
     depends_on:
       egress-proxy:
         condition: service_healthy
-
-  # Z-6: one request, recorded. Run by hand, never by a check or a workflow.
-  govuk-fetch:
-    <<: *fetcher
-    command: ["python", "-u", "govuk_fetch/run_single_fetch.py"]
-    depends_on:
-      egress-proxy:
-        condition: service_healthy
-    environment:
-      ECB_EGRESS_PROXY: egress-proxy:8888
-      ECB_EGRESS_ALLOW: www.gov.uk
-      GOVUK_EVIDENCE_DIR: /work/evidence
-      PYTHONDONTWRITEBYTECODE: "1"
-    volumes:
-      - type: bind
-        source: ./ecb_fetch
-        target: /work/ecb_fetch
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./govuk_fetch
-        target: /work/govuk_fetch
-        read_only: true
-        bind:
-          create_host_path: false
-      # The only writable path, and it is OUTSIDE the repository. The default
-      # is a path that does not exist and `create_host_path: false`, so running
-      # `govuk-fetch` without GOVUK_EVIDENCE_DIR FAILS rather than writing a
-      # provider response into the checkout. It is a default rather than a
-      # `:?` requirement only so that `egress-check` — which needs no evidence
-      # directory — still runs on this file without one.
-      - type: bind
-        source: ${GOVUK_EVIDENCE_DIR:-/nonexistent-set-GOVUK_EVIDENCE_DIR}
-        target: /work/evidence
-        bind:
-          create_host_path: false
 
 networks:
   # No gateway: the control that does not depend on any adapter.
