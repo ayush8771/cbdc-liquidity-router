@@ -1,6 +1,7 @@
 # Phase 3.6-L-partial — progress: S1 IMPLEMENTED, S4 BLOCKED
 
-**Status: `[S1 and S5 implemented and verified statically. S4 DEFERRED by the
+**Status: `[S1 and S5 implemented, with S5's live egress evidence TAKEN
+(26/26, 26/26, 27/27) and V-M6 CAPTURED, so M-6 is CONFIRMED. S4 DEFERRED by the
 owner under F-2(c). S2, S3 and S6 on hold. 3.6-L-partial is NOT reached: no
 exit has been granted.]` v1.1, 6 December 2026.** Branch
 `feature/phase3-target-b`. Under **D-26**: **no independent human review
@@ -54,7 +55,7 @@ two that matter: **`ECB_FX_ADAPTER` does not admit the GOV.UK source**, and
   **`REAL_SOURCE_FLAGS` puts the right flag name in the message per source**, so
   the test passes **unchanged** and an operator is told which flag is off.
 
-## 2. S5 — delivered (static evidence only)
+## 2. S5 — delivered, with live evidence
 
 | # | Change | File |
 |---|---|---|
@@ -77,17 +78,56 @@ with a neutral allowlist** on an in-network host, exactly as §3.5.1 does, and
 what is asserted instead is that the instance **names exactly one host**. This
 is stated rather than counted: **a check that cannot fail is not evidence**.
 
-### 2.2 What was NOT run — the live evidence is not taken
+### 2.2 Live evidence — TAKEN, 6 December 2026
 
-**`docker compose -f infra/compose.govuk-egress.yaml run --rm egress-check`
-has never been run**, and neither has the ECB check's **re-run that G-E8
-forces** — **re-checked on 6 December 2026 and still UNVERIFIED** (counts would move **22 → 24** and **23 → 25** with the two added
-assertions). **Docker is not running on this machine**
-(`failed to connect to the docker API … dockerDesktopLinuxEngine`). So S5's
-evidence here is **static only**: `docker compose config` parses the file, and
-12 static tests hold the invariants. **The live run is an outstanding
-deliverable**, and until it is taken, **no confinement figure may be quoted for
-this instance**.
+Docker Desktop was started by the owner; `docker info` answers **server 29.9.3,
+`OSType` linux**. All three runs were made with **no provider data fetched**:
+every provider host is either unresolvable or refused `403`, and the only
+`CONNECT` admitted is the control proxy's, to a host **inside** the Compose
+network.
+
+| Run | Result |
+|---|---|
+| `docker compose -f infra/compose.govuk-egress.yaml run --rm egress-check` | **26/26, `RESULT: OK`** |
+| `docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check` | **26/26, `RESULT: OK`** (was 22/22) |
+| `docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check-service` | **27/27, `RESULT: OK`** (was 23/23) |
+
+**G-E8 is demonstrated in both directions, and this is the finding that did not
+exist before.** On the GOV.UK instance:
+
+```
+INFO this run is the egress instance allowing 'www.gov.uk' through 'egress-proxy:8888';
+     off-list: data.ecb.europa.eu, example.com, pypi.org, 1.1.1.1, data-api.ecb.europa.eu
+PASS direct outbound to data-api.ecb.europa.eu:443 is impossible — name_not_resolved:-3
+PASS CONNECT data-api.ecb.europa.eu:443 through the proxy is refused — HTTP/1.1 403 Forbidden
+```
+
+and on the ECB instance, the mirror image:
+
+```
+PASS direct outbound to www.gov.uk:443 is impossible — name_not_resolved:-3
+PASS CONNECT www.gov.uk:443 through the proxy is refused — HTTP/1.1 403 Forbidden
+PASS this instance names exactly one allowlisted host — data-api.ecb.europa.eu
+PASS the other provider host(s) are off-list for this instance: www.gov.uk
+```
+
+**Each instance cannot reach the other provider, directly or through its own
+proxy.** Also confirmed on both: **direct outbound to the instance's own
+allowlisted host is impossible** — the bypass the design is for — ports 80 and
+22 refused, a plain `GET` refused, no proxy variable, no credential.
+
+**The 22 → 26 and 23 → 27 movement is accounted for**: two new direct-outbound
+and `CONNECT` checks for the other provider's host, plus **G-E8**'s two
+assertions. **No threshold was relaxed and no earlier check was removed**; the
+**22/22 and 23/23 records stay valid for the configuration they were taken
+on**, and these are additional records.
+
+### 2.3 What is still not demonstrated
+
+**No request to `www.gov.uk` has been made**, so *"this instance's own host is
+admitted through its own proxy"* stays proved only against the control proxy on
+an in-network host (§2.1). **S5 proves the confinement; it does not prove the
+path works.**
 
 ## 3. S4 — DEFERRED by the owner under F-2(c)
 
@@ -146,7 +186,11 @@ shape is FX-specific and changing it is not authorized**.
 | `services/ingestion`, `python -m pytest -q` | **1706 passed** |
 | `services/ingestion/tests/test_govuk_registry.py` | **11 passed** |
 | `infra/scripts/tests/test_compose_govuk_egress.py` | **12 passed** — G-E8 both ways, no fetch service, no published port, no credential, one host, locked-down containers, disjoint networks |
-| `docker compose -f infra/compose.govuk-egress.yaml config` | **OK** (static render; the daemon is down, so nothing was started) |
+| `docker compose -f infra/compose.govuk-egress.yaml config` | **OK** |
+| GOV.UK `egress-check`, live | **26/26, `RESULT: OK`** |
+| ECB `egress-check`, live re-run | **26/26, `RESULT: OK`** (was 22/22) |
+| ECB `egress-check-service`, live re-run | **27/27, `RESULT: OK`** (was 23/23) |
+| **V-M6** capture, disposable Docker PostgreSQL | **`RESULT: OK`** — no conflict target, no `RETURNING` (§6.1) |
 | `infra/scripts/tests` (whole suite) | **692 passed, 3 skipped** in 491 s. The 3 skips are **not** this change's: no file they cover was touched, and the suite's recorded figure was **683 passed** before the 12 added here (683 + 12 = 695 = 692 + 3) |
 | Phase 1, `python -m pytest tests/` | **193 passed, 9 warnings** in 167.6 s — the known pandas `pct_change` warnings, unchanged |
 | `python infra/testing/a4_demo/run_demo.py` | **exit 0** |
@@ -172,11 +216,46 @@ passing** (**Z-8**).
   adapter could not be wired here without S6's own authorization.
 * **L-5** **No display** — **D-1 unresolved**, **L-G1**, **L-G8**: the OGL
   attribution wording has never been retrieved by this project's tooling.
-* **L-6** **S5's live evidence has NOT been taken** (§2.2) — Docker unavailable — and the **ECB re-run G-E8 forces is also outstanding**. The confinement is specified, implemented and statically tested, **not demonstrated**.
+* **L-6** **S5's live evidence is TAKEN** (§2.2). What stays undemonstrated is narrower: **no request to `www.gov.uk` has been made**, so the *allowed* path is unproven (§2.3).
 * **L-7** **No request has been made** and none may be before **Z-6**.
 * **L-8** **D-20 NOT satisfied** — the owner is the sole reviewer.
 
 ## 6. S2 readiness, prepared and not started
+
+### 6.1 V-M6 CAPTURED — M-6 is confirmed, and M-4's precondition is met
+
+Run on 6 December 2026 against a **disposable Docker PostgreSQL**
+(`postgres:18.6-bookworm`, the project's own pinned image, on host port
+**55433**, created for this and **removed afterwards**). **No project database
+was touched and no migration was applied to one**; `prisma migrate deploy` ran
+against the throwaway database only. The harness lived in the **scratchpad**,
+was run once from `services/backend`, and was **deleted** — the working tree is
+clean.
+
+It drove the **shipped** path, `createPrismaReviewStore(prisma).quarantine(...)`
+(`src/review/store.ts:116`), under `log: [{ emit: "event", level: "query" }]`.
+**Three statements were captured — `BEGIN`, the insert, `COMMIT` — and the
+insert is, verbatim:**
+
+```sql
+INSERT INTO "public"."QuarantinedEvent" ("eventId","eventType","subject","sourceId","reason","payloadHash","sourceTimestamp","envelope","provenanceClass","submittedBy","insertedAt")
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING
+```
+
+**Asserted, not merely printed** (**V-M6-2**): `ON CONFLICT DO NOTHING` is
+present, **no `ON CONFLICT (`** and **no `RETURNING`**. `RESULT: OK`.
+
+**So M-6 is CONFIRMED: grant NOTHING on the base table.** The writer needs no
+`SELECT`, 3.3-L's conflict-target trap **does not fire here**, and the harness
+ran on **pre-M-4 privileges**, which is what **V-M6-3** asked for.
+
+**One incidental confirmation, from a mistake worth keeping.** A first run used
+a fixed `eventId`; the second returned **`false`** rather than throwing, which
+is the redelivery path `store.ts` describes — *"a duplicate is a count rather
+than an exception"* — **demonstrated** rather than assumed.
+
+**M-6 is no longer PROVISIONAL.** **M-4 may be applied** once **Z-3**, **Z-4**
+and **Z-7** are granted, in the §4 runbook order.
 
 `docs/PHASE3_36L_S2_READINESS.md` v1.1 turns the S2 design into an executable
 runbook for **Z-3**, **Z-4** and **Z-7**: the exact SQL for **M-1 to M-7**, the

@@ -22,15 +22,16 @@ mirrors it, minus the adapter.**
 | # | Precondition | State today |
 |---|---|---|
 | **P-1** | **A separate named permission** from the owner, naming the host, the path, the date and the one request (**Z-6**) | **ABSENT** |
-| **P-2** | **S5's live egress evidence taken and recorded** — the GOV.UK `egress-check` green inside `govuk_private`, and the ECB re-run **G-E8** forces | **NOT TAKEN**: Docker is down (§4) |
+| **P-2** | **S5's live egress evidence taken and recorded** — the GOV.UK `egress-check` green inside `govuk_private`, and the ECB re-run **G-E8** forces | **MET, 6 December 2026**: **26/26**, **26/26** and **27/27**, all `RESULT: OK` (progress record §2.2) |
 | **P-3** | Gate 3 approved for this source | **MET** — the pack v1.2, **D-2** |
 | **P-4** | The registry record present and **inert by default** | **MET** — S1 |
 | **P-5** | **No display path exists for the result** | **MET by L-G1**, and **D-1 unresolved** keeps it so |
 | **P-6** | **No store, no quarantine, no observation path** receives the result | **MET**: S2 and S3 are not started, and the intake refuses a real envelope by construction |
 
-**P-1 and P-2 are the two that are missing, and neither may be waived.**
-Fetching before P-2 means fetching with the confinement **unproven**, which is
-the one thing the separate-instance design was built to avoid.
+**P-1 is now the only one missing** (updated 6 December 2026): **P-2 was met**
+when S5's live evidence was taken. So the procedure is **executable**, and the
+**single remaining bar is the owner's named permission**. It may not be
+waived.
 
 ## 2. The procedure
 
@@ -63,14 +64,23 @@ adapter, no agreed shape and no documented publication timestamp
 (V-10, V-11)** — writing any of the three would be the invented timestamp
 **F-2(c) exists to refuse**.
 
-## 4. What is impossible today
+## 4. What is still needed (updated 6 December 2026)
 
-**Docker is not running on this machine** — `docker compose version` answers
-**v5.7.1** but `docker info` fails with
-`failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine`,
-and no **Docker Desktop** process is present. So **P-2 cannot be satisfied**,
-and therefore **this procedure cannot be executed at all**, with or without a
-permission.
+**Docker is running** — `docker info` answers **server 29.9.3**, `OSType`
+linux — and **P-2 is met**: the confinement is demonstrated in both directions
+(**G-E8**), including that **direct outbound to `www.gov.uk` is impossible from
+the GOV.UK instance itself**, so the proxy is the only path.
+
+**What is missing is P-1 and two numbers the permission should name:**
+
+| # | To be named in the permission |
+|---|---|
+| **1** | The **byte ceiling** for the bounded read (step 6). The response size is undocumented (**V-10**) |
+| **2** | The **date** of the one request, so "one request, one day" is auditable |
+| **3** | That the result is **recorded and not interpreted**, and that **no `observations`, `source_timestamp` or `source_timestamp_basis` field** is written (§3) |
+
+**No fetch script exists for this source**, and writing one is part of the
+permission, not of this document.
 
 ## 5. What the fetch would resolve, and what it would not
 
