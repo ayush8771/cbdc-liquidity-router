@@ -95,13 +95,13 @@ services:
       DATABASE_URL_FILE: /run/secrets/database_url_app
       OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
       # The issuer the BROWSER sees, which is also the `iss` claim Keycloak mints.
-      OIDC_ISSUER_URL: http://localhost:${WEB_HOST_PORT:-8080}/idp/realms/${CBDC_OIDC_REALM:-cbdc}
+      OIDC_ISSUER_URL: ${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}/idp/realms/${CBDC_OIDC_REALM:-cbdc}
       # Where THIS process fetches the metadata: the private network, which the browser cannot
       # reach and whose address can therefore never be the issuer. See OidcAuthConfig.metadataUrl.
       OIDC_METADATA_URL: http://keycloak:8080/idp/realms/${CBDC_OIDC_REALM:-cbdc}/.well-known/openid-configuration
       OIDC_CLIENT_ID: ${CBDC_OIDC_CLIENT_ID:-cbdc-backend}
-      OIDC_REDIRECT_URI: http://localhost:${WEB_HOST_PORT:-8080}/api/v1/auth/callback
-      APP_ORIGIN: http://localhost:${WEB_HOST_PORT:-8080}
+      OIDC_REDIRECT_URI: ${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}/api/v1/auth/callback
+      APP_ORIGIN: ${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}
       # The provider is plain HTTP on the private network: there is no TLS on the loopback pilot
       # (AD10-D8 unapproved), so this must be stated explicitly or the backend refuses to start.
       OIDC_ALLOW_INSECURE_ISSUER: "true"
@@ -127,7 +127,7 @@ services:
       KC_HTTP_PORT: "8080"
       KC_HOSTNAME_STRICT: "false"
       # Absolute URLs it mints must be ones the BROWSER can use, because it is proxied.
-      KC_HOSTNAME: http://localhost:${WEB_HOST_PORT:-8080}/idp
+      KC_HOSTNAME: ${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}/idp
       KC_HTTP_RELATIVE_PATH: /idp
       # Front-channel URLs (and `iss`) stay at KC_HOSTNAME, which only the browser can reach.
       # Back-channel URLs — token_endpoint, jwks_uri — are then served per request host, so the
@@ -152,7 +152,7 @@ services:
         export KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/keycloak_admin_password)"
         # The realm import substitutes this into the client's one exact redirect URI and web
         # origin, so they follow WEB_HOST_PORT instead of being pinned to 8080. Still no wildcard.
-        export CBDC_PUBLIC_ORIGIN="http://localhost:${WEB_HOST_PORT:-8080}"
+        export CBDC_PUBLIC_ORIGIN="${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}"
         exec /opt/keycloak/bin/kc.sh start-dev --import-realm
     secrets: [keycloak_admin_password, oidc_client_secret]
     volumes:
@@ -190,6 +190,14 @@ services:
       IDP_HOST: keycloak
       IDP_PORT: "8080"
 
+# CBDC_PUBLIC_ORIGIN (Phase 3.7-L): the origin the BROWSER uses, which the five places above
+# derive from. Unset it is `http://localhost:${WEB_HOST_PORT:-8080}`, byte-identical to what this
+# overlay has always rendered — verified with `docker compose config` — so the default stack is
+# unchanged. A harness sets it only to point the five at one other origin together, which is what
+# a login over the private TLS listener needs: Keycloak mints absolute front-channel URLs and the
+# realm's one exact redirect URI from it, and the backend checks `iss` against it, so they cannot
+# be moved one at a time.
+#
 # AD10-D9 (D-27 R4). Every entry is a FILE outside the checkout, so no secret value reaches an
 # image, a build argument, a `VITE_*` variable or `docker inspect`.
 # infra/env/secrets.README.example lists them and the rotation procedure.

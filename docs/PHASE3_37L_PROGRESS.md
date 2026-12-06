@@ -1,7 +1,9 @@
 # Phase 3.7-L progress and evidence — S1 to S6 IMPLEMENTED, 3.7-L NOT REACHED
 
 **Status: `[IMPLEMENTED AND VERIFIED LOCALLY. 3.7-L is NOT reached: no exit has
-been granted]`. v1.1, 6 December 2026.** Branch `feature/phase3-target-b`.
+been granted]`. v1.2, 6 December 2026.** **L-3 and L-10 below are now CLOSED**;
+the evidence is in `docs/PHASE3_37L_EXIT.md` §2, which is **PROPOSED, not
+granted**. Branch `feature/phase3-target-b`.
 Authorization: `docs/PHASE3_37L_AUTHORIZATION.md` **v1.1 GRANTED**, owner
 decisions **Q-1 to Q-8 approved as recommended** on 6 December 2026.
 
@@ -346,11 +348,13 @@ also gained the surplus, duplicate and negative cases.
   configuration publishes too (criterion 1 requires it to keep working). So S5
   is recovery evidenced **on** the deployable configuration, not every drill
   step re-driven over TLS; `e2e/p3_tls.py` is the TLS endpoint's own evidence.
-* **L-3 — `verify-db-roles.mjs` is NOT re-run after R-5**, so criterion 5's
-  second half is **unmet**. The drills' disposable stack has never had
-  `db-roles.sql` applied, so there is no "as before" to compare with, and
-  applying roles there would be the privilege change criterion 6 forbids this
-  slice. It should become its own proposal.
+* **L-3 — CLOSED on 6 December 2026**, by `infra/scripts/restore_privileges_check.py`
+  (**8/8, `RESULT: OK`**) under the owner's authorization to apply the existing,
+  unchanged `db-roles.sql` in the disposable test stack. It found that **R-5's
+  restore loses all 32 of `cbdc_app`'s table grants** — `DUMP_ARGS` and
+  `RESTORE_ARGS` both carry `--no-privileges` — and that re-applying the
+  unchanged file restores exactly 32 with `verify-db-roles.mjs` green again. See
+  `docs/PHASE3_37L_EXIT.md` §2.1 and its **L-14**.
 * **L-4 — the TLS hop collapses the per-IP rate-limit zones.** Every request
   reaches the inner server as `127.0.0.1`, so AD10-D7's `limit_req` zones become
   one bucket on the TLS path. They were already a shared bucket behind Docker's
@@ -361,12 +365,11 @@ also gained the surplus, duplicate and negative cases.
   `boundary` class; AD-8 §7.3's B-1 reads one. The two reasons it counts are
   named in `BOUNDARY_REJECT_REASONS`, and **AD-10's catalogue gap stays open**.
   `auth_failure` also appears in no path: nothing in the backend produces it.
-* **L-10 — the `Secure` flag itself is not observed.** S1's defect is fixed and
-  asserted in the **rendered configuration inside the running container**, on
-  all five proxied locations and on the loopback-only trust of the header. The
-  cookie is minted only on the **OIDC** path, which this stack does not start,
-  so no run here has seen a `Set-Cookie` carrying `Secure` over TLS. That
-  belongs with the OIDC overlay, and it is not claimed.
+* **L-10 — CLOSED on 6 December 2026**, by `infra/scripts/oidc_tls_stack.sh` and
+  `run_tls_cookie_checks.py` (**10/10, `RESULT: OK`**): a real Keycloak login
+  over the private TLS listener mints `path=/; Secure; HttpOnly; SameSite=Lax`,
+  with the same stack's plaintext listener as the paired control. See
+  `docs/PHASE3_37L_EXIT.md` §2.2 and its **L-15**.
 * **L-11 — the TLS 1.1 refusal needed the local security level lowered** for a
   pre-1.2 ClientHello to leave the process at all. Verification is untouched
   and the alert is the server's, but the check depends on a client-side
