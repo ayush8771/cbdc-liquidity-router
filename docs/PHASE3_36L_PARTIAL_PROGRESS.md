@@ -276,7 +276,15 @@ grantable now**, and the only thing a decision cannot bring forward is the
 **V-M6 capture**, which needs a **connection string, not Docker** — a native
 PostgreSQL 18 is running on `127.0.0.1:5432`.
 
-`docs/PHASE3_36L_FIRST_FETCH_PROCEDURE.md` v1.0 defines the **evidence-only**
+`docs/PHASE3_36L_FIRST_FETCH_PROCEDURE.md` **v1.1** fixes the terms, so the
+permission is a yes or no: **T-1** the grant day itself, UTC, and a permission
+that names a future day would be a standing licence; **T-2** a hard **1 MiB**
+ceiling, derived from the documented three-or-four divisions being tens of
+kilobytes, where a body reaching the ceiling is recorded `truncated` and **not
+parsed, not treated as the schema and not treated as evidence** (the 3.7-L
+short-body defect); **T-3** exactly one transport call, no retry; **T-4** a 30 s
+timeout that is a fault, not a retry. Restrictions **X-1 to X-9** bind the rest.
+It defines the **evidence-only**
 first fetch under **F-2(c)**: one request, one day, one host, one path, inside
 `govuk_private` through the CONNECT-only proxy, TLS verified, **no redirect
 followed**, a **bounded read**, and the **body recorded verbatim with its
@@ -362,7 +370,43 @@ at the first `secretFromFile`. **Both** variables are now set there.
   predicates, a **superset** CHECK, and **no `GRANT`, `REVOKE`, table, trigger
   or row change**.
 
-### 7.4 S3 stays blocked
+### 7.4 Target-environment readiness, prepared and NOT authorized
+
+`docs/PHASE3_36L_S2_APPLY_AUTHORIZATION.md` v1.0 asks for the **narrowest
+authorization that makes applying S2 safe** in the **private development
+environment only** (**D-16**; Gate 4 is not involved). Decisions **Y-1 to Y-7**
+are undecided. What it establishes:
+
+* **Backup first** (**B-1**), size and SHA-256 recorded — and the operator told
+  **before** the step that `pg_restore` restores **no** privileges
+  (`--no-privileges` on both ends), so **AD-8 §8.3.1**'s three-step R-5 applies:
+  restore, re-apply the unchanged `db-roles.sql`, then **verify before any
+  restart**.
+* **The sharpest constraint, and it is new: M-3 is reversible only while no
+  real row exists.** Narrowing the CHECK back to `= 'synthetic'` **fails** if a
+  `'real'` row is present. None can exist today — the intake refuses a real
+  envelope by construction — so **rollback is clean exactly as long as S3 has
+  not landed**. That is a second, independent reason for the ordering, beyond
+  **A-M8-3**.
+* **Rollback R-1 to R-5 are operator steps, not a down-migration**: a
+  down-migration that can fail on data is worse than a documented procedure.
+  **Code and schema roll back together**, since M-8's reads name the views R-1
+  drops.
+* **Steps 4 and 5 are one operation.** Between the migration and the roles,
+  `cbdc_app` still holds `SELECT` on a table whose CHECK now admits `'real'` —
+  the window **A-M8-3** exists to close. Nothing may run the review queue in
+  between.
+* **125/125 with both reader URLs, or the services do not restart.** 48 checks
+  report **NOT RUN** without the URLs, and NOT RUN is a **failure**, so step 6
+  cannot pass by omission.
+* One documentation note: AD-8 §8.3.1's recorded **32** table grants is a
+  historical figure. S2 removes one table grant and adds one view grant, and
+  `information_schema.role_table_grants` counts views, so it is **expected
+  unchanged** — but `restore_privileges_check.py` compares against **its own
+  measured baseline**, so nothing breaks either way. **If it moves it is
+  recorded, not corrected silently.**
+
+### 7.5 S3 stays blocked
 
 **S2 is implemented and verified on a disposable database. It is NOT applied in
 its target environment**, so by **A-M8-3** and the owner's instruction, **no S3

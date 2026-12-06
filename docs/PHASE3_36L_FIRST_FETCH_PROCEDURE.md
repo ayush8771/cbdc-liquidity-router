@@ -1,6 +1,8 @@
 # The GOV.UK first fetch — an evidence-only procedure under F-2(c)
 
-**Status: `[PROCEDURE — NOT AUTHORIZED. No request has been made to
+**Status: `[FINAL for owner decision — NOT AUTHORIZED. v1.1 fixes the date, the
+byte ceiling and the restrictions, so the permission is a yes or no rather than
+a negotiation. No request has been made to
 `www.gov.uk` and none may be made on the strength of this document. It needs a
 separate named permission under Z-6.]` v1.0, 6 December 2026.** Branch
 `feature/phase3-target-b`. Prepared under **D-26**: **no independent human
@@ -71,16 +73,40 @@ linux — and **P-2 is met**: the confinement is demonstrated in both directions
 (**G-E8**), including that **direct outbound to `www.gov.uk` is impossible from
 the GOV.UK instance itself**, so the proxy is the only path.
 
-**What is missing is P-1 and two numbers the permission should name:**
+**What is missing is P-1 alone.** The three values it needed are now fixed
+below, so the permission is a yes or no.
 
-| # | To be named in the permission |
+### 4.1 The fixed terms (v1.1)
+
+| # | Term | Value, and why this value |
+|---|---|---|
+| **T-1** | **Date** | **The calendar day on which the owner grants the permission, UTC**, and that day only. A permission naming no day cannot be audited against "one request, one day"; one naming a **future** day is a standing licence. If the day passes ungranted, the permission **lapses** and is asked for again |
+| **T-2** | **Byte ceiling** | **1 MiB (1 048 576 bytes)**, hard. The size is undocumented (**V-10**); the repository data file shows **three or four divisions** with a few dozen events each, so the plausible response is **tens of kilobytes**, and 1 MiB is two orders of magnitude of headroom while still bounded. **A body that reaches the ceiling is recorded `truncated: true` and is NOT parsed, NOT treated as the schema and NOT treated as evidence** — a truncated prefix that happens to parse is the defect 3.7-L found in `EcbHttpsTransport._read`, and it must not be repeated |
+| **T-3** | **Request count** | **Exactly one transport call.** No retry, no backoff, no second attempt on any status. A failure is **recorded and the run ends**; a second attempt needs a second permission |
+| **T-4** | **Timeout** | **30 seconds**, connect and read. A timeout is a recorded fault, never a retry |
+
+### 4.2 The restrictions, as terms of the permission
+
+| # | Restriction |
 |---|---|
-| **1** | The **byte ceiling** for the bounded read (step 6). The response size is undocumented (**V-10**) |
-| **2** | The **date** of the one request, so "one request, one day" is auditable |
-| **3** | That the result is **recorded and not interpreted**, and that **no `observations`, `source_timestamp` or `source_timestamp_basis` field** is written (§3) |
+| **X-1** | **Inside `govuk_private` only**, through the CONNECT-only proxy of `infra/compose.govuk-egress.yaml`. **No host process, no `curl`, no browser.** That network has no gateway, so there is no second path to take by accident |
+| **X-2** | **`https://www.gov.uk/bank-holidays.json` exactly.** No other path, host, query or fragment |
+| **X-3** | **TLS verified** against the system trust store (**T-7**). Never disabled, never a custom CA |
+| **X-4** | **No redirect followed.** Nothing reads `Location`; a 3xx is a recorded status and the run ends |
+| **X-5** | **No credential**, and none exists (**V-6**) |
+| **X-6** | **The body is recorded verbatim with its SHA-256 and NOT interpreted.** No schema inference in code, no normalization, no envelope, no `payload_sha256`, no plausibility check, no store, no quarantine, no observation path, no display |
+| **X-7** | **The record omits `observations`, `source_timestamp` and `source_timestamp_basis`** (§3). With no adapter and no documented publication timestamp, writing any of them is the invented timestamp **F-2(c)** refuses |
+| **X-8** | **No knowledge write** on any path (**Gate 2 authorizes none**), and **no display** (**L-G1**, **D-1** unresolved, **L-G8** open) |
+| **X-9** | **The evidence file is the only output.** It is committed; no row reaches any database |
 
-**No fetch script exists for this source**, and writing one is part of the
-permission, not of this document.
+### 4.3 What still has to be written, and by whom
+
+**No fetch script exists for this source.** Writing one is **part of the
+permission**, not of this document: roughly forty lines — a `CONNECT`, a `GET`,
+a bounded read, a JSON dump of §3's fields. It may reuse
+`infra/ecb_fetch/ecb_https_transport.py` **only if** that reuse carries the
+`Content-Length` whole-response rejection 3.7-L added, since the short-body
+defect is exactly what **T-2** guards against.
 
 ## 5. What the fetch would resolve, and what it would not
 
