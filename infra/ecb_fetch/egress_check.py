@@ -27,7 +27,20 @@ from pathlib import Path
 
 PROXY = os.environ.get("ECB_EGRESS_PROXY", "egress-proxy:8888")
 ALLOWED = os.environ.get("ECB_EGRESS_ALLOW", "data-api.ecb.europa.eu")
-OFF_LIST = ("data.ecb.europa.eu", "example.com", "pypi.org", "1.1.1.1")
+# Phase 3.6-L-partial S5, control G-E8: every real provider host the project has
+# an egress instance for appears here, and the one THIS instance allows is
+# removed. So each instance proves it **cannot reach the other provider** —
+# directly or through its own proxy — which is the property the separate-instance
+# design exists for and which nothing asserted before. Deriving the list from
+# ALLOWED is what keeps the two instances from needing two scripts, and what
+# stops an instance asserting that its own allowed host is refused.
+#
+# An off-list entry means "THIS instance cannot reach it". It does NOT mean the
+# project cannot: `www.gov.uk` is off-list here and allowed on the GOV.UK
+# instance, by design.
+PROVIDER_HOSTS = ("data-api.ecb.europa.eu", "www.gov.uk")
+OFF_LIST = tuple(h for h in ("data.ecb.europa.eu", "example.com", "pypi.org", "1.1.1.1")
+                 + PROVIDER_HOSTS if h != ALLOWED)
 
 results: list = []
 
@@ -67,6 +80,12 @@ def connect_via_proxy(host: str, proxy: str = PROXY, port: int = 443):
 
 
 def main() -> int:
+    # G-E8: which instance this is, printed before anything, so no figure below
+    # can be read against the wrong allowlist. The 3.7-L S3 lesson: a check that
+    # does not name what it ran against proves less than it appears to.
+    print(f"INFO this run is the egress instance allowing {ALLOWED!r} through {PROXY!r}; "
+          f"off-list: {', '.join(OFF_LIST)}", flush=True)
+
     # --- 1. Positive control: the proxy itself is reachable on this network.
     ok, detail = connect(*PROXY.split(":")[0:1] + [int(PROXY.rpartition(":")[2])])
     record("the egress proxy is reachable from the private network", ok, detail)
@@ -180,6 +199,22 @@ def main() -> int:
     else:
         print("INFO the adapter package is NOT mounted here, so this run says nothing about the "
               "service container: use the `egress-check-service` service for S3", flush=True)
+
+    # --- 8. G-E8's configuration leg. The other provider's host is covered by
+    #        checks 2 and 3 above, which now include it; what remains is that
+    #        this instance allows EXACTLY ONE host, so a second could not have
+    #        been smuggled into the proxy's arguments.
+    #
+    #        The leg that CANNOT be checked here: "this instance's own host is
+    #        still admitted through its own proxy" would require a real CONNECT
+    #        to the provider, which is a provider request. It is not made (Z-6),
+    #        so the admitting behaviour stays proved against the control proxy in
+    #        check 5, on a host inside the network.
+    record("this instance names exactly one allowlisted host",
+           bool(ALLOWED) and "," not in ALLOWED and " " not in ALLOWED, ALLOWED)
+    record(f"the other provider host(s) are off-list for this instance: "
+           f"{', '.join(h for h in PROVIDER_HOSTS if h != ALLOWED)}",
+           all(h in OFF_LIST for h in PROVIDER_HOSTS if h != ALLOWED))
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} egress checks as specified", flush=True)

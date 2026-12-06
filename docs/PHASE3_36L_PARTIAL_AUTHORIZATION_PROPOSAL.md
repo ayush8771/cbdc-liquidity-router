@@ -1,7 +1,8 @@
 # Proposed bounded authorization — Phase 3.6-L-partial, S1 to S6
 
-**Status: `[FINAL AUTHORIZATION PROPOSAL — NOT GRANTED. Decisions Z-1 to Z-10
-are undecided and await the owner. v1.1 adds §2.1's start-now split, folds
+**Status: `[PARTLY GRANTED, 6 December 2026. Z-5, Z-6 and Z-1 are GRANTED;
+S1 and S5 are IMPLEMENTED; S4 is DEFERRED under F-2(c); Z-2, Z-3, Z-4, Z-7,
+Z-8, Z-9 and Z-10 remain undecided. 3.6-L-partial is NOT reached. v1.1 adds §2.1's start-now split, folds
 G-E8 into the specification, and makes M-6's live capture and M-8's atomicity
 preconditions rather than follow-ups. No code, migration, Compose file, flag,
 allowlist or test changed. No request has been made to `www.gov.uk`.]` v1.0,
@@ -139,15 +140,16 @@ and **D-20 is NOT satisfied**, the owner being the sole reviewer throughout.
 
 | Ref | Decision | Recommendation |
 |---|---|---|
-| **Z-1** | Approve **AD-10 §3.5.2** as an amendment, including **G-E8** and the re-run it forces | **APPROVE.** **S5 is blocked without it** |
+| **Z-1** | **[GRANTED, 6 December 2026]** Approve **AD-10 §3.5.2** as an amendment, including **G-E8** and the re-run it forces | **GRANTED.** §3.5.2 is written into `PHASE3_AD10_THREAT_MODEL.md` and **S5 is implemented**; the live evidence run needs Docker and has **not** been taken |
 | **Z-2** | Require **V-M6-1 to V-M6-4** — the shipped path's generated statement captured live and **asserted** — before **M-4** is applied, **M-6 staying PROVISIONAL until then** | **REQUIRE IT.** Docker was unavailable here, so this is the one step that turns inference into evidence. **No privilege is granted "just in case" while it is open** |
 | **Z-3** | Approve **M-8** — the two `quarantinedEvent` reads rewritten as **raw SQL against the views**, no Prisma `views` preview — with **A-M8-1 to A-M8-3**: one change, `verify-db-roles.mjs` green before restart, and **S2 verified live before any S3 code** | **APPROVE.** Without it the migration breaks the running queue, and without A-M8-3 the intake could open onto a half-built isolation |
 | **Z-4** | Approve the **S2 migration proposal v1.1** as the statement list (**M-1 to M-7**) | **APPROVE**, subject to **Z-2** |
-| **Z-5** | Grant **S1 to S6** on §1's five bounds, in §2's order, with **§2.1's split**: **S1 and S4 may start immediately**, the rest on their named prerequisites | **GRANT**, slice by slice, as 3.3-L and 3.4-L were |
-| **Z-6** | Is **S4's first real fetch** inside this authorization, or does it need a named, separate permission as 3.3-L's **G-9** did? | **A SEPARATE PERMISSION.** 3.3-L authorized **one** fetch explicitly, and that is the precedent worth keeping: a provider contact should be a thing the owner says yes to by name |
+| **Z-5** | **[GRANTED, 6 December 2026 — implementation authorized for S1, S4 and, under Z-1, S5]** Grant **S1 to S6** on §1's five bounds, in §2's order, with **§2.1's split**: **S1 and S4 may start immediately**, the rest on their named prerequisites | **GRANT**, slice by slice, as 3.3-L and 3.4-L were |
+| **Z-6** | **[GRANTED — a separate permission]** Is **S4's first real fetch** inside this authorization, or does it need a named, separate permission as 3.3-L's **G-9** did? | **A SEPARATE PERMISSION.** 3.3-L authorized **one** fetch explicitly, and that is the precedent worth keeping: a provider contact should be a thing the owner says yes to by name |
 | **Z-7** | Does the **observed review connection** need its own credential in `infra/env`? | **YES** (**S2-4**). No secret appears in any document |
 | **Z-8** | Is **C-12's backend integration suite** required with a live `DATABASE_URL`? | **YES.** The project's own pre-push rule exists because that suite is skipped without one and has caught regressions `npm test` could not |
 | **Z-9** | Does this slice run in **CI**? | **PARTLY, and say which.** The unit and privilege-shape tests yes; the egress check and the live end-to-end **no** — a developer-machine limitation, as 3.7-L's **L-13** records |
+| **F-2** | **[DECIDED, 6 December 2026 — option (c)]** A real source must declare `timestamp_basis: published`, and the provider documents none | **DEFER S4** until the actual response schema is verified. **No invented timestamp and no relaxed control.** So S4 now waits on **Z-6**'s named fetch permission, and **S4's order moves after S5** |
 | **Z-10** | Does reaching **S6** count as **3.6-L**? | **NO** (**D-11**). A distinct bounded exit; full 3.6-L includes the cited knowledge update, for which **no authorization exists** |
 
 **Nothing is authorized by this document.** No code, migration, Compose file,

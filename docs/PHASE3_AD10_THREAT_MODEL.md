@@ -170,6 +170,52 @@ the adapter package read-only, and touches no database, token or secret. The
 D-24 defaults are unchanged. **It is not a general egress policy for the
 project**, and **AD10-D1's B-4 network design stays open**.
 
+#### 3.5.2 Outbound egress for a second approved provider — SPECIFIED, 6 December 2026
+
+The owner's Gate 3 decision of 6 December 2026 approves `govuk.bank_holidays`
+(`https://www.gov.uk/bank-holidays.json`) and, by **D-7** and **Z-1**, a
+**second, separate** egress instance for it. **§3.5.1 is unchanged and its
+allowlist remains one host**, so its **22/22** and **23/23** records stay valid
+for the configuration they were taken on. This section specifies a parallel
+instance with **its own network, its own proxy process and its own one-host
+allowlist**. **No existing control is relaxed, and no service gains outbound
+reach that did not have it.**
+
+| # | Control | Where |
+|---|---|---|
+| **G-E1** | The fetcher network is declared **`internal: true`** — **no gateway**. Same control as **E-1**, a separate network | `infra/compose.govuk-egress.yaml`, network `govuk_private` |
+| **G-E2** | The only service on both networks is a **second instance of the existing `egress_proxy.py`**, `CONNECT` only, port **443** only, everything else `403` and logged. **No proxy code changed**: `--allow` is already `action="append"` (decision **A-3**: one copy of a security control, not two) | `infra/ecb_fetch/egress_proxy.py`, unmodified |
+| **G-E3** | The allowlist is **one host, `www.gov.uk`**. No other GOV.UK host and no other path. The **ECB instance's allowlist is untouched** | the second instance's `--allow`; the registry record's `egress_allowlist` |
+| **G-E4** | The proxy **tunnels bytes and cannot read them**; the client verifies the provider's certificate itself (**T-7**, outbound TLS verification mandatory, never disabled) | as **E-4** |
+| **G-E5** | **Redirects are never followed.** A 3xx reaches the adapter as a status and is refused `redirect_not_allowed`. A redirect off the allowlisted host is refused by **G-E1 and G-E2**, not by the client's goodwill | as **E-5** |
+| **G-E6** | **No proxy variable** in the fetcher's environment and **no credential**: the interface is keyless (**V-6**) | asserted by **G-E7** |
+| **G-E7** | **Live evidence**, in the shape of **E-7**: `infra/ecb_fetch/egress_check.py` — the **same script**, run inside `govuk_private` — the proxy reachable; **direct outbound impossible to off-list hosts and to the allowlisted host itself**; `CONNECT` refused for every off-list host; a plain `GET` refused; ports 80 and 22 refused; a control proxy with a neutral allowlist admitting what it names; no proxy variable; no credential | `infra/compose.govuk-egress.yaml`, service `egress-check` |
+| **G-E8** | **Cross-host confinement, asserted both ways.** The check derives its off-list from `PROVIDER_HOSTS` minus the host **this** instance allows, so the GOV.UK run asserts `data-api.ecb.europa.eu` is unreachable and the ECB run asserts the same of `www.gov.uk` — **the property the separate-instance design is for, and one nothing asserted before**. Each run **prints which instance it is** before any check, the 3.7-L S3 lesson | `infra/ecb_fetch/egress_check.py`, `PROVIDER_HOSTS` and `OFF_LIST` |
+
+**What G-E8 does NOT assert, stated so it is not read as more than it is.**
+*"This instance's own host is still admitted through its own proxy"* would need
+a real `CONNECT` to the provider, which **is** a provider request. **No request
+to `www.gov.uk` has been made or is permitted** (**Z-6**), so the admitting
+behaviour stays proved against the **control proxy with a neutral allowlist**
+on a host inside the network, exactly as §3.5.1 does. What is asserted instead
+is that the instance **names exactly one allowlisted host**, so a second could
+not have been smuggled into the proxy's arguments.
+
+**An off-list entry means "THIS instance cannot reach it", never "the project
+cannot reach it".** `www.gov.uk` is off-list on the ECB instance and allowed on
+the GOV.UK one, by design.
+
+**Scope limits, stated so they are not read as more than they are.** A
+**standalone** Compose file: it extends no existing stack, adds no service to
+one, publishes no port, mounts no project file but the scripts it runs, and
+touches no database, token or secret. **There is no fetch service on this
+stack at all** — the ECB file carries `ecb-fetch` for its one authorized
+request; this one carries nothing of the kind, because no request is permitted
+and **S4's adapter is not implemented** (deferred under **F-2(c)** until the
+response schema is verified). **So this stack can prove the confinement and
+cannot use it.** The **D-24 defaults are unchanged**. It is **not** a general
+egress policy, and **AD10-D1's B-4 network design stays open**.
+
 ### 3.6 Runtime acceptance probes and closure evidence
 
 A new inference-side probe, modelled on `infra/scripts/probe_ingestion_isolation.py` (stdin script, `PASS`/`FAIL` lines, missing variable is a FAIL):

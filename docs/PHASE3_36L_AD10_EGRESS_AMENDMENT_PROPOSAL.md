@@ -1,8 +1,8 @@
 # Proposed AD-10 §3.5.2 — a second egress instance for `govuk.bank_holidays`
 
-**Status: `[FINAL for owner decision. A-1, A-3 and A-4 ADOPTED as design
-decisions; A-2 VERIFIED and answered; G-E8 INCORPORATED into §3.5.2 as a
-control. The section 3.5.2 text is still UNAPPROVED as an AD-10 amendment,
+**Status: `[GRANTED, 6 December 2026 — Z-1. §3.5.2 including G-E8 is now part
+of `docs/PHASE3_AD10_THREAT_MODEL.md`, and S5 is IMPLEMENTED. A-1, A-3 and A-4
+ADOPTED; A-2 VERIFIED and answered. The section 3.5.2 text is still UNAPPROVED as an AD-10 amendment,
 and nothing is implemented.]` v1.1, 6 December 2026.** No code, Compose file,
 allowlist, flag or test changed. **No request has been made to `www.gov.uk`.** Branch `feature/phase3-target-b`. Prepared under **D-26**: **no
 independent human review exists, and D-20 is NOT satisfied.**
@@ -148,11 +148,18 @@ decide knowingly:
   instance it ran in — the 3.7-L S3 lesson, where a check that did not name its
   container proved less than it appeared to.
 
-## 7. Status
+## 7. Status — GRANTED and IMPLEMENTED
 
-**A-1, A-3 and A-4 are adopted as design decisions; A-2 is verified and
-answered.** **The §3.5.2 text is not yet an approved AD-10 amendment**, no file
-changed, no host was added to any allowlist, and no request is permitted. **S5 needs this amendment approved *and*
+**Z-1 was granted on 6 December 2026.** §3.5.2, **including G-E8**, is written
+into `docs/PHASE3_AD10_THREAT_MODEL.md` between §3.5.1 and §3.6, and **S5 is
+implemented**: `infra/compose.govuk-egress.yaml` plus the cross-host derivation
+in `infra/ecb_fetch/egress_check.py`. Evidence and limitations are in
+`docs/PHASE3_36L_PARTIAL_PROGRESS.md` §2.
+
+**What the grant did not do:** **no host was added to the ECB instance's
+allowlist** — the GOV.UK host is allowed on **its own** instance only — and
+**no request to `www.gov.uk` is permitted**: **Z-6** stands, and the GOV.UK
+stack carries **no fetch service at all**. **S5 needs this amendment approved *and*
 the 3.6-L-partial implementing authorization**; **Gates 1 and 4 stay CLOSED**,
 **Gate 2 authorizes no knowledge write** (its **O-2**), and **D-20 is NOT
 satisfied**.

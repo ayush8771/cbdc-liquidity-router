@@ -1,14 +1,17 @@
 # Phase 3.6-L-partial — progress: S1 IMPLEMENTED, S4 BLOCKED
 
-**Status: `[S1 implemented and verified. S4 NOT implemented — blocked by F-2,
-which needs an owner decision. S2, S3, S5 and S6 on hold. 3.6-L-partial is NOT
-reached: no exit has been granted.]` v1.0, 6 December 2026.** Branch
+**Status: `[S1 and S5 implemented and verified statically. S4 DEFERRED by the
+owner under F-2(c). S2, S3 and S6 on hold. 3.6-L-partial is NOT reached: no
+exit has been granted.]` v1.1, 6 December 2026.** Branch
 `feature/phase3-target-b`. Under **D-26**: **no independent human review
 exists, and D-20 is NOT satisfied.**
 
-**Owner grant of 6 December 2026:** **Z-5** (the bounded 3.6-L-partial scope)
-and **Z-6** (the first real fetch needs its own named permission), with
-implementation authorized for **S1 and S4 only**, S4 on local test data.
+**Owner grants of 6 December 2026:** **Z-5** (the bounded 3.6-L-partial scope),
+**Z-6** (the first real fetch needs its own named permission) and, later the
+same day, **Z-1** (AD-10 §3.5.2 including **G-E8**) with implementation
+authorized for **S5 and its isolated egress tests only**. The owner also
+**decided F-2 as option (c)**: **S4 is DEFERRED until the actual response
+schema is verified — no invented timestamp and no relaxed control.**
 
 **No request has been made to `www.gov.uk`, and none is possible from this
 work.** No migration, no allowlist change, no privilege, role, schema or
@@ -51,7 +54,42 @@ two that matter: **`ECB_FX_ADAPTER` does not admit the GOV.UK source**, and
   **`REAL_SOURCE_FLAGS` puts the right flag name in the message per source**, so
   the test passes **unchanged** and an operator is told which flag is off.
 
-## 2. S4 — NOT implemented. F-2 blocks it, and it needs an owner decision
+## 2. S5 — delivered (static evidence only)
+
+| # | Change | File |
+|---|---|---|
+| **1** | **AD-10 §3.5.2**, including **G-E8**, written between §3.5.1 and §3.6. **§3.5.1 is unmodified**, so its **22/22** and **23/23** records stay valid for the configuration they were taken on | `docs/PHASE3_AD10_THREAT_MODEL.md` |
+| **2** | A **standalone** second instance: `govuk_private` **`internal: true`** (no gateway), and the only service on both networks is the **unmodified** `ecb_fetch/egress_proxy.py` with **`--allow www.gov.uk`**, port 8888, CONNECT only (**A-3**: one copy of a security control, not two) | `infra/compose.govuk-egress.yaml` |
+| **3** | **G-E8**: the shared check derives its off-list from `PROVIDER_HOSTS` **minus the host this instance allows**, so the GOV.UK run asserts `data-api.ecb.europa.eu` is unreachable and the **ECB run now asserts the same of `www.gov.uk`** — the property nothing asserted before. Each run **prints which instance it is** before any check | `infra/ecb_fetch/egress_check.py` |
+| **4** | Two added assertions: the instance **names exactly one allowlisted host**, and **every other provider host is off-list** for it | same |
+
+**No fetch service exists on this stack**, deliberately. The ECB file carries
+`ecb-fetch` for its one authorized request; this one carries nothing of the
+kind, because **no request to `www.gov.uk` is permitted** (**Z-6**) and **S4 is
+deferred**. **The stack can prove the confinement and cannot use it.**
+
+### 2.1 The G-E8 leg that cannot be asserted, and why
+
+*"This instance's own host is still admitted through its own proxy"* would need
+a **real `CONNECT` to the provider**, which is a provider request. It is **not
+made**. So the admitting behaviour stays proved against the **control proxy
+with a neutral allowlist** on an in-network host, exactly as §3.5.1 does, and
+what is asserted instead is that the instance **names exactly one host**. This
+is stated rather than counted: **a check that cannot fail is not evidence**.
+
+### 2.2 What was NOT run — the live evidence is not taken
+
+**`docker compose -f infra/compose.govuk-egress.yaml run --rm egress-check`
+has never been run**, and neither has the ECB check's **re-run that G-E8
+forces** (counts would move **22 → 24** and **23 → 25** with the two added
+assertions). **Docker is not running on this machine**
+(`failed to connect to the docker API … dockerDesktopLinuxEngine`). So S5's
+evidence here is **static only**: `docker compose config` parses the file, and
+12 static tests hold the invariants. **The live run is an outstanding
+deliverable**, and until it is taken, **no confinement figure may be quoted for
+this instance**.
+
+## 3. S4 — DEFERRED by the owner under F-2(c)
 
 **F-2.** `adapters/registry.py` requires, for **every** real source:
 
@@ -69,8 +107,9 @@ file shows `title`, `date`, `notes` and nothing temporal about publication) and
 rule that closes the escape: a timestamp is *"**never** filled from a local
 clock"*.
 
-**So S4 cannot be written without one of three owner decisions**, and **none is
-mine to take**:
+**The owner decided option (c) on 6 December 2026: defer S4 until the actual
+response schema is verified, with no invented timestamp and no relaxed
+control.** The three options as put were:
 
 | Option | What it costs |
 |---|---|
@@ -78,10 +117,12 @@ mine to take**:
 | **(b)** Derive a published instant from the response | **Inventing a timestamp.** There is nothing to derive it from, and this is the option the project's own rules forbid |
 | **(c)** Defer S4 until the first fetch shows the real response (**D-9**) | **Costs nothing and resolves the unknown with evidence.** But it means **S4 waits on Z-6's named fetch permission and S5's egress**, inverting the order the authorization assumed |
 
-**Recommended: (c), with (a) prepared.** **D-9** already says the first fetch is
+**(c) is the decision.** **D-9** already says the first fetch is
 evidence-gathering; if the response carries a usable instant, (a) is
 unnecessary, and if it does not, (a) can be decided on a known fact instead of
-a guess.
+a guess. **Consequence for ordering: S4 now follows S5 and waits on Z-6's named
+fetch permission**, inverting the order §2 of the authorization assumed. **No
+3.3-L control was relaxed and no timestamp was invented.**
 
 **F-1, recorded and narrowed.** v1.0 of the authorization assumed the event
 model was the obstacle. It is not the **contract**:
@@ -98,17 +139,20 @@ numeric value. The record sets `0.2` with **empty `ranges`**, which is
 meaningless rather than wrong. Recorded as a limitation; **the required-field
 shape is FX-specific and changing it is not authorized**.
 
-## 3. Verification
+## 4. Verification
 
 | Suite | Result |
 |---|---|
 | `services/ingestion`, `python -m pytest -q` | **1706 passed** |
 | `services/ingestion/tests/test_govuk_registry.py` | **11 passed** |
+| `infra/scripts/tests/test_compose_govuk_egress.py` | **12 passed** — G-E8 both ways, no fetch service, no published port, no credential, one host, locked-down containers, disjoint networks |
+| `docker compose -f infra/compose.govuk-egress.yaml config` | **OK** (static render; the daemon is down, so nothing was started) |
+| `infra/scripts/tests` (whole suite) | see §4.1 |
 | Phase 1, `python -m pytest tests/` | **193 passed, 9 warnings** in 167.6 s — the known pandas `pct_change` warnings, unchanged |
 | `python infra/testing/a4_demo/run_demo.py` | **exit 0** |
 | `python infra/testing/a4_demo/run_fixture_demo.py` | **`RESULT: OK (0 failing)`**, breaker sequence `['closed','closed','closed','open','open','closed']` |
 
-### 3.1 What was and was not run
+### 4.1 What was and was not run
 
 Reported exactly: the ingestion suite is the one this change touches, and it
 passes in full. The Phase 1 suite, the backend suites, the `infra/scripts`
@@ -118,9 +162,9 @@ touched. **The backend integration suite needs a live `DATABASE_URL` and
 Docker, neither available on this machine**, so it is **not claimed as
 passing** (**Z-8**).
 
-## 4. Limitations
+## 5. Limitations
 
-* **L-1** **S4 is not implemented**, blocked by **F-2**. Decision needed.
+* **L-1** **S4 is not implemented** — deferred by the owner under **F-2(c)** until the response schema is verified.
 * **L-2** **`plausibility` is FX-shaped** for a record with no numeric value.
 * **L-3** **The response shape is unknown** (**V-10**). The record's divisions
   come from a repository data file no official page says the endpoint mirrors.
@@ -128,11 +172,11 @@ passing** (**Z-8**).
   adapter could not be wired here without S6's own authorization.
 * **L-5** **No display** — **D-1 unresolved**, **L-G1**, **L-G8**: the OGL
   attribution wording has never been retrieved by this project's tooling.
-* **L-6** **No egress exists** for this source: S5 is on hold behind **Z-1**.
+* **L-6** **S5's live evidence has NOT been taken** (§2.2) — Docker unavailable — and the **ECB re-run G-E8 forces is also outstanding**. The confinement is specified, implemented and statically tested, **not demonstrated**.
 * **L-7** **No request has been made** and none may be before **Z-6**.
 * **L-8** **D-20 NOT satisfied** — the owner is the sole reviewer.
 
-## 5. State
+## 6. State
 
 **Gates 1, 2 and 4 stay CLOSED**; **Gate 3 covers two sources and two event
 types**; **`ppoProjected` stays disabled**; **the D-24 defaults are unchanged** —

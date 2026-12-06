@@ -1,0 +1,104 @@
+# Phase 3.6-L-partial S5: network-level egress confinement for the GOV.UK bank
+# holidays adapter, and for nothing else. Owner decisions Z-1 (AD-10 §3.5.2,
+# including control G-E8) and Z-5 of 6 December 2026; AD-10 §3.5.2.
+#
+# A SECOND, SEPARATE instance, chosen over extending the ECB allowlist (owner
+# decision G-2), so §3.5.1's "one host on port 443" evidence stays literally
+# true and its 22/22 and 23/23 records stay valid for the configuration they
+# were taken on.
+#
+# It is a STANDALONE file, used on its own:
+#
+#   docker compose -f infra/compose.govuk-egress.yaml run --rm egress-check
+#
+# It does NOT extend infra/compose.yaml or infra/compose.ecb-egress.yaml, adds
+# no service to any existing stack, publishes no port to the host, mounts no
+# project file but the scripts it runs, and touches no database, token, secret
+# or environment file. The D-24 defaults are unchanged.
+#
+# THERE IS NO FETCH SERVICE HERE, deliberately. The ECB file carries `ecb-fetch`
+# for its one authorized request; this file carries nothing of the kind, because
+# **no request to www.gov.uk is permitted**: the first real fetch needs its own
+# named permission (Z-6), and S4's adapter is not implemented at all (deferred
+# under F-2(c) until the response schema is verified). So this stack can prove
+# the confinement and cannot use it.
+#
+# The two controls are §3.5.1's, with their own network and their own process:
+#
+#   1. `govuk_private` is `internal: true`, so it has NO GATEWAY. A direct
+#      outbound connection has nowhere to go and an external name does not
+#      resolve. That control survives a bug or a dependency.
+#   2. `egress-proxy` is the only service on both networks, and it accepts
+#      CONNECT only, to the one allowlisted host, on port 443 only. It is the
+#      UNMODIFIED ecb_fetch/egress_proxy.py (decision A-3): a second copy of a
+#      security control is a second thing to keep correct.
+
+name: cbdc-govuk-egress
+
+x-fetcher: &fetcher
+  image: python:3.10-alpine
+  working_dir: /work
+  networks: [govuk_private]
+  read_only: true
+  user: "65534:65534"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges=true]
+  environment:
+    # The same two variables the shared check reads. There is no credential of
+    # any kind: the interface is keyless (Gate 3 V-6).
+    ECB_EGRESS_PROXY: egress-proxy:8888
+    ECB_EGRESS_ALLOW: www.gov.uk
+    PYTHONDONTWRITEBYTECODE: "1"
+  volumes:
+    - type: bind
+      source: ./ecb_fetch
+      target: /work/ecb_fetch
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  # The only service with a route out. It is NOT a fetcher, and no fetcher
+  # exists on this network.
+  egress-proxy:
+    image: python:3.10-alpine
+    working_dir: /work
+    command: ["python", "-u", "ecb_fetch/egress_proxy.py", "--allow", "${GOVUK_EGRESS_ALLOW:-www.gov.uk}", "--port", "8888"]
+    networks: [govuk_private, govuk_egress]
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges=true]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - type: bind
+        source: ./ecb_fetch
+        target: /work/ecb_fetch
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket;socket.create_connection(('127.0.0.1',8888),2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+
+  # The evidence: what a fetcher on this network could and could not reach.
+  # The SAME script the ECB instance runs, which is what makes G-E8 symmetric:
+  # it derives its off-list from the allowed host, so this run asserts that
+  # `data-api.ecb.europa.eu` is unreachable here, and the ECB run asserts the
+  # same of `www.gov.uk`.
+  egress-check:
+    <<: *fetcher
+    command: ["python", "-u", "ecb_fetch/egress_check.py"]
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+
+networks:
+  # No gateway: the control that does not depend on any adapter.
+  govuk_private:
+    internal: true
+  # Only the proxy joins this one.
+  govuk_egress: {}
