@@ -943,6 +943,9 @@ AD-12 §6.2's `fx_rate` release stays **`[OPEN]`**, and the intake still admits
 | The 14 new S6 unit tests | included above |
 | `services/ingestion` | **1760 passed**, after the envelope change |
 | `tsc --noEmit` | clean |
+| `infra/scripts/tests` selected: compose, import boundaries, env examples, contracts | **292 passed, 0 failed** in 505 s |
+| `check_event_contracts.py` | **conforms** — envelope 4 valid + 19 invalid, ingestion-latest 8 + 17, stream-message 6 + 19, handoff-page 9 + 10 |
+| `check_import_boundaries.py` | **AD-6 B-3 import rules hold** |
 
 What the end-to-end run proves, in its own words: the real envelope is
 **admitted as `cbdc_app`** and stored **`provenanceClass real`** with its stored
