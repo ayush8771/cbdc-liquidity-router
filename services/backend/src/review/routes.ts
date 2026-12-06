@@ -88,12 +88,19 @@ function securityLogUnavailable(deps: Deps, req: Parameters<RequestHandler>[0], 
 interface Options {
   readonly store: ReviewStore;
   readonly securityLog?: SecurityLog;
+  /**
+   * Phase 3.6-L-partial S3. Absent or false is synthetic-only, which is the
+   * D-24 state and the behaviour before S3.
+   */
+  readonly allowRealSource?: boolean;
 }
 
 interface Deps {
   readonly store: ReviewStore;
   /** Always wrapped: a logging fault must not turn a 403 into a 500 (D-27 C4). */
   readonly securityLog: SecurityLog;
+  /** S3: fail closed -- only an explicit `true` admits the one real source. */
+  readonly allowRealSource: boolean;
 }
 
 /**
@@ -103,7 +110,11 @@ interface Deps {
  * authorization must still fail CLOSED on top of it.
  */
 export function reviewDeps(options: Options): Deps {
-  return { store: options.store, securityLog: neverThrows(options.securityLog) };
+  return {
+    store: options.store,
+    securityLog: neverThrows(options.securityLog),
+    allowRealSource: options.allowRealSource === true,
+  };
 }
 
 /** Step 5 for the two reviewer routes, with the refusal logged (AD-10 S-11). */
@@ -153,7 +164,11 @@ export function quarantineIntake(deps: Deps): RequestHandler {
       return;
     }
 
-    const parsed = validateIntake(req.body);
+    // Phase 3.6-L-partial S3: the flag is read ONCE, at start-up, and passed
+    // in. The validator never consults the environment, so a test cannot be
+    // green against a different configuration than the one that ships, and the
+    // default -- `deps.allowRealSource` absent -- is synthetic-only.
+    const parsed = validateIntake(req.body, { allowRealSource: deps.allowRealSource === true });
     if (!parsed.ok) {
       next(new ApiError(422, "VALIDATION_ERROR", "Request failed validation.", { errors: parsed.errors }));
       return;

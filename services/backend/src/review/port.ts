@@ -43,6 +43,14 @@ export interface QuarantineItem {
   readonly payloadHash: string;
   readonly sourceTimestamp: Date | null;
   readonly envelope: unknown;
+  /**
+   * Phase 3.6-L-partial S3. AD-4 §3.2's class, decided by `validateIntake`
+   * from the envelope's own markers and the caller's flag -- never taken from
+   * the submitter's word alone. `real` is possible only for the one Gate
+   * 3-approved source, and a real row is readable by
+   * `cbdc_review_reader_observed` alone (AD11-D5, S2).
+   */
+  readonly provenanceClass: "synthetic" | "real";
   /** The authenticated intake submitter. Never a reviewer (D-2). */
   readonly submittedBy: string;
 }

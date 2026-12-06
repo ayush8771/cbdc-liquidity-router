@@ -159,8 +159,14 @@ export function createPrismaReviewStore(
           payloadHash: item.payloadHash,
           sourceTimestamp: item.sourceTimestamp,
           envelope: item.envelope as object,
-          // provenanceClass is the column default, fixed 'synthetic' by a CHECK
-          // constraint: the server sets it, never the submitter.
+          // Phase 3.6-L-partial S3: written explicitly rather than left to the
+          // column default, because the default is 'synthetic' and a real item
+          // must be stored as 'real' or it would land in the family cbdc_app
+          // can read. The value comes from `validateIntake`, which sets it
+          // only when every REAL_SOURCE literal matched and the caller enabled
+          // the real source; the CHECK constraint still bounds it to
+          // ('synthetic','real').
+          provenanceClass: item.provenanceClass,
           submittedBy: item.submittedBy,
         },
         skipDuplicates: true,

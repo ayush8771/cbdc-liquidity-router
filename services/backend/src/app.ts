@@ -94,6 +94,12 @@ export interface AppOptions {
    */
   review?: ReviewStore;
   /**
+   * Phase 3.6-L-partial S3: admit the ONE Gate 3-approved real source on the
+   * review intake. Absent or false is synthetic-only, which is the D-24
+   * default; the server passes `true` only for REVIEW_REAL_INTAKE=on.
+   */
+  reviewRealIntake?: boolean;
+  /**
    * Phase 3.2 cookie sessions (contract v0.5). Without it the app keeps the
    * v0.4 development bearer check, unchanged, on every protected route.
    */
@@ -321,7 +327,11 @@ export function createApp(options: AppOptions = {}): Express {
       : (_req, _res, next) => next();
     // reviewDeps wraps the security log, so a logging fault cannot turn one of
     // these 403s into a 500 (D-27 C4; AD-11 Part A §3).
-    const deps = reviewDeps({ store: options.review, securityLog: options.securityLog });
+    const deps = reviewDeps({
+      store: options.review,
+      securityLog: options.securityLog,
+      allowRealSource: options.reviewRealIntake === true,
+    });
     // Intake refuses the reviewer role, which is how D-2's reviewer-is-never-
     // the-submitter rule is enforced: structurally, with no waiver path.
     app.post(

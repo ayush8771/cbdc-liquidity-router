@@ -440,13 +440,84 @@ which a reboot can clear — **they must be moved somewhere durable before this
 target is relied on**, and must stay out of git. Full record:
 `docs/PHASE3_36L_S2_APPLY_EVIDENCE.md`.
 
-### 7.6 S3 stays blocked
+### 7.6 Credentials secured, and a live M-8 smoke test
 
-**S2 is now applied and verified on `cbdc-36l-private-dev` (§7.5).** By
-**Y-7** and the owner's instruction, **S3 needs its own authorization** and
-**no S3 code may land** until it is granted: Y-1 authorized a database change,
-while S3 opens a trust boundary. The intake still refuses a real envelope by
-construction.
+**Credentials moved out of the scratchpad** (closing §7.5's limitation) to
+`%LOCALAPPDATA%\cbdc-36l-private-dev\secrets`, one file per role, with
+**inheritance removed and the ACL granting this user alone** — verified by
+`icacls`, which lists exactly one entry. A `README.txt` beside them names the
+container, image, volume, port, database and role for each file, **with no
+value in it**. **Nothing was printed, committed or rotated**: the files are the
+same bytes the database already uses, which matters because re-applying
+`db-roles.sql` with different ones would rotate every role password.
+
+**Live review-queue smoke test: `services/backend/scripts/smoke-m8-review-queue.mjs`,
+13/13, `RESULT: OK`.** It proves what the unit tests cannot — the M-8 read path
+on a database where `cbdc_app` holds **no `SELECT`** on the base table:
+
+* `quarantine()` inserts a synthetic item; a redelivery returns **`false`**, not
+  an exception.
+* `findItem()` and `queue()` read it back **through the synthetic view**, with
+  the envelope verbatim and the limit respected.
+* `cbdc_review_reader_observed` **reads the observed view** and finds it
+  **empty**, which is the true state before S3.
+* The boundary from **both** sides, all **42501**: `cbdc_app` cannot read the
+  observed family or the base table; the reader cannot read the synthetic
+  family or the base table.
+
+**It fabricates no real row.** A row labelled `real` in an append-only table
+cannot be taken back, so the observed family is asserted **readable and
+empty** rather than populated by a lie.
+
+### 7.7 S3 — IMPLEMENTED, off by default, fail-closed
+
+**Owner approval Y-7 and the S3 authorization of 6 December 2026.** The intake
+may admit **one** Gate 3-approved real source, and nothing else.
+
+| # | Change | File |
+|---|---|---|
+| **1** | **`REAL_SOURCE`** — five **exact literals**: `govuk.bank_holidays`, `scheduled`, the one URL, the Gate 3 ref, and `bank_holiday` **alone**. No pattern, no prefix, no list; a second real source needs its own Gate 3 decision and its own entry | `src/review/validate.ts` |
+| **2** | `validateIntake(body, options)` — a **real** branch taken only when the caller passes `allowRealSource === true` **and** the envelope says `real`. Every marker must equal its literal, the Gate 3 ref must be `active`, and `synthetic` must be `null` | same |
+| **3** | **`provenanceClass` is carried out of validation** and written explicitly by the store, instead of relying on the column default. A real item must be stored `real` or it would land in the family `cbdc_app` can read | `port.ts`, `store.ts` |
+| **4** | **`REVIEW_REAL_INTAKE`**, **off by default**, requiring `REVIEW_QUEUE=on`; an unrecognised value is a **start-up failure**, not a silent off | `config.ts`, `server.ts`, `app.ts`, `routes.ts` |
+| **5** | The stale *"Gate 3 is CLOSED"* message corrected: what makes a Gate 3 reference wrong on the synthetic branch is that a **synthetic event has no provider decision behind it**, not that the gate is closed | `validate.ts` |
+
+**Fail-closed, three ways, each asserted.** The flag is read **once at
+start-up** and passed in, so the validator never consults the environment; the
+check is **`=== true`**, so `1`, `"on"`, `"true"`, `{}` and `[]` all leave the
+path shut; and with the flag off the refusal **does not name the approved
+source id**, so the off-path cannot teach a caller how to become acceptable.
+
+**14 new tests** (`test/unit/reviewRealIntake.test.ts`): default-off refusals,
+the truthy-but-not-true set, a perfect real envelope accepted with
+`provenanceClass: "real"`, each marker broken in turn, `announcement` and
+**`fx_rate` refused for this source**, a real envelope still carrying a
+`synthetic` block refused, a synthetic envelope **unchanged** with the flag on,
+and four configuration tests.
+
+**What S3 does NOT do:** it **fetches nothing**, **displays nothing**,
+**releases nothing**, and **`REVIEW_REAL_INTAKE` is off**, so **no live
+real-data intake is enabled**. No real row exists in any database.
+
+### 7.8 S4 and S6 stay blocked
+
+**S2 is applied and verified on `cbdc-36l-private-dev` (§7.5), and S3 is
+implemented and off by default (§7.7). S4 and S6 are what remain, and each is
+blocked by something specific:**
+
+| Slice | Blocked by |
+|---|---|
+| **S4** the adapter | **F-2(c)**: deferred until the **actual response schema is verified**, which needs **Z-6's named fetch permission**. A real source must declare `timestamp_basis: published` and the provider documents none, so writing the adapter first would mean inventing a timestamp |
+| **The first fetch** | **Z-6** alone. Its preconditions are now met: Gate 3 approved, the record inert by default, **S5's egress demonstrated both ways**, and no display path exists. Terms **T-1 to T-4** and restrictions **X-1 to X-9** are fixed |
+| **S6** end to end | **S4**, and separately the **route-level wiring of the observed family** — the review routes still construct one store on `cbdc_app`, so a real item could be quarantined by S3 and **not listed**, because only `cbdc_review_reader_observed` may read it. That wiring is S6's, and it needs the reader's connection in `config.ts` |
+| **Any display** | **D-1**, **L-G1**, **L-G8** — not a sequencing matter, out of scope for this slice |
+| **The knowledge write** | No authorization exists; **Gate 2 authorizes none** (its **O-2**). **D-11**: this is why reaching S6 is not 3.6-L |
+
+**One consequence of S3 worth stating plainly**: with `REVIEW_REAL_INTAKE=on`
+a real item could be **stored** and then be **invisible to the queue**, because
+the reading half is S6's work. That is **fail-closed in the right direction** —
+nothing leaks — but it means **turning the flag on before S6 is pointless**,
+not merely premature.
 
 ## 8. State
 

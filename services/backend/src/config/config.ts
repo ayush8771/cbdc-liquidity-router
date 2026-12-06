@@ -96,6 +96,17 @@ export interface Config {
    */
   reviewQueue: boolean;
   /**
+   * Phase 3.6-L-partial S3: admit the ONE Gate 3-approved real source on the
+   * review intake. **OFF unless REVIEW_REVIEW_REAL_INTAKE=on**, which is the
+   * D-24 state, and it requires REVIEW_QUEUE=on, since an intake with no
+   * queue mounts no route. With it off, `validateIntake` is byte-for-byte the
+   * synthetic-only validator and a real envelope is refused 422.
+   *
+   * It does NOT fetch, display or release anything: it decides only whether a
+   * real envelope that matches every REAL_SOURCE literal may be QUARANTINED.
+   */
+  reviewRealIntake: boolean;
+  /**
    * Phase 3.4-L S1: admit the one Gate 3-approved real source on the durable
    * acceptance path. OFF unless OBSERVED_INGEST=on, which is the D-24 state.
    * It never reaches the in-memory display store, so no real value can be
@@ -347,6 +358,18 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     problems.push("REVIEW_QUEUE=on requires DATABASE_URL: a quarantined item and its review are stored");
   }
 
+  // Phase 3.6-L-partial S3. Off by default; an unrecognized value is a
+  // start-up failure rather than a silent off, so a typo cannot look like a
+  // deliberate choice either way.
+  const reviewRealIntakeRaw = read("REVIEW_REAL_INTAKE");
+  if (reviewRealIntakeRaw !== undefined && !["on", "off"].includes(reviewRealIntakeRaw)) {
+    problems.push('REVIEW_REAL_INTAKE must be "on" or "off"');
+  }
+  const reviewRealIntake = reviewRealIntakeRaw === "on";
+  if (reviewRealIntake && !reviewQueue) {
+    problems.push("REVIEW_REAL_INTAKE=on requires REVIEW_QUEUE=on: the intake route is not mounted without it");
+  }
+
   // Phase 3.7-S: the metrics surface, off by default. It needs nothing else:
   // no database, no feed and no stream, because it only reads counters that
   // already exist. With OBSERVATIONS_URL unset its gauges have no source and
@@ -458,6 +481,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
       observationsUrl === undefined ? undefined : { url: new URL(observationsUrl).origin, handoff, routeStatus },
     contextClaims,
     reviewQueue,
+    reviewRealIntake,
     observability: observabilityRaw === "on" ? { port: observabilityPort, token: observabilityToken } : undefined,
   });
 }

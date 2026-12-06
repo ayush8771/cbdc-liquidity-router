@@ -198,6 +198,9 @@ const server = createApp({
   routeStatusPort,
   contextClaims,
   review,
+  // S3: synthetic-only unless REVIEW_REAL_INTAKE=on (config refuses it
+  // without REVIEW_QUEUE=on, so this cannot be true with no route mounted).
+  reviewRealIntake: config.reviewRealIntake,
 }).listen(PORT, HOST);
 
 server.once("listening", () => {

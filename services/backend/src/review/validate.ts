@@ -9,9 +9,12 @@
 //     displayable VALUE, and whether a quarantined FX observation can ever be
 //     released is still [OPEN] in AD-12 §6.2 — admitting one here would decide
 //     that open question by accident;
-//   * anything not synthetic on all four AD-4 §3.2 markers. The table has no
-//     privilege-level provenance separation (AD11-D5 unimplemented; 3.4-S exit
-//     L-5), so real observed data must never be admitted on this path;
+//   * anything not synthetic on all four AD-4 §3.2 markers, UNLESS the caller
+//     passes Phase 3.6-L-partial S3's one approved real source, which is
+//     OFF BY DEFAULT and fails closed (see REAL_SOURCE below). Before S3 the
+//     table had no privilege-level provenance separation (3.4-S exit L-5); S2
+//     implemented AD11-D5 for "QuarantinedEvent", so a real row is now
+//     readable only by `cbdc_review_reader_observed`;
 //   * `validation.status: validated`. An item arrives for review BECAUSE it is
 //     quarantined; an already-validated announcement would skip review;
 //   * a `review` block. Review happens here, from an authenticated reviewer,
@@ -145,7 +148,41 @@ function checkPayload(eventType: ReviewableEventType, p: Obj, errors: string[]):
   return typeof p.country === "string" ? `bank_holiday.${p.country}` : undefined;
 }
 
-export function validateIntake(body: unknown): IntakeResult {
+/**
+ * Phase 3.6-L-partial S3: the ONE real source this path may admit, and every
+ * value it must present. Owner approvals Y-7 and the Gate 3 decision of
+ * 6 December 2026 (`docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md` v1.2, D-2).
+ *
+ * Every field is an exact literal, so a real envelope is admitted only if it
+ * matches **all** of them. There is no pattern, no prefix and no list: a
+ * second real source needs its own Gate 3 decision and its own entry here.
+ *
+ * `event_type` is `bank_holiday` ALONE. Gate 3 approves no other type for this
+ * source, and `fx_rate` stays refused for every source, because AD-12 §6.2
+ * leaves the release of a quarantined FX value `[OPEN]`.
+ */
+export const REAL_SOURCE = {
+  sourceId: "govuk.bank_holidays",
+  transport: "scheduled",
+  sourceUrl: "https://www.gov.uk/bank-holidays.json",
+  gate3Ref: "docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md",
+  eventType: "bank_holiday",
+} as const;
+
+/**
+ * Options for `validateIntake`. **The default is synthetic-only**, byte for
+ * byte the behaviour before S3: a caller that passes nothing — or that passes
+ * `allowRealSource: false` — admits no real envelope at all. That is the
+ * fail-closed direction, and it is why the flag is read once at start-up and
+ * passed in rather than consulted here.
+ */
+export interface IntakeOptions {
+  readonly allowRealSource?: boolean;
+}
+
+export function validateIntake(body: unknown, options: IntakeOptions = {}): IntakeResult {
+  // Fail closed: anything but an explicit `true` is synthetic-only.
+  const allowReal = options.allowRealSource === true;
   const errors: string[] = [];
   if (!isObject(body)) return { ok: false, errors: ["body: must be a JSON object"] };
   if (!hasExactKeys(body, ENVELOPE_KEYS)) {
@@ -165,29 +202,75 @@ export function validateIntake(body: unknown): IntakeResult {
     errors.push(`event_type: must be one of ${REVIEWABLE_EVENT_TYPES.join(", ")}`);
   }
 
-  // AD-4 §3.2's four synthetic markers, all of them, plus the empty Gate 3
-  // reference. This is the check that keeps real observed data off the path.
+  // The provenance branch. `real` is taken ONLY when S3 is enabled AND the
+  // envelope itself says `real`; every other value, and every real envelope
+  // with the flag off, goes down the synthetic branch and is refused there.
+  // So the default path is unchanged and a real envelope cannot slip through
+  // by omitting a field.
+  const wantsReal = body.provenance_class === "real";
+  const asReal = allowReal && wantsReal;
   const s = body.source;
   let sourceId: string | undefined;
+  let provenanceClass: "synthetic" | "real" = "synthetic";
+
   if (!isObject(s) || !hasExactKeys(s, ["source_id", "transport", "source_url", "gate3_decision_ref"])) {
     errors.push("source: must carry exactly source_id, transport, source_url and gate3_decision_ref");
+  } else if (asReal) {
+    // S3: every marker must equal the ONE approved source's literal. A
+    // mismatch on any of them is a refusal, never a coerced default.
+    provenanceClass = "real";
+    if (s.source_id !== REAL_SOURCE.sourceId) {
+      errors.push(`source.source_id: the only approved real source is "${REAL_SOURCE.sourceId}"`);
+    } else sourceId = s.source_id;
+    if (s.transport !== REAL_SOURCE.transport) {
+      errors.push(`source.transport: must be "${REAL_SOURCE.transport}" for the approved real source`);
+    }
+    if (s.source_url !== REAL_SOURCE.sourceUrl) {
+      errors.push(`source.source_url: must be exactly "${REAL_SOURCE.sourceUrl}"`);
+    }
+    if (!isObject(s.gate3_decision_ref)
+        || !hasExactKeys(s.gate3_decision_ref, ["ref", "status"])
+        || s.gate3_decision_ref.ref !== REAL_SOURCE.gate3Ref
+        || s.gate3_decision_ref.status !== "active") {
+      errors.push("source.gate3_decision_ref: must name the active Gate 3 decision for this source");
+    }
+    // Gate 3 approves one event type for this source, and only this type.
+    if (body.event_type !== REAL_SOURCE.eventType) {
+      errors.push(`event_type: the approved real source may emit "${REAL_SOURCE.eventType}" only`);
+    }
   } else {
     if (typeof s.source_id !== "string" || !SYNTHETIC_SOURCE_ID.test(s.source_id) || s.source_id.length > 100) {
       errors.push('source.source_id: must be synthetic, beginning "synthetic."');
     } else sourceId = s.source_id;
     if (s.transport !== "synthetic") errors.push('source.transport: must be "synthetic"');
     if (s.source_url !== null) errors.push("source.source_url: must be null on a synthetic event");
-    if (s.gate3_decision_ref !== null) errors.push("source.gate3_decision_ref: must be null; Gate 3 is CLOSED");
+    if (s.gate3_decision_ref !== null) {
+      // Phase 3.6-L-partial S3 corrects this message. Gate 3 is APPROVED for
+      // two sources; what makes a Gate 3 reference wrong HERE is that this
+      // envelope is being validated as synthetic, and a synthetic event has no
+      // provider decision behind it (AD-4 §3.2).
+      errors.push("source.gate3_decision_ref: must be null on a synthetic event");
+    }
   }
-  if (body.provenance_class !== "synthetic") errors.push('provenance_class: must be "synthetic"');
-  if (!isObject(body.synthetic) || !hasExactKeys(body.synthetic, ["generator_version", "seed", "case_id"])) {
-    errors.push("synthetic: the block is required and carries generator_version, seed and case_id");
+
+  if (asReal) {
+    // AD-4 §3.2: the synthetic block belongs to synthetic events alone.
+    if (body.synthetic !== null) errors.push("synthetic: must be null on a real event");
   } else {
-    const y = body.synthetic;
-    if (!text(y.generator_version, MAX_TEXT)) errors.push("synthetic.generator_version: printable ASCII, 1 to 200");
-    if (!text(y.case_id, MAX_TEXT)) errors.push("synthetic.case_id: printable ASCII, 1 to 200");
-    if (typeof y.seed !== "number" || !Number.isInteger(y.seed) || y.seed < 0 || y.seed > MAX_SAFE) {
-      errors.push("synthetic.seed: an integer in [0, 2^53 - 1]");
+    if (body.provenance_class !== "synthetic") {
+      errors.push(allowReal
+        ? 'provenance_class: must be "synthetic" or "real"'
+        : 'provenance_class: must be "synthetic"');
+    }
+    if (!isObject(body.synthetic) || !hasExactKeys(body.synthetic, ["generator_version", "seed", "case_id"])) {
+      errors.push("synthetic: the block is required and carries generator_version, seed and case_id");
+    } else {
+      const y = body.synthetic;
+      if (!text(y.generator_version, MAX_TEXT)) errors.push("synthetic.generator_version: printable ASCII, 1 to 200");
+      if (!text(y.case_id, MAX_TEXT)) errors.push("synthetic.case_id: printable ASCII, 1 to 200");
+      if (typeof y.seed !== "number" || !Number.isInteger(y.seed) || y.seed < 0 || y.seed > MAX_SAFE) {
+        errors.push("synthetic.seed: an integer in [0, 2^53 - 1]");
+      }
     }
   }
 
@@ -293,6 +376,10 @@ export function validateIntake(body: unknown): IntakeResult {
       payloadHash: payloadHash!,
       sourceTimestamp,
       envelope: body,
+      // S3: carried from the branch above, never from the submitter's word
+      // alone -- `real` is reachable only when every REAL_SOURCE literal
+      // matched AND the caller enabled it.
+      provenanceClass,
     },
   };
 }
