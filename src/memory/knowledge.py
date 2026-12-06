@@ -14,6 +14,13 @@ Fact fields:
     provenance_tag  one of PROVENANCE_TAGS
     verified        bool - true only when `source` is a checked real-world source
     source          non-empty citation / origin description
+    source_checked_on     "YYYY-MM-DD" or null - when a person last read the cited document
+    review_interval_days  int > 0 or null - how long that reading stays trusted (freshness policy)
+
+`source_checked_on` and `review_interval_days` are the freshness policy. They are
+OPTIONAL so no existing fact changes meaning; a fact without them is reported by
+scripts/check_knowledge_freshness.py as having no policy, which is a finding and
+not a pass. Nothing here affects feasibility: see RULE_TYPES below and P5.
 """
 from __future__ import annotations
 
@@ -54,6 +61,15 @@ class Fact:
     verified: bool
     source: str
     notes: str = ""
+    source_checked_on: Optional[pd.Timestamp] = None
+    review_interval_days: Optional[int] = None
+
+    def stale_on(self, today) -> Optional[bool]:
+        """True if the cited reading is past its review interval, None if there is
+        no policy to judge it by. Never raises: a missing policy is not a pass."""
+        if self.source_checked_on is None or self.review_interval_days is None:
+            return None
+        return pd.Timestamp(today) > self.source_checked_on + pd.Timedelta(days=self.review_interval_days)
 
     @property
     def is_global(self) -> bool:
@@ -88,6 +104,8 @@ class Fact:
             "effective_to": None if self.effective_to is None else self.effective_to.strftime("%Y-%m-%d"),
             "provenance_tag": self.provenance_tag, "verified": self.verified, "source": self.source,
             "notes": self.notes,
+            "source_checked_on": None if self.source_checked_on is None else self.source_checked_on.strftime("%Y-%m-%d"),
+            "review_interval_days": self.review_interval_days,
         }
 
 
@@ -147,9 +165,14 @@ def parse_fact(raw: dict) -> Fact:
     source = raw.get("source")
     if not isinstance(source, str) or not source.strip():
         raise KnowledgeValidationError(f"{fact_id}: source must be a non-empty string")
+    checked_on = _parse_date(raw.get("source_checked_on"), fact_id, "source_checked_on")
+    interval = raw.get("review_interval_days")
+    if interval is not None and (isinstance(interval, bool) or not isinstance(interval, int) or interval <= 0):
+        raise KnowledgeValidationError(f"{fact_id}: review_interval_days must be a positive integer or null")
     return Fact(fact_id=fact_id, rule_type=rule_type, value=value, sender=scope["sender"], receiver=scope["receiver"],
                 effective_from=eff_from, effective_to=eff_to, provenance_tag=tag, verified=verified,
-                source=source, notes=str(raw.get("notes", "")))
+                source=source, notes=str(raw.get("notes", "")),
+                source_checked_on=checked_on, review_interval_days=interval)
 
 
 def build_knowledge_base(payload: dict, source_path=None, sha256=None) -> KnowledgeBase:
