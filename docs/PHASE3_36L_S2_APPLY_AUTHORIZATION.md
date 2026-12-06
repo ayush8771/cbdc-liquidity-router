@@ -1,9 +1,17 @@
 # Proposed minimum authorization — applying S2 to the target environment
 
-**Status: `[GRANTED (Y-1 to Y-7, 6 December 2026) but NOT EXECUTED — STOPPED
-AT STEP 0 because the target database is UNCERTAIN, which the grant's own
-stop condition requires. Nothing has been applied to any database.]` v1.1,
-6 December 2026.**
+**Status: `[GRANTED (Y-1 to Y-7) and EXECUTED on a NEW isolated target,
+6 December 2026: 125/125 live. The original stop at step 0 stands as the record
+of why `cbdc-router` was not used.]` v1.2, 6 December 2026.**
+
+> **Executed, 6 December 2026.** After the stop below, the owner instructed
+> that **`cbdc-router` be left entirely alone** and authorized a **new,
+> isolated, persistent** target, `cbdc-36l-private-dev`. S2 was applied there
+> and verified **125/125**. The evidence, including the backup's size and
+> SHA-256, the pre-S2 **107/107** pre-check and the non-destructive R-2
+> rehearsal, is `docs/PHASE3_36L_S2_APPLY_EVIDENCE.md`. **`cbdc-router` was
+> not touched.** **S3 remains blocked and needs its own authorization
+> (Y-7).**
 
 > **Stop record, 6 December 2026.** The owner approved **Y-1 to Y-7** with all
 > documented safeguards and instructed: *"If the target database is uncertain

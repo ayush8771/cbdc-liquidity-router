@@ -407,11 +407,46 @@ are undecided. What it establishes:
   measured baseline**, so nothing breaks either way. **If it moves it is
   recorded, not corrected silently.**
 
-### 7.5 S3 stays blocked
+### 7.5 S2 APPLIED to a new isolated target — 125/125 live
 
-**S2 is implemented and verified on a disposable database. It is NOT applied in
-its target environment**, so by **A-M8-3** and the owner's instruction, **no S3
-code may land.** The intake still refuses a real envelope by construction.
+**Owner grants Y-1 to Y-7, 6 December 2026, with `cbdc-router` left entirely
+alone.** A new persistent target, **`cbdc-36l-private-dev-postgres`**
+(`postgres:18.6-bookworm`, volume `cbdc-36l-private-dev_pgdata`, bound
+**`127.0.0.1:55435` only**), was brought to the **pre-S2** state first — nine
+migrations and the pre-S2 privilege set from `a500182^` — so the apply
+exercised the **real upgrade path**, not a fresh-database rehearsal.
+
+| Step | Result |
+|---|---|
+| Pre-check, pre-S2 `verify-db-roles.mjs` (**Y-3**) | **107/107, `RESULT: OK`** |
+| Backup (**Y-2**), R-5's own `pg_dump` command | **42 084 bytes**, SHA-256 `906998690366…090fd` |
+| Migration + roles as **one operation** (**Y-4**) | applied; **35 role statements**; **no application service existed at any point**, so nothing ran the review queue in between |
+| **Live privilege verification, both reader URLs** | **125/125, `RESULT: OK`**, 20 `R-Q` lines |
+| Backend suite against this target (**Z-8**) | **2406 unit + 115 integration, 0 fail, 0 skipped** |
+
+**One prediction confirmed:** `cbdc_app` holds **32** table grants after S2 —
+unchanged, because one table grant went out and one view grant came in, and
+`information_schema.role_table_grants` counts views. **AD-8 §8.3.1's recorded
+figure still holds and needs no correction.**
+
+**Rollback was rehearsed non-destructively**: narrowing the CHECK back to
+`= 'synthetic'` **succeeds today**, inside a transaction that was rolled back,
+so **M-3 stays reversible until S3 lands**.
+
+**Two limitations worth carrying forward:** no application service has ever run
+against this target, so the **M-8 read path is proven by tests, not by a
+running service**; and the **credentials live in the session scratchpad**,
+which a reboot can clear — **they must be moved somewhere durable before this
+target is relied on**, and must stay out of git. Full record:
+`docs/PHASE3_36L_S2_APPLY_EVIDENCE.md`.
+
+### 7.6 S3 stays blocked
+
+**S2 is now applied and verified on `cbdc-36l-private-dev` (§7.5).** By
+**Y-7** and the owner's instruction, **S3 needs its own authorization** and
+**no S3 code may land** until it is granted: Y-1 authorized a database change,
+while S3 opens a trust boundary. The intake still refuses a real envelope by
+construction.
 
 ## 8. State
 
