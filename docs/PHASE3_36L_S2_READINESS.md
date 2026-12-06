@@ -111,10 +111,26 @@ need"*, the table has exactly one unique index
 table holds `ON CONFLICT DO NOTHING` as a standalone literal. **Four
 convergent readings are still not the generated statement.**
 
-**Not available on the machine this was prepared on:** Docker is down
-(`failed to connect to the docker API … dockerDesktopLinuxEngine`), so **this
-harness has not been run and no privilege is granted "just in case" while it is
-open.**
+**Not run, and what it needs (re-checked 6 December 2026).** Docker is down —
+`docker compose version` answers **v5.7.1**, but `docker info` fails with
+`failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine`
+and no Docker Desktop process is present. **A native PostgreSQL 18 IS running**
+on `127.0.0.1:5432` (`postgresql-x64-18`, `Status: Running`), so a **disposable
+local database would be enough** — Docker is not actually required for **V-M6**.
+
+**What is missing is a connection string, not a server.** No credential for
+that instance exists in the repository, and **guessing one is credential
+guessing, so it was not attempted**. The harness needs the owner to supply a
+superuser or `CREATEDB` URL, e.g.
+
+```powershell
+$env:V_M6_ADMIN_URL = "postgresql://USER:PW@127.0.0.1:5432/postgres"
+```
+
+from which the harness **creates a throwaway database, applies the migrations,
+captures the statement, and drops the database**. It touches no project
+database and applies **no** migration to one. **Until then M-6 stays
+PROVISIONAL and no privilege is granted "just in case".**
 
 ## 4. M-8 — the three call sites, and atomicity
 
@@ -161,7 +177,20 @@ SQL with a precedent in this repository.
 | **E-6** | `verify-db-roles.mjs` green, with the review reader's checks **run, not NOT RUN** |
 | **E-7** | §3's statement assertion, captured and recorded |
 
-## 6. What this does not change, and what is still missing
+## 6. Z-3, Z-4 and Z-7 — readiness verdict on the evidence
+
+| Decision | Ready to grant? | What the evidence says |
+|---|---|---|
+| **Z-3** (M-8 + **A-M8-1/2/3**) | **READY.** The three call sites are **read off the shipped code**, not inferred: `store.ts:140` and `:150` break on M-4, `:116` and `:139` do not. The rewrite has a precedent in the repository (`replayStore.ts:25-26`) and needs **no new privilege** | Nothing outstanding. Granting it unblocks writing the code, not applying anything |
+| **Z-4** (**M-1 to M-7**) | **READY AS A STATEMENT LIST, with M-6 PROVISIONAL.** Every statement is written out in §1, the partition predicate mirrors 3.3-L's, and the four `REVOKE ALL` lines the new role must join are named | **M-4 may not be applied until §3's capture passes.** Granting Z-4 does not apply anything, so the dependency is on **application**, not on the grant |
+| **Z-7** (the credential) | **READY.** The three touch points are located exactly (§2), and the **`NOT RUN`** behaviour already exists in `verify-db-roles.mjs`, so a missing URL cannot read as a pass | Needs a **password file** the owner creates. **No secret appears in any document** |
+
+**So all three are grantable now**, and the only thing that cannot be brought
+forward by a decision is **§3's capture**, which needs a connection string.
+**The order is unchanged: capture, then one change containing the migration and
+M-8, then roles, then `verify-db-roles.mjs` green, then evidence, then S3.**
+
+## 7. What this does not change, and what is still missing
 
 * **No decision is taken here.** **Z-3**, **Z-4** and **Z-7** are undecided, and
   **S2 is not started**.

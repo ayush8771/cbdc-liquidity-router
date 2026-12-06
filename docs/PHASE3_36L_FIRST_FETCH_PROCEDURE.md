@@ -1,0 +1,96 @@
+# The GOV.UK first fetch — an evidence-only procedure under F-2(c)
+
+**Status: `[PROCEDURE — NOT AUTHORIZED. No request has been made to
+`www.gov.uk` and none may be made on the strength of this document. It needs a
+separate named permission under Z-6.]` v1.0, 6 December 2026.** Branch
+`feature/phase3-target-b`. Prepared under **D-26**: **no independent human
+review exists, and D-20 is NOT satisfied.**
+
+**Why this document exists.** The owner decided **F-2 as option (c)**: S4 is
+deferred until the **actual response schema is verified**. That inverts the
+assumed order — **the fetch now comes before the adapter**, so there is no
+adapter to validate, normalize or classify what comes back. The fetch is
+therefore **evidence-gathering and nothing else** (**D-9**), and it needs a
+procedure that is safe **without** an adapter standing behind it.
+
+Precedent: 3.3-L's **G-9**, the single authorized ECB fetch, whose record is
+`infra/ecb_fetch/evidence/ecb_single_fetch_20261205T105430Z.json`. **This
+mirrors it, minus the adapter.**
+
+## 1. Preconditions — every one of them, before any request
+
+| # | Precondition | State today |
+|---|---|---|
+| **P-1** | **A separate named permission** from the owner, naming the host, the path, the date and the one request (**Z-6**) | **ABSENT** |
+| **P-2** | **S5's live egress evidence taken and recorded** — the GOV.UK `egress-check` green inside `govuk_private`, and the ECB re-run **G-E8** forces | **NOT TAKEN**: Docker is down (§4) |
+| **P-3** | Gate 3 approved for this source | **MET** — the pack v1.2, **D-2** |
+| **P-4** | The registry record present and **inert by default** | **MET** — S1 |
+| **P-5** | **No display path exists for the result** | **MET by L-G1**, and **D-1 unresolved** keeps it so |
+| **P-6** | **No store, no quarantine, no observation path** receives the result | **MET**: S2 and S3 are not started, and the intake refuses a real envelope by construction |
+
+**P-1 and P-2 are the two that are missing, and neither may be waived.**
+Fetching before P-2 means fetching with the confinement **unproven**, which is
+the one thing the separate-instance design was built to avoid.
+
+## 2. The procedure
+
+**One request. One day. One host. One path.**
+
+| # | Step |
+|---|---|
+| **1** | Run **only** inside the `govuk_private` network of `infra/compose.govuk-egress.yaml`, through the CONNECT-only proxy. **No host process, no `curl`, no browser.** The network has **no gateway**, so there is no second path to take by accident |
+| **2** | `GET https://www.gov.uk/bank-holidays.json`, **exactly that URL**. No other path, no query, no fragment |
+| **3** | **No credential**, and none exists: the interface is keyless (**V-6**) |
+| **4** | **Verify TLS** against the system trust store (**T-7**), never disabled |
+| **5** | **Follow no redirect.** A 3xx is recorded as a status and the run stops. Nothing reads `Location` |
+| **6** | **Bound the read.** A fixed byte ceiling, and a body that exceeds it is recorded as **truncated** and **not parsed**. The size is unknown ahead of time (**V-10**), so the ceiling is a decision the permission should name |
+| **7** | **Write the body to the evidence file verbatim, with its SHA-256**, and **do not interpret it**. No schema inference in code, no normalization, no envelope, no hash of a payload that has no agreed shape |
+| **8** | **Stop.** One request, recorded; the process exits |
+
+## 3. What the record must contain
+
+In the shape of the ECB evidence file, which is the template:
+
+`source_id`, `host`, `path`, `run_at`, `via_proxy: true`,
+`response_status`, `response_content_type`, `response_body_bytes`,
+`response_body_sha256`, `response_truncated`, `transport_calls`,
+`requests_today`, `credential: "none: keyless (Gate 3 V-6)"`, `fault`,
+the **grant reference**, and the **verbatim body**.
+
+**Three fields the ECB record has that this one must NOT have:**
+`observations`, `source_timestamp` and `source_timestamp_basis`. **There is no
+adapter, no agreed shape and no documented publication timestamp
+(V-10, V-11)** — writing any of the three would be the invented timestamp
+**F-2(c) exists to refuse**.
+
+## 4. What is impossible today
+
+**Docker is not running on this machine** — `docker compose version` answers
+**v5.7.1** but `docker info` fails with
+`failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine`,
+and no **Docker Desktop** process is present. So **P-2 cannot be satisfied**,
+and therefore **this procedure cannot be executed at all**, with or without a
+permission.
+
+## 5. What the fetch would resolve, and what it would not
+
+**Resolves:** the response's actual shape — field names, nesting, the division
+keys, the date format, and **whether anything in it can serve as a published
+timestamp**. That last one is the question **F-2** turns on, and it decides
+whether **option (a)** (a narrowly scoped control change) is needed at all.
+
+**Does not resolve:** **D-1**, the OGL v3.0 attribution wording (**L-G8** —
+seven failed routes, latest HTTP 403), so **display stays blocked by L-G1**
+whatever the body contains. Nor the **rate limit, support status, versioning,
+caching or publication horizon**, none of which is documented (**V-7 to V-9**,
+**V-11**) and none of which one response reveals.
+
+## 6. What this document does not do
+
+**It authorizes nothing.** No request has been made to `www.gov.uk`. **No code
+is written** — no fetch script exists for this source, and writing one is part
+of the permission, not of this document. **No allowlist changed**, **no
+migration**, **no S3**, **no knowledge write** (**Gate 2 is APPROVED and
+authorizes none** — its **O-2**), **no PR, no merge, no deployment**. **Gates 1
+and 4 stay CLOSED**, Gate 3 covers two sources and two event types, and **D-20
+is NOT satisfied**.
