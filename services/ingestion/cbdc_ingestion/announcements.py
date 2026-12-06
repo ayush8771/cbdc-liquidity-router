@@ -6,7 +6,8 @@ to end on synthetic items, with no automatic write". The review flow needs items
 to review, and scope §6 permits exactly one source for them before the gates:
 **the quarantine store and review queue with synthetic announcements**. An
 announcement from a real provider needs **Gate 3**, and a write to the knowledge
-layer needs **Gate 2**; both are CLOSED, and nothing here approaches either.
+layer needs an authorization **Gate 2** does not give: Gate 2 is APPROVED and
+authorizes NO knowledge write (its O-2). Nothing here approaches either.
 
 **This module is not part of the service.** `service.py`, `http_api.py`, the
 D-24 generator and `GET /v1/latest` are untouched, so the service default is

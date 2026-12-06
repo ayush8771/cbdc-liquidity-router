@@ -67,7 +67,14 @@ TRANSPORTS = ("websocket", "poll", "scheduled", "manual", "synthetic")
 AUTHORIZED_TRANSPORTS = ("synthetic", "scheduled")
 
 # The AD-4 §5 bases. A synthetic generator is its own provider, so it observes.
-TIMESTAMP_BASES = ("observed", "published", "none")
+# `retrieved` was added for Phase 3.6-L-partial S4 under the owner's approval of
+# **F-2A-1 option (i)**, 6 December 2026, and is permitted for the single
+# `source_id` `govuk.bank_holidays`: `registry.py` enforces that, so no other
+# record can adopt it. It means the timestamp is **the instant of our own
+# successful fetch** — the provider publishes none — and it is never a
+# publication instant. The **event-envelope schema is deliberately NOT widened**,
+# so an envelope on this basis cannot be built: fail-closed by design.
+TIMESTAMP_BASES = ("observed", "published", "none", "retrieved")
 
 # The AD-8 §5.2 shutdown budget, as the default for every terminal path so a
 # cancel observed mid-`start` is bounded by the same deadline as `stop()`.

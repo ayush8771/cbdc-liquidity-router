@@ -4,7 +4,7 @@
 // This module imports NO routing, mapper, inference-client, observation or
 // knowledge module, so AD-6 B-3's import graph gains no path between them and
 // `src/memory/`, `data/knowledge/` and the Stage 1E layer stay unreachable from
-// here. That is what keeps Gate 2 closed BY CONSTRUCTION rather than by
+// here. That is what keeps the knowledge layer unwritten BY CONSTRUCTION rather than by
 // intention: there is no function in this feature that can write a fact.
 //
 // A port rather than direct Prisma calls so the check order, the bounds, the

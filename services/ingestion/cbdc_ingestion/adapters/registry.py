@@ -43,6 +43,11 @@ from typing import Iterable, Optional, Sequence
 
 from .base import AUTHORIZED_TRANSPORTS, TIMESTAMP_BASES, TRANSPORTS, AdapterDescription
 
+# The ONE source permitted to emit `retrieved` (F-2A-1 option (i), 6 December
+# 2026). A literal, deliberately: widening this to a pattern or a setting would
+# let a future record adopt the weaker basis without an owner decision.
+RETRIEVED_BASIS_SOURCE_ID = "govuk.bank_holidays"
+
 # The records ship **inside the package**, where the Dockerfile's existing
 # `COPY cbdc_ingestion/ /app/cbdc_ingestion/` already carries them: no Dockerfile,
 # `.dockerignore`, Compose or build-context change is requested (authorization §7.4).
@@ -296,16 +301,28 @@ def parse_record(raw: dict) -> SourceRecord:
                  "a real source names its provider_id")
         # A-3: the `retrieved_at` fallback is forbidden for this source, so the
         # record may not declare a date-only basis.
-        _require(raw["timestamp_basis"] == "published", source_id,
-                 "a real source in 3.3-L emits a published timestamp; 'none' would fall back to "
-                 "retrieved_at, which D-G3-10 forbids (3.3-L §3 A-3)")
+        # F-2A-1 option (i), 6 December 2026: ONE literal source_id may emit
+        # `retrieved`, because the provider publishes no instant at all — not in
+        # the body and not in the headers (`Last-Modified` is absent; `Date` and
+        # `Age` are CDN artefacts). Keyed on the literal, like S3's REAL_SOURCE:
+        # no pattern, no prefix, no environment variable, so no other record —
+        # present or future — inherits it. Every other real source, the ECB's
+        # included, still must emit `published`.
+        if source_id == RETRIEVED_BASIS_SOURCE_ID:
+            _require(raw["timestamp_basis"] == "retrieved", source_id,
+                     "govuk.bank_holidays emits `retrieved` under F-2A-1 option (i): the "
+                     "provider publishes no timestamp, so `published` would be invented")
+        else:
+            _require(raw["timestamp_basis"] == "published", source_id,
+                     "a real source in 3.3-L emits a published timestamp; 'none' would fall "
+                     "back to retrieved_at, which D-G3-10 forbids (3.3-L §3 A-3)")
         _require(isinstance(raw["rate_limits"], dict)
                  and isinstance(raw["rate_limits"].get("self_imposed_ceiling"), str)
                  and bool(raw["rate_limits"]["self_imposed_ceiling"]), source_id,
                  "a real source records its self-imposed fetch ceiling (D-G3-7)")
         _require(isinstance(raw["freshness_profile"], dict)
                  and raw["freshness_profile"].get("live_max_age_ms") is None, source_id,
-                 "an ECB reference rate is NEVER live: live_max_age_ms must be null (D-4, W-2)")
+                 "a real source here is NEVER live: live_max_age_ms must be null (D-4, W-2)")
         _require(isinstance(raw["redistribution"], dict)
                  and raw["redistribution"].get("permitted") is False, source_id,
                  "redistribution is not permitted for this source (L-C4)")

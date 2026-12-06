@@ -29,7 +29,7 @@ import { silentLogger } from "../helpers/server.js";
 // D-5 of 4 December 2026.
 //
 // Synthetic-only, off by default, append-only, and with NO path to the
-// knowledge layer: a knowledge-layer write needs Gate 2, which is CLOSED.
+// knowledge layer: Gate 2 is APPROVED and authorizes NO knowledge write (O-2).
 //
 // The live PostgreSQL privilege split that makes "append-only" a PRIVILEGE
 // rather than a convention is asserted separately, against a real database, by
@@ -765,7 +765,7 @@ describe("Phase 3.6-S queue (AD-4 §6: a quarantined item is never served as a v
 
 // ------------------------------------------------- A-8: knowledge-write isolation
 
-describe("A-8: the review module cannot write knowledge (Gate 2 is CLOSED)", () => {
+describe("A-8: the review module cannot write knowledge (Gate 2 authorizes none)", () => {
   const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
 
   function importsOf(source: string): string[] {

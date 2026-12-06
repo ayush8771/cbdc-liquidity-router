@@ -1,8 +1,10 @@
 # F-2(a): the narrowest source-specific timestamp adjustment for `govuk.bank_holidays`
 
-**Status: `[PROPOSAL — NOT APPROVED. No code is written, no rule is relaxed, no
-control is changed, and S4 is not started. One owner decision, F-2A-1, is
-requested.]` v1.0, 6 December 2026.** Branch `feature/phase3-target-b`. Prepared
+**Status: `[APPROVED. The owner granted F-2A-1 as option (i) on 6 December 2026
+and authorized S4 implementation. The permission is for the single `source_id`
+`govuk.bank_holidays` and nothing else; ECB controls are unchanged. What was
+built, and every limitation of it, is recorded in
+`PHASE3_36L_PARTIAL_PROGRESS.md` §11.]` v1.1, 6 December 2026.** Branch `feature/phase3-target-b`. Prepared
 under **D-26**: **no independent human review exists, and D-20 is NOT
 satisfied.**
 

@@ -269,7 +269,7 @@ export function reviewQueue(deps: Deps): RequestHandler {
  * Both outcomes are a NEW P-5 row (AD11-D4); nothing is updated or deleted.
  * An approval records the id of a new superseding event (AD-4 §6) and WRITES
  * NOTHING ELSE: it emits no envelope onto any stream in this slice, and above
- * all it writes no fact — that is Gate 2, CLOSED.
+ * all it writes no fact: Gate 2 is APPROVED and authorizes NO knowledge write.
  */
 export function reviewDecision(deps: Deps): RequestHandler {
   return (req, res, next) => {
@@ -348,7 +348,7 @@ export function reviewDecision(deps: Deps): RequestHandler {
           evidence_digest: digest,
           superseding_event_id: supersedingEventId,
           // Said in the response so no caller can mistake what an approval is.
-          effect: "display_only; no knowledge-layer write (Gate 2 is closed)",
+          effect: "display_only; no knowledge-layer write (Gate 2 authorizes none)",
         });
       } catch (error) {
         // Fail CLOSED (AD-10 §6 case (a)): the decision was rolled back, so it

@@ -178,9 +178,9 @@
       "maxLength": 200
     },
     "timestamp_basis": {
-      "description": "Must equal what the adapter emits (AD-4 §5); checked against describe() at startup.",
+      "description": "Must equal what the adapter emits (AD-4 §5); checked against describe() at startup. `retrieved` means the timestamp is the instant of our own successful fetch because the provider publishes none; it is permitted for the single source_id govuk.bank_holidays (F-2A-1 option (i), 6 December 2026), which registry.py enforces against a literal. The event-envelope schema is deliberately NOT widened for it.",
       "type": "string",
-      "enum": ["observed", "published", "none"]
+      "enum": ["observed", "published", "none", "retrieved"]
     },
     "retention_policy_ref": {
       "description": "The storage and retention terms permitted for this source (AD-11; a Gate 3 input).",

@@ -320,7 +320,8 @@ export function createApp(options: AppOptions = {}): Express {
   // and nothing else: it imports no routing, mapper, inference-client,
   // observation, memory or knowledge module, so AD-6 B-3's graph gains no path
   // and there is no function here that could write a fact. A knowledge-layer
-  // write needs Gate 2, which is CLOSED.
+  // write needs an authorization Gate 2 does not give: Gate 2 is APPROVED and
+  // authorizes NO knowledge write (its O-2).
   if (options.review !== undefined) {
     const reviewLimit: RequestHandler = oidc
       ? rateLimit({ limit: REVIEW_RATE_LIMIT, windowMs: REVIEW_RATE_WINDOW_MS, securityLog: options.securityLog })

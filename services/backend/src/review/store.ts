@@ -13,7 +13,8 @@
 //
 // Nothing in this file, or anywhere in src/review/, writes to the knowledge
 // layer. An approval is a P-5 row and a superseding event id; it is NOT a
-// fact, and a knowledge-layer write needs Gate 2, which is CLOSED (D-4).
+// fact, and a knowledge-layer write is authorized nowhere: Gate 2 is APPROVED
+// and authorizes NONE (its O-2; D-4).
 
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";

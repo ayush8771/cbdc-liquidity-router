@@ -733,3 +733,145 @@ No retry, tolerance window or skip has been introduced anywhere.
 event types, **S3 disabled**, **no display, no knowledge write, no ingestion, no
 database write, no PR, no merge, no deployment**, D-24 defaults unchanged. **Z-6
 and G-TS1 are both spent; no further provider request is authorized.**
+
+## 11. S4 — IMPLEMENTED, offline, inert by default (6 December 2026)
+
+**The owner approved F-2A-1 as option (i) and authorized S4 implementation.**
+No provider request was made by any of this work: the adapter was built and
+checked against the **securely stored Z-6 response**, offline.
+
+### 11.1 The timestamp, as approved
+
+`timestamp_basis: retrieved`, permitted for **`govuk.bank_holidays` and nothing
+else**. Enforced in three places:
+
+| Where | What |
+|---|---|
+| `adapters/base.py` | `retrieved` added to `TIMESTAMP_BASES` |
+| `adapters/registry.py` | **`RETRIEVED_BASIS_SOURCE_ID`, a single literal.** For that one `source_id` the record **must** be `retrieved`; for **every** other real source the rule is unchanged — it must be `published`. Both directions are tested: a `published` GOV.UK record is refused, and an ECB record that tried `retrieved` is refused |
+| `contracts/.../source-record.v1.schema.json` | the enum widened, with the scope written into the field's description |
+
+`source_timestamp_ms` is **the instant of our own successful fetch**, from the
+context clock. **No publication timestamp is invented**, and the HTTP `Date`,
+`Age` and `ETag` are never used as one. **The holiday's own date is preserved
+separately**, verbatim as published, in `payload.date` — it is the subject
+matter, not a publication instant.
+
+**The event-envelope schema is deliberately NOT widened.** A `retrieved`
+envelope therefore cannot be built or stored: **fail-closed**, and seeking that
+widening is S6's work, under its own authorization.
+
+### 11.2 ECB controls: unchanged, and asserted
+
+`ecb.fx.reference` keeps `timestamp_basis: published`, its `published`
+derivation, the TARGET calendar refusal, the D-G3-7 ceiling and its one-host
+allowlist. **`live_max_age_ms` is `null` on both records** (never Live), and a
+test asserts all four facts together so a future edit to either record fails.
+The only shared-file change is the one literal and the widened enum; no ECB code
+path was touched.
+
+### 11.3 The adapter
+
+`services/ingestion/cbdc_ingestion/adapters/govuk_bank_holidays.py`. One
+resource (`/bank-holidays.json`, a constant, not a template), one event type
+(`bank_holiday`), **one request per calendar day** (L-G4's ceiling in code, not
+merely recorded), `suspend()` available, deferrals counted rather than silent,
+and transport failures classified by the **shipped** `classify_client_failure`.
+
+**Validation is strict and fail-closed — any deviation is one
+`contract_violation` and NO observation is produced at all, never a partial
+batch:** the document must be a JSON object with **exactly** the three approved
+division keys; each block **exactly** `{division, events}` with a matching slug
+and a non-empty list; each event **exactly** `{title, date, notes, bunting}`
+with a non-empty title, a string `notes`, a real boolean `bunting`, and a date
+that is strictly `YYYY-MM-DD` and a real calendar day (`2026-1-1` and
+`2026-02-30` are both refused); **no date twice within a division** (`dedup:
+within_run`); and **coverage of the retrieval year and the next**, or
+`coverage_insufficient` — the same refusal shape as the ECB calendar's, because
+GOV.UK publishes only a year or two ahead. A non-200, a **truncated** body, an
+unexpected content type or an oversized body each produce nothing.
+
+**The ETag is content identity only.** G-TS1 measured that it is the first 32
+hex characters of the body's SHA-256, so it says **which** content was served
+and never **when** it changed, and it carries no freshness guarantee. It is
+recorded as `payload.content_identity` when the transport supplies one, and
+**no change detection is implemented**: the adapter never compares ETags, never
+skips a fetch on an unchanged one and makes no conditional request — asserted by
+a test that a second day's cycle fetches regardless.
+
+### 11.4 Evidence
+
+| Check | Result |
+|---|---|
+| `verify_adapter_offline.py` against the **real stored Z-6 response** (no network) | **13/13, `RESULT: OK`** — the shipped parser accepts it; the three divisions exactly; **75 / 85 / 93** events; every event exactly the four measured fields; years **2021–2029**; **no field in it is a publication timestamp**; one observation per event; **every basis `retrieved`, never `published`**; every timestamp our fetch instant and none in the future; the holiday's date verbatim; the ETag carried as content identity only |
+| `tests/test_govuk_adapter.py` | **32 passed** — the timestamp and basis, the separately preserved event date, the single-source permission and both refusal directions, record/`describe()` agreement, the ETag rules, 13 schema deviations each by reason, three malformed bodies, the oversize guard, three coverage cases, the per-event output, three bad responses, the daily ceiling, suspension, and that one path only is requested |
+| `services/ingestion`, whole suite | **1760 passed** (was 1706; +32 above, +22 from the shared contract suite now covering this adapter) |
+| Backend `run-tests.mjs`, unit | **2420 pass, 0 fail**. The integration half needs a live `DATABASE_URL`, not set here, so it is **not claimed** |
+| `tsc --noEmit`, backend | clean |
+
+The adapter joined the **shared adapter contract suite** (`adapter_cases.py`),
+which is what the suite's own guard demands — the state machine, cancellation
+and shutdown tests now run against it. Its fixture is **synthetic**, in the
+shape Z-6 measured: Gate 3's **L-C4 forbids redistribution**, so **no provider
+data is committed** and the real-response check reads local secure storage.
+
+### 11.5 Stale Gate 2 wording corrected
+
+**Gate 2 is APPROVED and authorizes NO knowledge write (its O-2).** Eight places
+said or implied *"Gate 2 is CLOSED"*, which has been wrong since the approval:
+`app.ts`, `review/port.ts`, `review/routes.ts` (a comment **and** the
+`effect` string, now *"display_only; no knowledge-layer write (Gate 2 authorizes
+none)"*), `review/store.ts`, `review.test.ts` (a comment and a `describe`
+title), `announcements.py`, and the OIDC smoke check's label. **The substance is
+unchanged: no knowledge write exists or may be built**, and the structural
+refusals are untouched.
+
+### 11.6 What S4 does NOT do
+
+**No provider request, no live ingestion, no database write, no display, no
+knowledge write, no PR, no merge, no deployment.** The record stays **inert by
+default** — `GOVUK_BANK_HOLIDAYS_ADAPTER` off and `CBDC_INGESTION_SOURCES` empty,
+and this service refuses every real record outright — `REVIEW_REAL_INTAKE` stays
+**off**, and display stays blocked by **L-G1**, **D-1** and the unread OGL
+attribution wording (**L-G8**).
+
+**Limitations, as part of the record:**
+
+- **A `retrieved` basis is weaker evidence than `published`.** Age is measured
+  from **our** fetch, so a stale object served from cache looks as fresh as a new
+  one; `Cache-Control: max-age=3600` bounds that to about an hour, as a provider
+  policy we do not control and have measured **once**.
+- **One observation of the headers.** The absence of `Last-Modified` is **not
+  proven permanent**.
+- **No change detection**, by design and unauthorized.
+- **No capacity, latency, rate-limit, support-status or versioning evidence**;
+  GOV.UK still calls this an **unsupported API that may change without notice**.
+- **The envelope schema is unwidened**, so nothing on this path can be stored.
+- **G-FLAKE1 remains open** (§10.4) and unidentified.
+
+### 11.7 The exact remaining S6 work
+
+**S6 is NOT authorized and not started.** What it must do, in order:
+
+1. **Widen the event-envelope schema for `retrieved`** — `contracts/events/
+   event-envelope.v1.schema.json` enumerates `observed | published | none` in
+   two places. An **owner decision**, since it is the contract.
+2. **Wire the observed family into the review routes.** They construct one store
+   on `cbdc_app`, which **cannot read the observed family**, so a real item
+   admitted by S3 would be **stored and invisible**. S6 needs
+   `cbdc_review_reader_observed` on the read path in `config.ts` — and that role
+   does not exist yet for the review tables, so it needs a **privilege proposal**
+   like 3.4-L's, derived statement by statement.
+3. **Decide the `fx_rate`-style release question for `bank_holiday`.** AD-12
+   §6.2 leaves release from quarantine **`[OPEN]`**; nothing may leave quarantine
+   until it is decided.
+4. **Only then** turn `REVIEW_REAL_INTAKE` on in a private environment, with the
+   adapter still off by default.
+
+**Display is not in that list** and is not S6's to unblock: **D-1**, **L-G1** and
+**L-G8** are separate, and **Gate 2 authorizes no knowledge write**, which is why
+reaching S6 is **not** 3.6-L.
+
+**State:** **Gates 1 and 4 CLOSED**, **Gate 2 APPROVED and authorizing no
+knowledge write**, Gate 3 two sources and two event types, **S3 disabled**, D-24
+defaults unchanged, **no further provider request authorized**.

@@ -65,7 +65,11 @@ def test_every_adapter_in_this_scope_is_synthetic_only(adapter: Adapter):
     """
     declared = tuple(adapter.describe().transports)
     assert len(declared) == 1, "an adapter declares exactly one transport"
-    expected = ("scheduled",) if adapter.describe().adapter_id == "ecb_fx_reference" else ("synthetic",)
+    # The two real `scheduled` sources the owner granted: Phase 3.3-L's ECB
+    # adapter (5 December 2026) and Phase 3.6-L-partial S4's GOV.UK adapter
+    # (6 December 2026). Every other adapter in this scope is synthetic.
+    expected = (("scheduled",) if adapter.describe().adapter_id
+                in ("ecb_fx_reference", "govuk_bank_holidays") else ("synthetic",))
     assert declared == expected, (
         "every adapter is synthetic except Phase 3.3-L's ECB adapter, which is the one "
         "`scheduled` real source the owner granted on 5 December 2026")
