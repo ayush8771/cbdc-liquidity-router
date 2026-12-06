@@ -7,8 +7,9 @@ machine can hold without one.
 
 The tests that matter are the symmetry ones: each egress instance must prove it
 **cannot reach the other provider** (**G-E8**), and the GOV.UK stack must carry
-**no fetch service at all**, because no request to `www.gov.uk` is permitted
-(**Z-6**).
+carry exactly **one** fetch service, the one request the owner named in **Z-6**,
+bounded to one host and one path and writing its evidence outside the
+repository.
 """
 import importlib.util
 import os
@@ -94,11 +95,39 @@ def test_the_proxy_is_the_unmodified_shared_script(govuk, ecb):
             == "ecb_fetch/egress_proxy.py")
 
 
-def test_there_is_no_fetch_service(govuk):
-    """Z-6: no request to www.gov.uk is permitted, so the stack cannot make one."""
-    commands = " ".join(str(svc.get("command")) for svc in govuk["services"].values())
-    assert "run_single_fetch" not in commands
-    assert not any("fetch" in name for name in govuk["services"])
+def test_the_only_fetch_service_is_the_one_z6_names(govuk):
+    """Z-6: one request, and the evidence check may not be able to make it."""
+    fetchers = [name for name, svc in govuk["services"].items()
+                if "run_single_fetch" in str(svc.get("command"))]
+    assert fetchers == ["govuk-fetch"]
+    assert govuk["services"]["govuk-fetch"]["command"][2] == "govuk_fetch/run_single_fetch.py"
+    # The evidence run stays a check, not a request.
+    assert "run_single_fetch" not in str(govuk["services"]["egress-check"]["command"])
+
+
+def test_the_fetch_writes_its_evidence_outside_the_repository(govuk):
+    """The owner's amendment to X-9: the raw response is not committed."""
+    sources = [v["source"] for v in govuk["services"]["govuk-fetch"]["volumes"]]
+    evidence = [s for s in sources if "GOVUK_EVIDENCE_DIR" in s]
+    assert len(evidence) == 1, sources
+    # Unset, it points outside the repository at a path that does not exist,
+    # with create_host_path false: the run fails rather than writing a provider
+    # response into the checkout.
+    assert evidence[0] == "${GOVUK_EVIDENCE_DIR:-/nonexistent-set-GOVUK_EVIDENCE_DIR}"
+    mount = [v for v in govuk["services"]["govuk-fetch"]["volumes"]
+             if "GOVUK_EVIDENCE_DIR" in v["source"]][0]
+    assert mount["bind"]["create_host_path"] is False
+    assert not any(s.startswith("./govuk_fetch/evidence") for s in sources)
+
+
+def test_the_fetch_script_is_bound_to_one_host_and_one_path():
+    text = (INFRA / "govuk_fetch" / "run_single_fetch.py").read_text(encoding="utf-8")
+    assert 'HOST = "www.gov.uk"' in text
+    assert 'PATH = "/bank-holidays.json"' in text
+    # X-7: no invented timestamp, and X-6: nothing is interpreted.
+    for key in ('"source_timestamp"', '"source_timestamp_basis"', '"observations"'):
+        assert key not in text, key
+    assert "json.loads" not in text  # X-6: the body is recorded, not interpreted
 
 
 def test_nothing_is_published_to_the_host(govuk):

@@ -528,3 +528,124 @@ the generator and `GET /v1/latest` are still the service default, and
 `REVIEW_QUEUE`, `OBSERVATIONS_HANDOFF`, `CONTEXT_CLAIMS`,
 `OBSERVATIONS_ROUTE_STATUS`, `OBSERVABILITY` and `OBSERVED_DASHBOARD` are all
 **off by default**. **No PR, no `main` merge, no deployment.**
+
+## 9. Z-6 — the single authorized GOV.UK fetch, MADE and recorded (6 December 2026)
+
+**The owner granted Z-6 on 6 December 2026 UTC**, under terms **T-1 to T-4** and
+restrictions **X-1 to X-9** of `docs/PHASE3_36L_FIRST_FETCH_PROCEDURE.md` v1.1,
+**with one amendment: the raw response stays OUTSIDE Git, in local secure
+storage; only its metadata and SHA-256 are committed.** P-1 was the only
+outstanding precondition and it is now met.
+
+**One request was made and it succeeded.** `GET
+https://www.gov.uk/bank-holidays.json`, 6 December 2026 at **14:51:43 UTC**,
+through the `govuk_private` CONNECT-only proxy: **HTTP 200**,
+`application/json; charset=utf-8`, **20 070 bytes**, **not truncated**, body
+SHA-256 **`d699abfa…dd2c`**, **one** transport call, **no fault, no redirect, no
+retry, no credential** (keyless). Committed metadata:
+`infra/govuk_fetch/evidence/govuk_single_fetch_20261206T145143Z.metadata.json`.
+
+| Term | Honoured as |
+|---|---|
+| **T-1** date | The grant day, 6 December 2026 UTC |
+| **T-2** 1 MiB hard | The shipped `MAX_BODY_BYTES`, **asserted** in the runner; a body at the ceiling would have been recorded `truncated` and **not parsed** |
+| **T-3** one call | One `GET`, no retry on any status; `transport_calls: 1` |
+| **T-4** 30 s | Connect and read, set for this process only |
+| **X-1 to X-5** | Inside `govuk_private` through the proxy, that exact URL, TLS verified against the system trust store, no redirect read, no credential — the first three asserted by the runner before the socket is opened |
+| **X-6, X-7** | The body is recorded verbatim with its SHA-256 and **not interpreted in code**; the record omits `observations`, `source_timestamp` and `source_timestamp_basis` |
+| **X-8, X-9** | No knowledge write, no display, no database row; the evidence file is the only output, and it is outside Git |
+
+**What was added:** `infra/govuk_fetch/run_single_fetch.py` and one
+`govuk-fetch` service in `infra/compose.govuk-egress.yaml`. The TLS context, the
+CONNECT tunnel and the **bounded whole-response read with the 3.7-L
+`Content-Length` rejection** are the shipped `EcbHttpsTransport`'s, inherited
+unmodified (decision **A-3**); only the request line is overridden, since this
+URL carries no query and asks for JSON. **No ECB path changed.**
+`test_compose_govuk_egress.py`'s *"there is no fetch service"* test is replaced
+by three that bound the one there now — exactly one fetcher, the evidence
+directory **required with no default** so an unset variable fails the run rather
+than writing a provider response into the checkout, and the runner pinned to one
+host and one path with no invented timestamp: **14 passed**.
+
+**The evidence mount is a `${GOVUK_EVIDENCE_DIR:-/nonexistent-…}` default rather
+than a `:?` requirement**, because a `:?` broke `egress-check` on the same file:
+Compose interpolates every service before running one, so S5's own evidence
+command stopped working. The default points **outside the repository at a path
+that does not exist**, with `create_host_path: false`, so a `govuk-fetch` run
+without the variable **fails** instead of writing a provider response into the
+checkout. `egress-check` re-run after the change: **26/26, `RESULT: OK`**. The
+negative control — that `govuk-fetch` without the variable does indeed fail —
+was **NOT executed**, deliberately: running that service again would be a
+**second request to `www.gov.uk`**, which **Z-6 does not authorize** (**T-3**).
+It is asserted statically by the two new tests.
+
+### 9.1 The schema, inspected offline — and the finding that decides F-2
+
+Read from the saved evidence with no network and no adapter. The recorded body's
+SHA-256 was re-computed and matches.
+
+| | |
+|---|---|
+| Top level | An **object of three division keys**: `england-and-wales`, `scotland`, `northern-ireland`. **Not** an array, and **not** wrapped in any envelope |
+| Each division | `{"division": <slug>, "events": [...]}` — two keys, nothing else |
+| Each event | **Exactly four fields**: `title`, `date` (`YYYY-MM-DD`), `notes` (often `""`), `bunting` (boolean) |
+| Counts | 75 / 85 / 93 events; years **2021 to 2029** inclusive |
+
+**A genuine publication timestamp does NOT exist in the response body.** There
+is **no** `updated_at`, `published`, `last_modified`, `version`, `generated` or
+any field of that kind at any level — asserted, not assumed: the field-name
+union over all 253 events is `{bunting, date, notes, title}`, and a text scan
+for `updat`, `publi` and `modif` in the whole body returns **nothing**. The only
+dates present are the holidays themselves, which are the **subject**, never the
+publication instant.
+
+**Consequence for F-2.** The option (c) question is answered and the answer is
+**no**: an adapter for this source **cannot** declare `timestamp_basis:
+published` from the body. Nothing has been invented and no control has been
+relaxed. **This is the bar S4 now has to clear, and clearing it needs an owner
+decision, not code.**
+
+**Honestly bounded:** the HTTP **response headers were not captured**. The
+shipped `Response` type carries only status, content type, body and the
+truncation flag, so a `Last-Modified`, `ETag` or `Date` header — the one place a
+publication instant might still live — **is not in the evidence and is not
+known**. Finding out needs a **second request**, which **Z-6 does not cover**
+(**T-3**), so it is recorded as the open question **G-TS1** and **no second
+request was made**.
+
+### 9.2 Follow-up: the previously observed transient test failure
+
+Recorded for follow-up, not diagnosed and not re-run here: a test failure
+observed earlier in this work that **did not reproduce** and that no suite
+result in §4 reflects. It is carried as **G-FLAKE1**, with the project's
+standing rule that a flake is disclosed rather than absorbed. **Its identity is
+not recorded in this document** — the earlier observation was not written down at
+the time — so the follow-up is to **name it from the session or CI log before
+treating any suite result as clean**. No threshold, tolerance window, retry or
+skip has been introduced anywhere.
+
+### 9.3 The exact next step for S4 and S6
+
+**S4** is still **not startable**, and the blocker has changed from *unknown
+schema* to a **decided fact**: there is no publication timestamp in the body.
+The next step is **one owner decision**, in this order:
+
+1. **Decide the timestamp basis for `govuk.bank_holidays`.** Either (a) resolve
+   **G-TS1** by authorizing **one further HEAD or GET** purely to read
+   `Last-Modified`/`ETag`, and adopt it as the basis if present; or (b) approve a
+   **narrowly scoped control change** letting this one source declare a basis
+   other than `published` — the "option (a)" the procedure's §5 anticipated.
+   **Without one of these, S4 cannot be written without inventing a timestamp,
+   and it will not be.**
+2. Only then: authorize S4 itself — the adapter, its calendar coverage refusal,
+   its ceiling and its fault set.
+
+**S6** is unchanged and still needs **S4 first**, plus the route-level wiring of
+the observed family (§7.8): the review routes construct one store on `cbdc_app`,
+so a real item quarantined by S3 would not be listed. **`REVIEW_REAL_INTAKE`
+stays off**; turning it on before S6 is pointless, not merely premature.
+
+**State unchanged by this fetch:** **Gates 1, 2 and 4 stay CLOSED**, Gate 3
+covers two sources and two event types, **S3 stays disabled**, and the **D-24
+defaults are unchanged**. **No ingestion, no database write, no
+restricted-data display, no knowledge write, no PR, no merge, no deployment.**

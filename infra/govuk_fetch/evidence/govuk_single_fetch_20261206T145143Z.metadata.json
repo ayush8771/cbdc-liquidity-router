@@ -1,0 +1,32 @@
+{
+  "body_committed": false,
+  "byte_ceiling": 1048576,
+  "credential": "none: keyless (Gate 3 V-6)",
+  "fault": null,
+  "grant": "Z-6, owner grant of 6 December 2026, under T-1 to T-4 and X-1 to X-9",
+  "host": "www.gov.uk",
+  "milestone": "3.6-L-partial",
+  "note_source_id": "the raw evidence file's own `source_id` field reads `govuk.bank.holidays`, a typo in the runner at the time of the request; the registry id is `govuk.bank_holidays`. The runner is corrected and the raw file is left VERBATIM, unedited.",
+  "path": "/bank-holidays.json",
+  "raw_evidence_location": "outside Git, in local secure storage: <GOVUK_EVIDENCE_DIR>/govuk_single_fetch_20261206T145143Z.json (owner's amendment to X-9). Only this metadata and the SHA-256 are committed.",
+  "raw_evidence_sha256_of_file": "252acdb2a27e0eaa06ec6236458a4f86f2030691bce6398e222c6ce05bd58db8",
+  "redirect_followed": false,
+  "requests": [
+    {
+      "host": "www.gov.uk",
+      "path": "/bank-holidays.json",
+      "via_proxy": true
+    }
+  ],
+  "requests_today": 1,
+  "response_body_bytes": 20070,
+  "response_body_sha256": "d699abfad684b428392302cd9f3fd32f3550ff11ede9e6870954e5ea9046dd2c",
+  "response_content_type": "application/json; charset=utf-8",
+  "response_status": 200,
+  "response_truncated": false,
+  "run_at": "2026-12-06T14:51:43.193954+00:00",
+  "source_id": "govuk.bank_holidays",
+  "timeout_s": 30.0,
+  "transport_calls": 1,
+  "via_proxy": true
+}

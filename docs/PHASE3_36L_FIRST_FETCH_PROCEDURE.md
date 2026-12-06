@@ -1,6 +1,16 @@
 # The GOV.UK first fetch — an evidence-only procedure under F-2(c)
 
-**Status: `[FINAL for owner decision — NOT AUTHORIZED. v1.1 fixes the date, the
+**Status (updated 6 December 2026): `[GRANTED as Z-6 and EXECUTED.** One request
+was made, at 14:51:43 UTC: HTTP 200, 20 070 bytes, not truncated, SHA-256
+`d699abfa…dd2c`. The grant amended **X-9**: the raw response is held in local
+secure storage **outside Git**, and only its metadata and SHA-256 are committed
+(`infra/govuk_fetch/evidence/govuk_single_fetch_20261206T145143Z.metadata.json`).
+The result, including the finding that **the body carries no publication
+timestamp at all**, is recorded in `PHASE3_36L_PARTIAL_PROGRESS.md` §9. **This
+permission is spent: it covered one request on one day, and a second request
+needs a second permission.**`**
+
+**Earlier status: `[FINAL for owner decision — NOT AUTHORIZED. v1.1 fixes the date, the
 byte ceiling and the restrictions, so the permission is a yes or no rather than
 a negotiation. No request has been made to
 `www.gov.uk` and none may be made on the strength of this document. It needs a
