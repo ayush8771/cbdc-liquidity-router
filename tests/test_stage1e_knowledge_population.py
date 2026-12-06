@@ -133,7 +133,10 @@ def test_metrics_are_computed_not_hardcoded():
 # Added 6 December 2026 under docs/PHASE1_KP2_PASS_CRITERIA.md. Criteria C-1 to C-5.
 
 from scripts.check_knowledge_freshness import check as freshness_check  # noqa: E402
-from scripts.eval_memory_retrieval import build_index, lexical_rank, out_of_domain  # noqa: E402
+from scripts.eval_memory_retrieval import (JURISDICTION_TERMS, build_index,  # noqa: E402
+                                           covered_jurisdictions, lexical_rank, named_jurisdictions,
+                                           normalise, out_of_domain, run as run_eval_file, singular,
+                                           tokenize, uncovered_jurisdiction)
 
 PROJECT_CORRIDORS = [("USA", "IND"), ("GBR", "PHL"), ("ARE", "MEX")]
 
@@ -364,3 +367,102 @@ def test_a_retriever_that_abstains_on_everything_fails_the_metrics():
     assert degenerate["abstention_accuracy"] == 1.0, "silence always scores here"
     assert degenerate["groundedness"] is None and degenerate["citing_query_count"] == 0
     assert degenerate["precision_at_1"] == 0.0 and degenerate["recall_at_3"] == 0.0
+
+
+def test_grouped_numerals_are_matchable():
+    """The cap is rendered "500,000.00 USD", which tokenised to {500, 000, 00}, so the
+    query "500000" could not match the one fact that states it."""
+    assert normalise("500,000.00 USD") == "500000 USD"
+    assert "500000" in tokenize("A single cross-border transfer must not exceed 500,000.00 USD.")
+    assert "3000" in tokenize("a transmittal of funds in the amount of $3,000 or more")
+    # A bare year or a plain integer is untouched.
+    assert "2026" in tokenize("read on 2026-12-06") and "10000" in tokenize("more than $10,000")
+
+
+def test_plural_folding_is_conservative():
+    assert singular("deposits") == "deposit" and singular("withdrawals") == "withdrawal"
+    # Short tokens and the -ss/-us/-is endings must survive: currency and unit codes matter.
+    for token in ("usd", "eur", "gbp", "business", "status", "analysis", "its"):
+        assert singular(token) == token, token
+
+
+def test_the_number_fix_makes_the_cap_query_reachable():
+    """Regression for the two held-out precision failures (KP-2 section 4.2)."""
+    index = build_index(_live().facts)
+    top = [f for f, _ in lexical_rank("which deposits and withdrawals must a bank report?", index)]
+    assert top and top[0] == "us_currency_transaction_report_usd_10000", top
+
+
+# --- KP-4: conservative jurisdiction-aware abstention ------------------------------
+
+FROZEN2 = ROOT / "data" / "knowledge" / "retrieval_eval_queries_frozen2.json"
+
+
+def test_covered_jurisdictions_are_derived_from_the_corpus():
+    """Not a hardcoded list: the rule reads what the facts actually mention."""
+    index = build_index(_live().facts)
+    assert covered_jurisdictions(index) == frozenset({"USA", "IND", "EU"})
+    for j in ("PHL", "ARE", "MEX", "GBR"):
+        assert j not in covered_jurisdictions(index), j
+
+
+def test_a_query_naming_an_uncovered_jurisdiction_abstains():
+    index = build_index(_live().facts)
+    for q in ("what is the Philippine outward remittance documentation threshold?",
+              "what is the UAE central bank limit on outbound remittances?",
+              "what is Mexico's reporting threshold for incoming transfers?",
+              "which British regulation governs payer information on a transfer?"):
+        assert uncovered_jurisdiction(q, index), q
+        assert lexical_rank(q, index) == [], q
+
+
+def test_a_query_naming_a_covered_jurisdiction_is_still_answered():
+    index = build_index(_live().facts)
+    for q, expected in (("how much may an Indian resident remit abroad in one year?",
+                         "rbi_lrs_annual_limit_usd_250000"),
+                        ("when did Regulation (EU) 2023/1113 start to apply?",
+                         "eu_tfr_2023_1113_application_date"),
+                        ("which deposits and withdrawals must a bank report?",
+                         "us_currency_transaction_report_usd_10000")):
+        assert not uncovered_jurisdiction(q, index), q
+        ranked = lexical_rank(q, index)
+        assert ranked and ranked[0][0] == expected, (q, ranked)
+
+
+def test_adding_a_jurisdiction_fact_makes_its_queries_answerable_with_no_code_change():
+    """The property that makes this a data rule rather than a blocklist. The fact below
+    is built IN MEMORY for the test and is never written to the knowledge base: no
+    unsourced fact may enter it."""
+    raw = json.loads((ROOT / "data" / "knowledge" / "regulatory_facts.json").read_text("utf-8"))
+    raw["facts"].append({
+        "fact_id": "test_only_philippine_placeholder", "rule_type": "informational", "value": None,
+        "scope": {"sender": "PHL", "receiver": "*"}, "effective_from": None, "effective_to": None,
+        "provenance_tag": "synthetic", "verified": False,
+        "source": "TEST FIXTURE ONLY, not a real source and never written to the knowledge base.",
+        "notes": "A Philippine outward remittance documentation threshold would be stated here.",
+        "source_checked_on": None, "review_interval_days": None})
+    index = build_index(build_knowledge_base(raw).facts)
+    assert "PHL" in covered_jurisdictions(index)
+    q = "what is the Philippine outward remittance documentation threshold?"
+    assert not uncovered_jurisdiction(q, index)
+    assert lexical_rank(q, index), "a covered jurisdiction must become answerable"
+    # The real base is untouched.
+    assert "PHL" not in covered_jurisdictions(build_index(_live().facts))
+
+
+def test_the_jurisdiction_terms_table_is_about_this_project_s_corridors():
+    assert set(JURISDICTION_TERMS) == {"USA", "IND", "EU", "GBR", "PHL", "ARE", "MEX"}
+    assert named_jurisdictions("a question with no place in it") == frozenset()
+
+
+def test_frozen2_validation_set_is_labelled_and_measured_whole():
+    qset = json.loads(FROZEN2.read_text("utf-8"))
+    assert all(q["split"] == "frozen2" for q in qset["queries"])
+    assert len(qset["queries"]) >= 20
+    assert sum(1 for q in qset["queries"] if not q["expected_fact_ids"]) >= 8
+    known = {f.fact_id for f in _live().facts}
+    for q in qset["queries"]:
+        assert all(i in known for i in q["expected_fact_ids"]), q["query"]
+    r = run_eval_file(query_set_path=FROZEN2)
+    assert r["groundedness"] == 1.0 and r["abstention_accuracy"] >= 0.8
+    assert r["precision_at_1"] >= 0.9 and r["recall_at_3"] >= 0.9
