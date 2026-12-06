@@ -132,7 +132,7 @@ that **refused K-5**, this candidate dies there, and 3.6-L needs a provider on a
 | **G-2** | **R-6**: extend the existing A-7 allowlist to two hosts, **or** stand up a **separate proxy and `internal` network** for this source? | **The separate instance.** It keeps the ECB tunnel's *"one host on port 443"* evidence literally true and costs only Compose. Decide this **before** any implementation, since it shapes the whole slice |
 | **G-3** | Does admitting `www.gov.uk` conflict with the reasoning that **refused K-5**? | **It is the same host objection with a different purpose** (§3). The owner should answer this explicitly rather than let the two decisions drift apart |
 | **G-4** | Who reads the **OGL v3.0 attribution wording** (**R-1**), given the 403? | **The owner, in a browser.** It is a five-minute read and it is a **binding condition**, not a detail |
-| **G-5** | Is **3.6-L** to be authorized in a form that **stops short of the knowledge write**, since **Gate 2 is CLOSED**? | Unchanged from 3.6-L **D-3**: **plausible and bounded**, and it still needs its own authorization |
+| **G-5** | Is **3.6-L** to be authorized in a form that **stops short of the knowledge write**, since **no knowledge write is authorized** (Gate 2 is approved but authorizes none — its **O-2**)? | Unchanged from 3.6-L **D-3**: **plausible and bounded**, and it still needs its own authorization |
 
 **Nothing is authorized.** No request may be made to `www.gov.uk` before a
 Gate 3 decision for this source **and** an implementing authorization both
