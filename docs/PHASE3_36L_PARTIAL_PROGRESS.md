@@ -197,7 +197,8 @@ shape is FX-specific and changing it is not authorized**.
 | Backend `run-tests.mjs` with a live `DATABASE_URL` (**Z-8**) | **2406 unit + 115 integration, 0 fail, 0 skipped** |
 | `services/ingestion` | **1706 passed** (re-run after S2) |
 | `infra/scripts/tests` selected: compose, db_backup, env_examples, govuk egress, import boundaries | **87 passed** |
-| `infra/scripts/tests` (whole suite) | **692 passed, 3 skipped** in 491 s. The 3 skips are **not** this change's: no file they cover was touched, and the suite's recorded figure was **683 passed** before the 12 added here (683 + 12 = 695 = 692 + 3) |
+| `infra/scripts/tests` (whole suite), after S1 and S5 | **692 passed, 3 skipped** in 491 s, with Docker down |
+| `infra/scripts/tests` (whole suite), **after S2, Docker running** | **695 passed, 0 skipped** in 468 s. **The 3 earlier skips were Docker-dependent and are now run**: 683 recorded before this work + 12 added for S5 = **695**, so every test in the suite passes and none is skipped |
 | Phase 1, `python -m pytest tests/` | **193 passed, 9 warnings** in 167.6 s — the known pandas `pct_change` warnings, unchanged |
 | `python infra/testing/a4_demo/run_demo.py` | **exit 0** |
 | `python infra/testing/a4_demo/run_fixture_demo.py` | **`RESULT: OK (0 failing)`**, breaker sequence `['closed','closed','closed','open','open','closed']` |
