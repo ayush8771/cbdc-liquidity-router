@@ -76,7 +76,29 @@ RECORD_FIELDS = (
 
 # The event types this scope knows. A record naming another is a startup failure
 # rather than a source that emits nothing (AD-5 §2.2).
-KNOWN_EVENT_TYPES = ("fx_rate",)
+# Phase 3.6-L-partial S1: `bank_holiday` is added for the Gate 3-approved
+# `govuk.bank_holidays` record. Widening this tuple lets a RECORD declare the
+# type; it admits nothing by itself. `check_description` still requires the
+# adapter to say it emits the type, and the service's envelope and validation
+# paths remain `fx_rate`-only, so a bank_holiday observation cannot be
+# enveloped, hashed or validated by this service at all (see the adapter's
+# module docstring). Fail-closed by construction.
+KNOWN_EVENT_TYPES = ("fx_rate", "bank_holiday")
+
+# The one real source `allow_real` stands for. It is named rather than implied
+# so that a SECOND real record cannot be admitted by the FIRST one's flag:
+# `ECB_FX_ADAPTER` must never turn on `govuk.bank_holidays` (L-G7, decision
+# A-4). 3.3-L's behaviour for this source_id is unchanged.
+ECB_FX_SOURCE_ID = "ecb.fx.reference"
+
+# The environment flag that gates each real source, named in the refusal so an
+# operator is told WHICH flag is off rather than being left to guess. Read by
+# this module for its message only; the flags themselves are read in
+# `settings.py` and passed in.
+REAL_SOURCE_FLAGS = {
+    ECB_FX_SOURCE_ID: "ECB_FX_ADAPTER",
+    "govuk.bank_holidays": "GOVUK_BANK_HOLIDAYS_ADAPTER",
+}
 
 
 class RegistryInvalid(ValueError):
@@ -652,7 +674,8 @@ def check_description(record: SourceRecord, description: AdapterDescription) -> 
 
 
 def selected_records(registry: Registry, source_ids: Iterable[str] = (),
-                     allow_real: bool = False) -> tuple:
+                     allow_real: bool = False,
+                     allow_real_source_ids: Iterable[str] = ()) -> tuple:
     """The active records a caller selects, validated for startability.
 
     **An empty selection is the default and selects nothing**, which is what
@@ -660,6 +683,7 @@ def selected_records(registry: Registry, source_ids: Iterable[str] = (),
     selects the adapter path unless a caller names one (authorization §7.2).
     """
     wanted = tuple(source_ids)
+    permitted_real = frozenset(allow_real_source_ids)
     if not wanted:
         return ()
     chosen = []
@@ -672,8 +696,19 @@ def selected_records(registry: Registry, source_ids: Iterable[str] = (),
         # Phase 3.3-L §1: the real source is inert unless `ECB_FX_ADAPTER` is
         # on. **Fail closed** — the default refuses, so only a caller that has
         # read the flag can select it.
-        _require(record.is_synthetic or allow_real, source_id,
-                 "a real source is selected only with ECB_FX_ADAPTER on (3.3-L §1); it is off "
-                 "by default and the record is inert")
+        #
+        # Phase 3.6-L-partial S1: a second real source needs its OWN flag
+        # (L-G7, decision A-4), so one boolean can no longer stand for "real
+        # sources are allowed". `allow_real_source_ids` names the ones whose
+        # own flag is on; `allow_real` keeps its 3.3-L meaning exactly, so the
+        # ECB gate is unchanged for every existing caller. Both default to
+        # refusing.
+        permitted = (record.is_synthetic
+                     or source_id in permitted_real
+                     or (allow_real and source_id == ECB_FX_SOURCE_ID))
+        _require(permitted, source_id,
+                 f"a real source is selected only with ITS OWN adapter flag on "
+                 f"({REAL_SOURCE_FLAGS.get(source_id, 'its adapter flag')}; 3.3-L §1, "
+                 "3.6-L-partial S1); it is off by default and the record is inert")
         chosen.append(record)
     return tuple(chosen)

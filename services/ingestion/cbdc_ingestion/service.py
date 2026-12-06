@@ -89,7 +89,8 @@ class IngestionService:
                  spool_dir: str = "",
                  pair_interval_ms: Optional[int] = None,
                  max_catchup: int = 1,
-                 ecb_fx_adapter: bool = False) -> None:
+                 ecb_fx_adapter: bool = False,
+                 govuk_bank_holidays_adapter: bool = False) -> None:
         self.clock: Clock = clock or SystemClock()
         self.instance_id = str(uuid.uuid4())
         self.store = LatestStore()
@@ -109,6 +110,8 @@ class IngestionService:
         # Phase 3.3-L §1: False keeps the real ECB record inert, and False is
         # the default here as well as in the environment.
         self._ecb_fx_adapter = bool(ecb_fx_adapter)
+        # Phase 3.6-L-partial S1: its own flag, gating its own source only.
+        self._govuk_bank_holidays_adapter = bool(govuk_bank_holidays_adapter)
         self._allocations_path = allocations_path
         self._adapters: list = []
         self._pipelines: list = []
@@ -306,8 +309,11 @@ class IngestionService:
         from .sink import ServiceSink
 
         registry = load_registry(self._registry_path, self._allocations_path)
-        records = selected_records(registry, self.sources,
-                                   allow_real=self._ecb_fx_adapter)
+        records = selected_records(
+            registry, self.sources,
+            allow_real=self._ecb_fx_adapter,
+            allow_real_source_ids=(("govuk.bank_holidays",)
+                                   if self._govuk_bank_holidays_adapter else ()))
         # Phase 3.3-L: the adapter IS implemented (S3) and S2's privilege
         # migration IS applied, but **no observation path may carry real data**
         # — 3.3-L exit non-claim N-3. The one authorized real request runs from
@@ -319,10 +325,10 @@ class IngestionService:
         for record in records:
             if not record.is_synthetic:
                 raise RegistryInvalid(
-                    f"{record.source_id}: no real source runs in this service. The ECB adapter is "
-                    "implemented but is driven only by infra/ecb_fetch/run_single_fetch.py under "
-                    "the A-7 egress confinement; admitting real data to an observation path is "
-                    "outside 3.3-L (exit non-claim N-3) and needs a 3.4-L authorization")
+                    f"{record.source_id}: no real source runs in this service. A real adapter is "
+                    "driven only from infra/, under its own egress confinement; admitting real "
+                    "data to an observation path is outside 3.3-L (exit non-claim N-3) and "
+                    "3.6-L-partial, and needs its own authorization")
         # The owner's Option B condition, enforced rather than trusted: at most
         # one active generator configuration per `source_id`. Two selected
         # records sharing one is a **startup failure**, not a warning.

@@ -15,6 +15,7 @@ provider URL setting, because the component contacts nothing (AD-1 §1, D-24).
 | `CBDC_INGESTION_REGISTRY_PATH` | *(packaged)* | Override for `cbdc_ingestion/registry/sources.json`, for tests |
 | `CBDC_INGESTION_ALLOCATIONS_PATH` | *(packaged)* | Override for `cbdc_ingestion/registry/seed_allocations.json`, for tests |
 | `CBDC_INGESTION_SPOOL_DIR` | *(empty)* | Phase 3.4-S3: the durable handoff spool's directory. **Empty by default, which disables the spool and `GET /v2/events` entirely** (AD-3 H-1). A plain path, never a credential |
+| `GOVUK_BANK_HOLIDAYS_ADAPTER` | *(unset)* | Phase 3.6-L-partial S1: enables the Gate 3-approved `govuk.bank_holidays` real source. **Absent and off by default**, and `off`, `0`, `false` and `no` are off. It gates **only** that source: `ECB_FX_ADAPTER` never turns it on and this never turns the ECB source on. With it off the record is inert and no egress exists. It must be on **and** `CBDC_INGESTION_SOURCES` must name the source: either alone starts nothing. **No request has been made to `www.gov.uk`**, and the first real fetch needs its own named permission |
 | `ECB_FX_ADAPTER` | *(unset)* | Phase 3.3-L: enables the Gate 3-approved `ecb.fx.reference` real source. **Absent and off by default**, and `off`, `0`, `false` and `no` are off. With it off the record is inert and no egress exists. It must be on **and** `CBDC_INGESTION_SOURCES` must name the source: either alone starts nothing |
 | `CBDC_INGESTION_LOAD_MODE` | `off` | Phase 3.7-S (S2), owner decision **Q-2**: a synthetic load mode. `off` is the approved D-24 rate of **2 events/s** and is the default; `sustained` is AD-8 §6.2's **20 events/s** and `peak_a` its **100 events/s** burst rate. Nothing else is accepted — **`peak_b` (200/s) is NOT authorized** (AD-12 §3.3; AD-3 §10 X-1) |
 
@@ -92,6 +93,9 @@ class Settings:
     load_mode: str = DEFAULT_LOAD_MODE
     # Phase 3.3-L. False keeps the real ECB record inert (authorization §1).
     ecb_fx_adapter: bool = False
+    # Phase 3.6-L-partial S1. False keeps the real GOV.UK record inert, and it
+    # gates that source ONLY (L-G7, decision A-4).
+    govuk_bank_holidays_adapter: bool = False
 
     @property
     def uses_spool(self) -> bool:
@@ -175,4 +179,5 @@ def from_environment(env=None) -> Settings:
         spool_dir=(env.get("CBDC_INGESTION_SPOOL_DIR") or "").strip(),
         load_mode=load_mode,
         ecb_fx_adapter=_flag(env, "ECB_FX_ADAPTER"),
+        govuk_bank_holidays_adapter=_flag(env, "GOVUK_BANK_HOLIDAYS_ADAPTER"),
     )
