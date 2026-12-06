@@ -72,8 +72,34 @@ OUT_OF_DOMAIN = frozenset("""liquidity congestion venue venues bridge bridges la
 slippage ppo waterfall checkpoint""".split())
 
 
+# Two tokenizer defects, found by the KP-2 held-out failures and fixed here. Both are
+# ordinary text normalisation, not threshold tuning:
+#   1. Grouped numerals. `fact_to_document` renders the cap as "500,000.00 USD", which
+#      tokenised to {"500", "000", "00"}, so the query "500000" could never match the
+#      fact that states it. Digit-group separators are removed and a trailing ".00" is
+#      dropped before tokenising.
+#   2. Plurals. The 1010.311 fact says "deposit, withdrawal"; a question says "deposits
+#      and withdrawals" and matched neither. A conservative final-"s" strip on tokens
+#      longer than three characters folds the two together. It is deliberately not a
+#      real stemmer: "USD" and "EUR" must survive untouched, and a heavier stemmer
+#      would be a dependency.
+_GROUPED_NUMBER = re.compile(r"(?<=\d),(?=\d)")
+_TRAILING_CENTS = re.compile(r"(?<=\d)\.00(?![0-9])")
+
+
+def normalise(text: str) -> str:
+    return _TRAILING_CENTS.sub("", _GROUPED_NUMBER.sub("", text))
+
+
+def singular(token: str) -> str:
+    if len(token) > 3 and token.endswith("s") and not token.endswith(("ss", "us", "is")):
+        return token[:-1]
+    return token
+
+
 def tokenize(text: str) -> list:
-    return [t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in STOPWORDS and len(t) > 1]
+    raw = re.findall(r"[a-z0-9]+", normalise(text).lower())
+    return [singular(t) for t in raw if t not in STOPWORDS and len(t) > 1]
 
 
 def build_index(facts) -> dict:
@@ -92,13 +118,56 @@ def idf(token: str, index: dict) -> float:
     return math.log(index["n"] / (index["df"].get(token, 1.0) * index["n"]) + 1e-12) if index["df"].get(token) else 0.0
 
 
+# KP-4, conservative jurisdiction-aware abstention.
+#
+# The knowledge base is jurisdiction-scoped: a fact about India says nothing about the
+# Philippines. The two remaining held-out abstention failures were both of that shape -
+# a question about the Philippines and one about the UAE, each answered with the RBI
+# remittance fact, because "remittance" and "limit" are shared vocabulary. Scoring
+# cannot fix that: the right answer is that the base has no fact for that jurisdiction.
+#
+# The rule: if a query names a jurisdiction, and NO fact document mentions that
+# jurisdiction at all, abstain. The decision is made against the CORPUS, not against a
+# list of expected answers, so adding a Philippine fact makes Philippine queries
+# answerable with no change here. The terms below are the project's own corridors
+# (USA, IND, GBR, PHL, ARE, MEX) plus the EU, with their demonyms, currencies and
+# central banks - chosen from the project's domain, not from any query set.
+JURISDICTION_TERMS = {
+    "USA": ("usa", "us", "united", "state", "american", "fincen", "dollar"),
+    "IND": ("india", "indian", "rbi", "rupee", "inr"),
+    "EU": ("eu", "european", "euro", "eur", "ecb"),
+    "GBR": ("uk", "kingdom", "british", "britain", "fca", "sterling", "gbp"),
+    "PHL": ("philippine", "philippines", "filipino", "bsp", "php", "amlc"),
+    "ARE": ("uae", "emirate", "emirates", "cbuae", "dirham", "aed"),
+    "MEX": ("mexico", "mexican", "banxico", "mxn"),
+}
+
+
+def covered_jurisdictions(index: dict) -> frozenset:
+    """Which jurisdictions the corpus actually says something about."""
+    corpus = set().union(*index["docs"].values()) if index["docs"] else set()
+    return frozenset(j for j, terms in JURISDICTION_TERMS.items()
+                     if corpus & {singular(t) for t in terms})
+
+
+def named_jurisdictions(query: str) -> frozenset:
+    q = set(tokenize(query))
+    return frozenset(j for j, terms in JURISDICTION_TERMS.items()
+                     if q & {singular(t) for t in terms})
+
+
+def uncovered_jurisdiction(query: str, index: dict) -> frozenset:
+    """Jurisdictions the query names that the corpus is silent about."""
+    return named_jurisdictions(query) - covered_jurisdictions(index)
+
+
 def out_of_domain(query: str) -> bool:
     return bool(set(tokenize(query)) & OUT_OF_DOMAIN)
 
 
 def lexical_rank(query: str, index: dict) -> list:
     """(fact_id, score) best first, or [] to abstain."""
-    if out_of_domain(query):
+    if out_of_domain(query) or uncovered_jurisdiction(query, index):
         return []
     q = set(tokenize(query))
     ranked = []
@@ -203,8 +272,13 @@ def run(retriever: str = "lexical", knowledge_path=DEFAULT_KNOWLEDGE_PATH, query
         ranked = []
         for q in queries:
             got = adapter.retrieve(q["query"], top_k=3)
-            # The adapter grounds text back to fact_ids; it carries no score, so rank order is its own.
-            ranked.append([(fid, 1.0) for fid in got["grounded_fact_ids"]])
+            # `grounded_fact_ids` is a SORTED SET, so reading top-1 from it measures the
+            # alphabet, not the retriever. The per-result list preserves the search's own
+            # order, so rank is taken from there; `ground()` itself is Stage 1E shipped
+            # code used for explanations and audit, and is not changed for a measurement.
+            order = [fid for item in got["results"] for fid in item["fact_ids"]]
+            unknown = [i for it in got["results"] for i in it["unknown_fact_ids"]]
+            ranked.append([(fid, 1.0) for fid in dict.fromkeys(order + unknown)])
 
     result = evaluate(ranked, queries, known)
     result.update({
@@ -213,6 +287,7 @@ def run(retriever: str = "lexical", knowledge_path=DEFAULT_KNOWLEDGE_PATH, query
         "query_set_version": qset["query_set_version"],
         "query_set_sha256": hashlib.sha256(raw).hexdigest(),
         "min_idf_score": MIN_IDF_SCORE if retriever == "lexical" else None,
+        "covered_jurisdictions": sorted(covered_jurisdictions(build_index(kb.facts))),
         "discriminative_max_df": DISCRIMINATIVE_MAX_DF if retriever == "lexical" else None,
         "fact_count": len(kb.facts),
         "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -226,8 +301,10 @@ def main(argv=None) -> int:
     ap.add_argument("--cognee-mock", action="store_true",
                     help="drive the real adapter's grounding over a stand-in search (no cognee package)")
     ap.add_argument("--yes", action="store_true", help="required with --live")
-    ap.add_argument("--split", default=None, choices=("dev", "heldout"),
+    ap.add_argument("--split", default=None, choices=("dev", "heldout", "frozen2"),
                     help="evaluate one split only; omit for the whole set")
+    ap.add_argument("--query-set", default=None,
+                    help="an alternative query-set file, e.g. the frozen2 validation set")
     ap.add_argument("--out", default=None, help="output directory (default: a new timestamped one)")
     args = ap.parse_args(argv)
 
@@ -244,7 +321,8 @@ def main(argv=None) -> int:
     elif args.cognee_mock:
         retriever = "cognee-mock"
 
-    result = run(retriever=retriever, adapter=adapter, split=args.split)
+    result = run(retriever=retriever, adapter=adapter, split=args.split,
+                 query_set_path=args.query_set or QUERY_SET_PATH)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     out_dir = Path(args.out) if args.out else OUTPUT_ROOT / f"kp2_{retriever}_{result['split']}_{stamp}"
     out_dir.mkdir(parents=True, exist_ok=False)  # never overwrite a previous run

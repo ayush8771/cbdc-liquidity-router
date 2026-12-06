@@ -1,5 +1,10 @@
 # KP-2 — results against the pre-stated pass criteria
 
+> **Superseded in part by `docs/PHASE1_KP3_RESULTS.md` (6 December 2026).** KP-3
+> fixed two tokenizer defects, after which **C-3.2 and C-3.3 PASS** on the
+> held-out split (0.923 each). **C-3.4 still fails at 0.60.** The figures in §1
+> and §4.2 below are **preserved as measured** and are not edited.
+
 **Status: `[IMPLEMENTED — Gate 2 is NOT approved. Three retrieval criteria
 FAILED and are reported as failures]`. v1.0, 6 December 2026.** Branch
 `feature/phase1-kp1-knowledge`. Prepared under **D-26**: **no independent human
