@@ -1,7 +1,16 @@
 # Proposed minimum authorization — applying S2 to the target environment
 
-**Status: `[PROPOSAL — NOT GRANTED. Nothing has been applied to any target
-environment. Decisions Y-1 to Y-7 are undecided.]` v1.0, 6 December 2026.**
+**Status: `[GRANTED (Y-1 to Y-7, 6 December 2026) but NOT EXECUTED — STOPPED
+AT STEP 0 because the target database is UNCERTAIN, which the grant's own
+stop condition requires. Nothing has been applied to any database.]` v1.1,
+6 December 2026.**
+
+> **Stop record, 6 December 2026.** The owner approved **Y-1 to Y-7** with all
+> documented safeguards and instructed: *"If the target database is uncertain
+> or any check fails, stop without proceeding."* **It is uncertain, so the
+> apply did not start.** §8 records what was measured and what is needed. **No
+> backup was taken, no migration applied, no role created, no password
+> changed, and no service restarted.**
 Branch `feature/phase3-target-b`. Prepared under **D-26**: **no independent
 human review exists, and D-20 is NOT satisfied.**
 
@@ -112,7 +121,69 @@ behaviour unchanged**, and **`cbdc_retention` still granted nothing**.
 | **Y-6** | Accept that **M-3 is reversible only while no real row exists**, i.e. only before S3 | **ACCEPT, and record it.** It is the sharpest constraint in this document |
 | **Y-7** | Does S3 need **its own authorization** after §6 is green, or does Y-1 carry it? | **ITS OWN.** Y-1 authorizes a database change; S3 opens a trust boundary, which is a different decision |
 
-**Nothing is authorized by this document.** No migration has been applied to
+## 8. Stop record — why the apply did not start
+
+**Measured on 6 December 2026, before anything was changed.**
+
+### 8.1 Five candidate databases, and no way to tell which is the target
+
+| Candidate | What it is | Verdict |
+|---|---|---|
+| `cbdc-router-postgres-1` | The `infra/compose.yaml` project (`name: cbdc-router`), confirmed from the container's own `com.docker.compose.project.config_files` label, with a persistent volume `cbdc-router_pgdata` | **The only plausible target — and still not confirmed.** §8.2 |
+| `cbdc-p3s-5d552b92-postgres-1` | A disposable `p3_stack` e2e leftover | Not a target |
+| `cbdc-p3s-70f786a1-postgres-1` | A second disposable e2e leftover | Not a target |
+| `cbdc-a1b-pg` | A disposable A-1b fixture | Not a target |
+| `postgresql-x64-18` on `127.0.0.1:5432` | A native Windows service | Not a project database; no credential for it exists in the repository |
+
+**All four containers report `Up 42 minutes`, i.e. they were restored when
+Docker Desktop started**, not raised for this work. Three are plainly
+disposable. **A one-way step (§2's M-3) must not be aimed at a guess.**
+
+### 8.2 Two blocking facts about `cbdc-router`
+
+* **Its credentials are not available.** `infra/env/*.env` **do not exist on
+  disk** — only the `.example` files — so the stack is running on env files
+  that have since been deleted. `apply-db-roles.mjs` needs the **owner**
+  connection string **and five password files**, none of which can be derived.
+* **It shows no sign of ever having had `db-roles.sql` applied.**
+  `cbdc-router-backend-1` mounts **only** `dev-tokens.json` — no secret files —
+  so it was started from the plain `infra/compose.yaml`, which carries **no
+  `db-roles` service**: that service lives in `compose.review-test.yaml` and
+  `compose.oidc.yaml`. A stack with no role separation is **not** the
+  environment S2's privilege half is written for.
+
+### 8.3 A hazard the runbook did not state, found by stopping
+
+**Re-applying `db-roles.sql` ROTATES every role password.** Lines 49 to 53 are
+unconditional `ALTER ROLE … PASSWORD :…`. So applying the privilege half with
+**freshly generated** password files **changes `cbdc_app`'s password**, and a
+**running** backend holding the old one fails `password authentication failed`
+at its next connection — a different failure from the `permission denied`
+AD-8 §8.3.1 warns about, and one the step-6-before-restart rule does **not**
+catch, because the break happens at step 5.
+
+> **Added to the runbook as a precondition: the apply must reuse the EXISTING
+> role passwords**, from the same secret files the target stack was given, or
+> the services must be stopped and restarted with the new ones. **A fresh
+> `gen()` per role is correct only for a disposable stack.**
+
+### 8.4 What is needed to proceed
+
+1. **The target named unambiguously** — a compose project and its postgres
+   container, or an owner connection string.
+2. **The owner (schema-owner) connection string** for it.
+3. **The five role password files** — `db_app_password`,
+   `db_retention_password`, `db_seed_password`, `db_obs_reader_password` and the
+   new `db_review_reader_password` — **the first four being the values that
+   database already uses** (§8.3).
+4. **Confirmation that `db-roles.sql` has been applied there before**, or an
+   explicit decision that this apply establishes the role separation for the
+   first time — which is a larger change than S2 and would need its own look.
+
+**Until those exist, step 0 cannot be passed and the grant's stop condition
+holds.**
+
+**Nothing was applied by this document.** No migration has been applied to
 any target environment, no secret was created, **no provider fetch**, **no
 display** (**L-G1**, **D-1** unresolved), **no knowledge write** (**Gate 2
 authorizes none**), **T-7 untouched**, **Gates 1 and 4 CLOSED**, and **D-20 is
