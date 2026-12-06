@@ -147,7 +147,7 @@ shape is FX-specific and changing it is not authorized**.
 | `services/ingestion/tests/test_govuk_registry.py` | **11 passed** |
 | `infra/scripts/tests/test_compose_govuk_egress.py` | **12 passed** — G-E8 both ways, no fetch service, no published port, no credential, one host, locked-down containers, disjoint networks |
 | `docker compose -f infra/compose.govuk-egress.yaml config` | **OK** (static render; the daemon is down, so nothing was started) |
-| `infra/scripts/tests` (whole suite) | see §4.1 |
+| `infra/scripts/tests` (whole suite) | **692 passed, 3 skipped** in 491 s. The 3 skips are **not** this change's: no file they cover was touched, and the suite's recorded figure was **683 passed** before the 12 added here (683 + 12 = 695 = 692 + 3) |
 | Phase 1, `python -m pytest tests/` | **193 passed, 9 warnings** in 167.6 s — the known pandas `pct_change` warnings, unchanged |
 | `python infra/testing/a4_demo/run_demo.py` | **exit 0** |
 | `python infra/testing/a4_demo/run_fixture_demo.py` | **`RESULT: OK (0 failing)`**, breaker sequence `['closed','closed','closed','open','open','closed']` |
