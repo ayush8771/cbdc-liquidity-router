@@ -12,6 +12,18 @@ an impression. **Knowledge-layer writes remain disabled**, and **no Phase 3
 code writes knowledge** (`docs/PHASE3_36S_EXIT.md`: "No knowledge is written:
 Gate 2 stays CLOSED").
 
+> **Dated correction, 6 December 2026, after Gate 2 was decided.** **Gate 2 is
+> APPROVED**, under **D-26**, on `docs/PHASE1_GATE2_DECISION_RECORD.md` v1.3
+> (branch `feature/phase1-kp1-knowledge`, commit `5d8af33`), expressly accepting
+> its limitations **L-1 to L-9**, including that **C-3.5 is PARTLY MET** and that
+> **D-20 is NOT satisfied**. **Nothing else below changes, and no conclusion
+> moves.** Gate 2's approval **authorizes no implementation** (its **O-2**), so
+> **no knowledge write exists or may be built**, and a knowledge write still
+> needs **its own authorization**. Where a line below reads "Gate 2 is CLOSED"
+> as a reason, read "**no knowledge write is authorized**", which is still true.
+> Historical exit and grant records are **not** rewritten: each was accurate
+> when granted, and this correction applies to the forward-looking documents.
+
 ## 1. What Gate 2 governs, exactly
 
 `PHASE3_SCOPE.md` §5 **D-4**: Gate 2 blocks **knowledge-layer updates only**.

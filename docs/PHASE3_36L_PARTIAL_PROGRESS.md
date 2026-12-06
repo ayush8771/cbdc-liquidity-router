@@ -81,7 +81,7 @@ is stated rather than counted: **a check that cannot fail is not evidence**.
 
 **`docker compose -f infra/compose.govuk-egress.yaml run --rm egress-check`
 has never been run**, and neither has the ECB check's **re-run that G-E8
-forces** (counts would move **22 → 24** and **23 → 25** with the two added
+forces** — **re-checked on 6 December 2026 and still UNVERIFIED** (counts would move **22 → 24** and **23 → 25** with the two added
 assertions). **Docker is not running on this machine**
 (`failed to connect to the docker API … dockerDesktopLinuxEngine`). So S5's
 evidence here is **static only**: `docker compose config` parses the file, and
@@ -176,7 +176,19 @@ passing** (**Z-8**).
 * **L-7** **No request has been made** and none may be before **Z-6**.
 * **L-8** **D-20 NOT satisfied** — the owner is the sole reviewer.
 
-## 6. State
+## 6. S2 readiness, prepared and not started
+
+`docs/PHASE3_36L_S2_READINESS.md` v1.0 turns the S2 design into an executable
+runbook for **Z-3**, **Z-4** and **Z-7**: the exact SQL for **M-1 to M-7**, the
+**four `REVOKE ALL` lines the new role is most easily missed from**, Z-7's three
+credential touch points beside the observed reader's (including the **`NOT RUN`
+rather than silently passing** behaviour `verify-db-roles.mjs` already has), the
+**V-M6** harness that must pass **before M-4**, the **three M-8 call sites**
+(`store.ts:140` and `:150` break; `:116` and `:139` do not), the six-step
+atomic runbook, and the seven evidence assertions. **Nothing is decided and S2
+is not started.**
+
+## 7. State
 
 **Gates 1, 2 and 4 stay CLOSED**; **Gate 3 covers two sources and two event
 types**; **`ppoProjected` stays disabled**; **the D-24 defaults are unchanged** —

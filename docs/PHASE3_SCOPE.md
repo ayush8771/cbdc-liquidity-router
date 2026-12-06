@@ -619,6 +619,7 @@ Each workstream restates the roadmap, marks what the approved decisions settle, 
 - **[ROADMAP]** (§4.C) "Where Stage 1E establishes a reliable Cognee integration."
 - **[APPROVED]** The A-4 rules, the cap-sync test, and no feasibility effect from dated or corridor-scoped facts without an approved environment change.
 - **Evidence:** a knowledge base populated with real, cited facts (a Phase 1 item); a retrieval-quality measurement, since none exists; the review-queue design (AD-12); and a written decision on P5.
+- **[APPROVED] 6 December 2026: Gate 2 is APPROVED**, under **D-26**, on `docs/PHASE1_GATE2_DECISION_RECORD.md` v1.3 (commit `5d8af33`), accepting limitations **L-1 to L-9** (**C-3.5 PARTLY MET**, **D-20 NOT satisfied**). **It authorizes no implementation** (its **O-2**): **no automatic knowledge write exists or may be built**, and any knowledge write needs **its own authorization**. Lines elsewhere in this document that treat Gate 2 as closed are read as "**no knowledge write is authorized**".
 
 ### Gate 3 — Provider approval (per provider)
 
