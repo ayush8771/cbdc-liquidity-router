@@ -1,0 +1,28 @@
+{
+  "query_set_version": "2026-12-06.1",
+  "description": "KP-1 retrieval-quality query set. Hand-written by the project author against the four facts in data/knowledge/regulatory_facts.json. 'expected_fact_ids': [] means the correct behaviour is abstention - no applicable fact. These queries are a regression baseline for THIS base, not a general retrieval-quality benchmark.",
+  "queries": [
+    {"query": "how much may an Indian resident remit abroad in one year?", "expected_fact_ids": ["rbi_lrs_annual_limit_usd_250000"]},
+    {"query": "what is the Liberalised Remittance Scheme limit?", "expected_fact_ids": ["rbi_lrs_annual_limit_usd_250000"]},
+    {"query": "RBI annual outward remittance allowance for resident individuals", "expected_fact_ids": ["rbi_lrs_annual_limit_usd_250000"]},
+    {"query": "is the LRS scheme available to partnership firms or trusts?", "expected_fact_ids": ["rbi_lrs_annual_limit_usd_250000"]},
+    {"query": "which rule applies to remittances sent from India?", "expected_fact_ids": ["rbi_lrs_annual_limit_usd_250000"]},
+    {"query": "what records must a US financial institution keep for a funds transfer?", "expected_fact_ids": ["us_funds_transfer_recordkeeping_usd_3000"]},
+    {"query": "funds transfer recordkeeping threshold in dollars", "expected_fact_ids": ["us_funds_transfer_recordkeeping_usd_3000"]},
+    {"query": "31 CFR 1010.410 nonbank financial institutions", "expected_fact_ids": ["us_funds_transfer_recordkeeping_usd_3000"]},
+    {"query": "transmittal of funds of 3000 or more", "expected_fact_ids": ["us_funds_transfer_recordkeeping_usd_3000"]},
+    {"query": "FinCEN recordkeeping duty on a transmittal of funds", "expected_fact_ids": ["us_funds_transfer_recordkeeping_usd_3000"]},
+    {"query": "when did Regulation (EU) 2023/1113 start to apply?", "expected_fact_ids": ["eu_tfr_2023_1113_application_date"]},
+    {"query": "transfer of funds regulation date of application", "expected_fact_ids": ["eu_tfr_2023_1113_application_date"]},
+    {"query": "which regulation repealed Regulation (EU) 2015/847?", "expected_fact_ids": ["eu_tfr_2023_1113_application_date"]},
+    {"query": "information accompanying transfers of funds and crypto-assets", "expected_fact_ids": ["eu_tfr_2023_1113_application_date"]},
+    {"query": "what is the maximum size of a single cross-border transfer the simulator permits?", "expected_fact_ids": ["global_max_single_transfer_usd"]},
+    {"query": "single transfer cap of 500000 USD", "expected_fact_ids": ["global_max_single_transfer_usd"]},
+    {"query": "which fact is a project assumption rather than a real regulation?", "expected_fact_ids": ["global_max_single_transfer_usd"]},
+    {"query": "what is the bridge liquidity on the GBR to PHL corridor?", "expected_fact_ids": []},
+    {"query": "which venue has the lowest fee for AED to MXN?", "expected_fact_ids": []},
+    {"query": "what is the Philippine outward remittance documentation threshold?", "expected_fact_ids": []},
+    {"query": "what does FATF Recommendation 16 require?", "expected_fact_ids": []},
+    {"query": "which TARGET days is the euro settlement system closed?", "expected_fact_ids": []}
+  ]
+}

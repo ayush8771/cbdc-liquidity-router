@@ -7,7 +7,7 @@ the same facts for retrieval/explanation and never replaces this file.
 Fact fields:
     fact_id         unique id
     rule_type       one of RULE_TYPES
-    value           rule value (number for max_single_transfer_usd, null for restricted_corridor)
+    value           rule value (number for max_single_transfer_usd, null for every other rule type)
     scope           {"sender": ISO3 | "*", "receiver": ISO3 | "*"}
     effective_from  "YYYY-MM-DD" or null (unbounded)
     effective_to    "YYYY-MM-DD" or null (unbounded), inclusive
@@ -28,7 +28,11 @@ import pandas as pd
 DEFAULT_KNOWLEDGE_PATH = Path(__file__).resolve().parents[2] / "data" / "knowledge" / "regulatory_facts.json"
 
 SCHEMA_VERSION = 1
-RULE_TYPES = {"max_single_transfer_usd", "restricted_corridor"}
+# Feasibility rule types are the two StaticMemoryProvider._decide reads. "informational" is
+# read by nobody there, which is how P5 ("a knowledge update never affects feasibility") is
+# enforced structurally rather than by care. See docs/PHASE1_KNOWLEDGE_POPULATION_PROPOSAL.md.
+FEASIBILITY_RULE_TYPES = {"max_single_transfer_usd", "restricted_corridor"}
+RULE_TYPES = FEASIBILITY_RULE_TYPES | {"informational"}
 PROVENANCE_TAGS = {"real_regulation", "real_operational", "project_assumption", "synthetic"}
 WILDCARD = "*"
 

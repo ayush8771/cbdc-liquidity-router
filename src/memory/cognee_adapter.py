@@ -199,8 +199,10 @@ def fact_to_document(fact: Fact) -> str:
     eff_to = fact.effective_to.strftime("%Y-%m-%d") if fact.effective_to is not None else "unbounded"
     if fact.rule_type == "max_single_transfer_usd":
         rule = f"A single cross-border transfer must not exceed {fact.value:,.2f} USD."
-    else:
+    elif fact.rule_type == "restricted_corridor":
         rule = f"Transfers on the corridor {fact.sender} -> {fact.receiver} are restricted."
+    else:
+        rule = "Informational only: this fact never affects routing feasibility."
     return "\n".join([
         f"fact_id: {fact.fact_id}",
         f"rule_type: {fact.rule_type}",
