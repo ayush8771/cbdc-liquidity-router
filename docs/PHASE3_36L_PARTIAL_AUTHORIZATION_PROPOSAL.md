@@ -1,7 +1,9 @@
 # Proposed bounded authorization — Phase 3.6-L-partial, S1 to S6
 
-**Status: `[AUTHORIZATION PROPOSAL — NOT GRANTED. Decisions Z-1 to Z-10 are
-undecided and await the owner. No code, migration, Compose file, flag,
+**Status: `[FINAL AUTHORIZATION PROPOSAL — NOT GRANTED. Decisions Z-1 to Z-10
+are undecided and await the owner. v1.1 adds §2.1's start-now split, folds
+G-E8 into the specification, and makes M-6's live capture and M-8's atomicity
+preconditions rather than follow-ups. No code, migration, Compose file, flag,
 allowlist or test changed. No request has been made to `www.gov.uk`.]` v1.0,
 6 December 2026.** Branch `feature/phase3-target-b`. Prepared under **D-26**:
 **no independent human review exists, and D-20 is NOT satisfied.**
@@ -15,8 +17,8 @@ Prepared under the owner's **D-6** of 6 December 2026, which approved the
 | Record | What it fixes |
 |---|---|
 | `docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md` **v1.2** | Gate 3 **APPROVED** for `govuk.bank_holidays`; **L-G1 to L-G8**; **D-1 UNRESOLVED**, display **BLOCKED** |
-| `docs/PHASE3_36L_AD10_EGRESS_AMENDMENT_PROPOSAL.md` **v1.1** | **A-1, A-3, A-4 adopted**; **A-2 verified**; **§3.5.2 text still unapproved**; **G-E8** proposed |
-| `docs/PHASE3_36L_S2_MIGRATION_PROPOSAL.md` **v1.1** | **S2-1/2/4/5 accepted as design**; **M-6 and S2-3 resolved**; **M-8 found** |
+| `docs/PHASE3_36L_AD10_EGRESS_AMENDMENT_PROPOSAL.md` **v1.1** | **A-1, A-3, A-4 adopted**; **A-2 verified**; **§3.5.2 text still unapproved**; **G-E8 is now a control in §3.5.2**, with cross-host tests both ways |
+| `docs/PHASE3_36L_S2_MIGRATION_PROPOSAL.md` **v1.1** | **S2-1/2/4/5 accepted as design**; **S2-3 resolved**; **M-6 PROVISIONAL** with **V-M6-1 to V-M6-4** gating M-4; **M-8** with atomicity requirements **A-M8-1 to A-M8-3** |
 
 ## 1. What this would authorize, and the bound on all of it
 
@@ -51,6 +53,26 @@ Prepared under the owner's **D-6** of 6 December 2026, which approved the
 | **S5** | **Egress** | The second `internal` network and second unmodified `egress_proxy.py` instance, its own evidence run, **plus G-E8** | **AD-10 §3.5.2 approved** (**Z-1**) |
 | **S6** | **End to end** | fetch → quarantine → human review → decision, through real Nginx, backend as `cbdc_app`, observed family on `cbdc_review_reader_observed`. Effect = **a P-5 record plus a `SecurityEvent` in one transaction** (3.6-S **D-6** option (i)) **and nothing else** | S1 to S5 |
 
+### 2.1 What can start now, and what cannot
+
+**Three slices are startable the moment Z-5 is granted. Three are not, and each
+is blocked by a named thing rather than by caution.**
+
+| Slice | Startable on Z-5 alone? | Blocked by |
+|---|---|---|
+| **S1** registry record | **YES** | nothing. Inert by default, no network, no database |
+| **S4** adapter | **YES** | nothing — **provided no real request is made.** Its faults are a **local in-process injector**, and **Z-6**'s named fetch permission is what stands between it and the provider. **S4's code may exist and be tested before S5 exists**, because with no second network there is no path out at all |
+| **S2** isolation | **NO** | **Z-2 / V-M6-1 to V-M6-4** (the live statement capture, which needs a database and **Docker, unavailable on the machine this was prepared on**) and **Z-3 / M-8** |
+| **S3** intake boundary | **NO** | **S2 complete, applied, roles applied and verified live** (**A-M8-3**) |
+| **S5** egress | **NO** | **Z-1** — the AD-10 §3.5.2 amendment including **G-E8** |
+| **S6** end to end | **NO** | S1 to S5, and **Z-6**'s named first-fetch permission |
+| **The first real fetch** | **NO** | **Z-6**, a **separate named permission**, as 3.3-L's **G-9** was |
+| **Any display** | **NEVER, in this slice** | **D-1** unresolved, **L-G1**. Not a sequencing matter — out of scope |
+
+**So the practical answer: S1 and S4 can begin on Z-5; S2 cannot begin until a
+database is available and M-8 is approved; and nothing touches the provider
+until Z-1, S5 and Z-6 all exist.**
+
 **S2 before S3 is non-negotiable.** The isolation must exist before the intake
 opens, or a real row lands in an unisolated table — the failure every exit
 record since 3.4-S has refused. **S5 before any real fetch**: with no second
@@ -76,12 +98,14 @@ all.
 |---|---|
 | **C-1** | A default build mounts no GOV.UK path: the flag off, `selected_records(allow_real=False)` failing closed, asserted |
 | **C-2** | **Live privilege checks**: `cbdc_app` cannot read `QuarantinedEventObserved` or the base table; `cbdc_review_reader_observed` cannot read the synthetic view and cannot `INSERT`, `UPDATE` or `DELETE` anywhere; `cbdc_retention` granted nothing; every 3.6-S behaviour unchanged, its **43/43** append-only checks included |
-| **C-3** | The **generated insert statement** captured with `log: ["query"]` and asserted to carry **no conflict target** (**Z-2**) |
+| **C-3** | **V-M6-1 to V-M6-4**: the **shipped** `quarantine()` path run with `log: ["query"]` against a live PostgreSQL, the statement **asserted** to carry `ON CONFLICT DO NOTHING`, **no conflict target** and **no `RETURNING`**, **before M-4 is applied**. A printed statement nobody asserts is not evidence |
+| **C-3a** | **A-M8-1 to A-M8-3**: M-8's reads and the migration in **one change**; `db-roles.sql` applied after it and **`verify-db-roles.mjs` green before the services restart** (**AD-8 §8.3.1**); **S2 verified live before any S3 code lands** |
 | **C-4** | Fault set **T-1 to T-6** against a **local in-process injector**, classification read from the adapter's own report |
 | **C-5** | **≤1 fetch/day** asserted in code, as 3.3-L's **D-G3-7** ceiling is |
 | **C-6** | An unrecognised key, division, date format or shape is a **reported fault**, never coerced, never silently dropped (**L-G3**) |
 | **C-7** | **No HTML parser and no ScrapeGraphAI** present on the path, asserted at source level (**L-G5**) |
-| **C-8** | A new egress check in the shape of the existing **22/22**: direct outbound impossible including to `www.gov.uk` itself, `CONNECT` refused off-list, ports 80 and 22 refused, no proxy variable, no credential — **plus G-E8 both ways** |
+| **C-8** | A new egress check in the shape of the existing **22/22**: direct outbound impossible including to `www.gov.uk` itself, `CONNECT` refused off-list, ports 80 and 22 refused, no proxy variable, no credential |
+| **C-8a** | **G-E8 both ways, six assertions**: each instance proves **direct outbound to the other provider is impossible**, **`CONNECT` to it is refused `403`**, and **its own host is still admitted through its own proxy**. Counts move **22 → 25** and **23 → 26**; the existing records stay valid for the configuration they were taken on, and each check names the instance it ran in |
 | **C-9** | **No displayed value anywhere**, asserted (**L-G1**, **D-1** unresolved) |
 | **C-10** | **No knowledge write on the path**, asserted at source level |
 | **C-11** | End to end on a real item, through real Nginx, with the approval's effect being a P-5 row and a `SecurityEvent` in one transaction and nothing else |
@@ -116,10 +140,10 @@ and **D-20 is NOT satisfied**, the owner being the sole reviewer throughout.
 | Ref | Decision | Recommendation |
 |---|---|---|
 | **Z-1** | Approve **AD-10 §3.5.2** as an amendment, including **G-E8** and the re-run it forces | **APPROVE.** **S5 is blocked without it** |
-| **Z-2** | Require the **generated statement captured live** (`log: ["query"]`) before **M-4** is applied, M-6's resolution being inferred and not observed | **REQUIRE IT.** Docker was unavailable here; this is the one step that turns §3's resolution into evidence |
-| **Z-3** | Approve **M-8** — the two `quarantinedEvent` reads rewritten as **raw SQL against the views**, no Prisma `views` preview, shipping **in the same change** as the migration | **APPROVE.** Without it the migration breaks the running queue |
+| **Z-2** | Require **V-M6-1 to V-M6-4** — the shipped path's generated statement captured live and **asserted** — before **M-4** is applied, **M-6 staying PROVISIONAL until then** | **REQUIRE IT.** Docker was unavailable here, so this is the one step that turns inference into evidence. **No privilege is granted "just in case" while it is open** |
+| **Z-3** | Approve **M-8** — the two `quarantinedEvent` reads rewritten as **raw SQL against the views**, no Prisma `views` preview — with **A-M8-1 to A-M8-3**: one change, `verify-db-roles.mjs` green before restart, and **S2 verified live before any S3 code** | **APPROVE.** Without it the migration breaks the running queue, and without A-M8-3 the intake could open onto a half-built isolation |
 | **Z-4** | Approve the **S2 migration proposal v1.1** as the statement list (**M-1 to M-7**) | **APPROVE**, subject to **Z-2** |
-| **Z-5** | Grant **S1 to S6** on §1's five bounds, in §2's order | **GRANT**, slice by slice, as 3.3-L and 3.4-L were |
+| **Z-5** | Grant **S1 to S6** on §1's five bounds, in §2's order, with **§2.1's split**: **S1 and S4 may start immediately**, the rest on their named prerequisites | **GRANT**, slice by slice, as 3.3-L and 3.4-L were |
 | **Z-6** | Is **S4's first real fetch** inside this authorization, or does it need a named, separate permission as 3.3-L's **G-9** did? | **A SEPARATE PERMISSION.** 3.3-L authorized **one** fetch explicitly, and that is the precedent worth keeping: a provider contact should be a thing the owner says yes to by name |
 | **Z-7** | Does the **observed review connection** need its own credential in `infra/env`? | **YES** (**S2-4**). No secret appears in any document |
 | **Z-8** | Is **C-12's backend integration suite** required with a live `DATABASE_URL`? | **YES.** The project's own pre-push rule exists because that suite is skipped without one and has caught regressions `npm test` could not |

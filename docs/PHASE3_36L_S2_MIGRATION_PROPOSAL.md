@@ -1,7 +1,8 @@
 # Proposed 3.6-L-partial S2 migration — AD11-D5 isolation for `QuarantinedEvent`
 
-**Status: `[S2-1, S2-2, S2-4 and S2-5 ACCEPTED as design decisions only. M-6
-and S2-3 are RESOLVED (§6, §7). A new blocker M-8 was found (§8). No migration
+**Status: `[FINAL for owner decision. S2-1, S2-2, S2-4 and S2-5 ACCEPTED as
+design decisions only. S2-3 is RESOLVED (§7). M-6 is PROVISIONAL (§6) and stays
+so until the generated statement is captured live. A new blocker M-8 was found (§8). No migration
 written, generated or applied; no privilege, role, view, schema, trigger or
 code changed.]` v1.1, 6 December 2026.** Branch `feature/phase3-target-b`. Prepared under
 **D-26**: **no independent human review exists, and D-20 is NOT satisfied.**
@@ -44,7 +45,7 @@ finding is carried below.
 | **M-3** | Drop the `= 'synthetic'` CHECK; add `CHECK ("provenanceClass" IN ('synthetic','real'))` | The CHECK **stops being the isolation** and becomes a domain constraint. **This is the one statement that opens the door, and it is why M-4 to M-7 must land in the same migration.** A bare `IN` with no privilege split would be the exact failure this proposal exists to prevent |
 | **M-4** | `REVOKE SELECT ON "QuarantinedEvent" FROM cbdc_app;` | Removes `cbdc_app`'s ability to read the real family at all |
 | **M-5** | `GRANT SELECT ON "QuarantinedEventSynthetic" TO cbdc_app;` | Restores the synthetic reads it has today |
-| **M-6** | **RESOLVED (§6): grant NOTHING on the base table.** The writer needs no `SELECT` at all | 3.3-L needed `SELECT ("seq")` because its writer used `RETURNING`. This writer deliberately does not — §6 |
+| **M-6** | **PROVISIONAL (§6): grant NOTHING on the base table.** The writer needs no `SELECT` at all. **Not settled until the generated statement is captured live — see §6.3, which is a precondition of M-4** | 3.3-L needed `SELECT ("seq")` because its writer used `RETURNING`. This writer deliberately does not — §6 |
 | **M-7** | `CREATE ROLE cbdc_review_reader_observed LOGIN;` + `GRANT USAGE ON SCHEMA public` + `GRANT SELECT ON "QuarantinedEventObserved"` **and nothing else** | Mirrors `cbdc_obs_reader_observed`. **No DELETE, no TRUNCATE, no INSERT, no privilege on the base table, no sequence, no other table** |
 
 **Not proposed, and this is a decision not an omission (D-5, approved):**
@@ -122,7 +123,7 @@ real PostgreSQL with migrations and `db-roles.sql` applied:
 | **S2-4** | **[ACCEPTED — YES]** Is a **new role password** needed in `infra/env`? | **YES**, as `cbdc_obs_reader_observed` has one. **No secret appears in any document**, and `db-roles.sql` takes it as a `:variable` |
 | **S2-5** | **[ACCEPTED — NO]** Does `cbdc_review_reader_observed` get **any** write privilege? | **NO.** Unlike 3.4-L's replay reader, this path has **no durable cursor** — the queue is re-derived each request, as 3.5-L's display path is. **If implementation finds it needs one, that is a new proposal, not an extension of this one** |
 
-## 6. M-6 RESOLVED — the writer needs no `SELECT`, and no conflict target exists
+## 6. M-6 PROVISIONAL — the writer needs no `SELECT`, and no conflict target exists
 
 **Two independent reasons, both read off the repository.**
 
@@ -155,6 +156,8 @@ project's own reading already matches: `src/contextClaims/store.ts:36` —
 the **synthetic view only**. **No excessive privilege, and no read path to the
 real family.**
 
+### 6.3 Why this is PROVISIONAL, and the gate it must pass
+
 > **LIMITATION, stated rather than hidden.** This was **not** confirmed against
 > a live query log: **Docker is not running on this machine**
 > (`failed to connect to the docker API … dockerDesktopLinuxEngine`), so no
@@ -167,6 +170,20 @@ real family.**
 > `DO NOTHING` in raw SQL — `src/observations/replayStore.ts:184-199` is the
 > precedent, with its live assertion on the unique-index count — or **M-6
 > becomes a column grant and this resolution is void**.
+
+**M-6 is therefore PROVISIONAL, and the capture is a precondition of M-4, not a
+follow-up.** The required form, so it cannot be satisfied loosely:
+
+| # | Requirement |
+|---|---|
+| **V-M6-1** | A `PrismaClient` with **`log: ["query"]`** runs the **shipped** `store.ts` `quarantine()` path — not a hand-written query — against a **live PostgreSQL** with the migrations applied |
+| **V-M6-2** | The logged statement is **asserted** to contain `ON CONFLICT DO NOTHING` and **no conflict target** (no `ON CONFLICT (`), and **no `RETURNING`**. A printed statement nobody asserts is not evidence — the 3.7-L lesson of five checks that printed PASS while proving nothing |
+| **V-M6-3** | The assertion runs **before M-4 is applied**, on the pre-migration privileges, so a failure costs nothing |
+| **V-M6-4** | **If a target or a `RETURNING` appears, M-4 is not applied.** The writer moves to target-less `DO NOTHING` in raw SQL (`replayStore.ts:184-199`, with its live unique-index assertion) **or** M-6 becomes a column grant and the migration proposal returns for a new decision |
+
+**No privilege is granted "just in case" while this is open.** Granting a column
+`SELECT` to cover the possibility would be the excessive privilege this
+proposal exists to avoid.
 
 ## 7. S2-3 RESOLVED — the write-side index is the control, not the read
 
@@ -220,12 +237,20 @@ emit the **base table name**:
 > `views` preview feature** — a preview feature on the isolation boundary is a
 > worse bet than raw SQL with a precedent in this repository.
 
-**Consequence for ordering, and it is strict:** **M-8's code must ship in the
-same change as M-1 to M-7.** Applying the migration without it leaves the
-running review queue answering `permission denied for table QuarantinedEvent` —
-the 3.4-L failure mode (*"the only role allowed to read the observed family was
-the only one that could not record how far it had read"*), repeated one layer
-up. **M-8 is a code change and is NOT made here.**
+### 8.1 Atomicity — M-8 and the migration are one change, and S2 precedes S3
+
+**Strict, and it is three separate requirements, not one.**
+
+| # | Requirement |
+|---|---|
+| **A-M8-1** | **M-8's code and migration `M-1` to `M-7` are one commit and one deployment step.** Applying the migration without the rewritten reads leaves the running review queue answering `permission denied for table QuarantinedEvent` — the 3.4-L failure mode (*"the only role allowed to read the observed family was the only one that could not record how far it had read"*), repeated one layer up |
+| **A-M8-2** | **Order inside the change: `db-roles.sql` is applied after the migration**, as every prior slice does, and **`verify-db-roles.mjs` runs before the services are restarted** — **AD-8 §8.3.1**, corrected 6 December 2026, because a backend started against a grant-less database fails with `permission denied` at its first query and reads as an application fault rather than an incomplete step |
+| **A-M8-3** | **S2 completes — applied, roles applied, verified live — before any S3 code lands.** The intake must not be able to admit a real envelope during the window where the isolation is half-built. **This is D-6's "S2 before S3" at statement granularity**, and it is the failure every exit record since 3.4-S has refused |
+
+**There is no partial-credit path.** A reviewer cannot be shown real items by a
+half-applied S2, because `cbdc_app` either can read the base table (no
+isolation) or cannot (and the reads must already be rewritten). **M-8 is a code
+change and is NOT made here.**
 
 **Nothing is authorized by this document.** No migration exists, none may be
 written until **M-8 is authorized and §6's live statement capture is done**, and none may be applied without its own

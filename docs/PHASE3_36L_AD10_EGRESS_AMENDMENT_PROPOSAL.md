@@ -1,7 +1,8 @@
 # Proposed AD-10 §3.5.2 — a second egress instance for `govuk.bank_holidays`
 
-**Status: `[A-1, A-3 and A-4 ADOPTED as design decisions. A-2 VERIFIED and
-answered. The section 3.5.2 text is still UNAPPROVED as an AD-10 amendment,
+**Status: `[FINAL for owner decision. A-1, A-3 and A-4 ADOPTED as design
+decisions; A-2 VERIFIED and answered; G-E8 INCORPORATED into §3.5.2 as a
+control. The section 3.5.2 text is still UNAPPROVED as an AD-10 amendment,
 and nothing is implemented.]` v1.1, 6 December 2026.** No code, Compose file,
 allowlist, flag or test changed. **No request has been made to `www.gov.uk`.** Branch `feature/phase3-target-b`. Prepared under **D-26**: **no
 independent human review exists, and D-20 is NOT satisfied.**
@@ -49,7 +50,8 @@ instance, and it is the reason this is an addition rather than an edit.
 | **G-E4** | The proxy **tunnels bytes and cannot read them**; the client verifies the provider's certificate itself (**T-7**, outbound TLS verification mandatory, never disabled) | as **E-4** |
 | **G-E5** | **Redirects are never followed.** A 3xx reaches the adapter as a status and is refused `redirect_not_allowed`. A redirect off the allowlisted host is refused by **G-E1 and G-E2**, not by the client's goodwill | as **E-5** |
 | **G-E6** | **No proxy variable** in the fetcher's environment and **no credential**: the interface is keyless (**V-6**) | asserted by **G-E7** |
-| **G-E7** | **Live evidence**: a new check in the shape of `infra/ecb_fetch/egress_check.py`, run inside `govuk_private` — the proxy reachable; **direct outbound impossible to off-list hosts and to the allowlisted host itself**; `CONNECT` refused for every off-list host, **`data-api.ecb.europa.eu` among them**; a plain `GET` refused; ports 80 and 22 refused; a control proxy with a neutral allowlist admitting what it names; no proxy variable; no credential | a new `infra/govuk_fetch/egress_check.py` or an equivalent |
+| **G-E7** | **Live evidence**: a new check in the shape of `infra/ecb_fetch/egress_check.py`, run inside `govuk_private` — the proxy reachable; **direct outbound impossible to off-list hosts and to the allowlisted host itself**; a plain `GET` refused; ports 80 and 22 refused; a control proxy with a neutral allowlist admitting what it names; no proxy variable; no credential | a new `infra/govuk_fetch/egress_check.py` or an equivalent |
+| **G-E8** | **Cross-host confinement, asserted in both directions.** Each instance's off-list set **names the other instance's allowlisted host**, so each proves it **cannot reach the other provider** — which is the whole point of separate instances and was **unasserted** before (§6.1). Three assertions per instance: **direct outbound to the other host is impossible**, **`CONNECT` to it is refused `403`**, and **the instance's own host is still admitted through its own proxy** (so a mis-set allowlist cannot pass by refusing everything) | the GOV.UK check's `OFF_LIST` gains `data-api.ecb.europa.eu`; the ECB check's `OFF_LIST` gains `www.gov.uk`, in `infra/ecb_fetch/egress_check.py` |
 
 > **Scope limits, stated so they are not read as more than they are.** A
 > **standalone** Compose file: it extends no existing stack, adds no service to
@@ -125,18 +127,26 @@ recorded.
 tunnel cannot reach GOV.UK"* would be an **unasserted** claim — exactly the
 class of silent assumption §6's verification exists to prevent.
 
-> **G-E8 (proposed).** Each instance's off-list set **names the other
-> instance's allowlisted host**: `www.gov.uk` is added to the ECB check's
-> `OFF_LIST`, and `data-api.ecb.europa.eu` to the GOV.UK check's. Each then
-> proves it **cannot reach the other's provider**, which is the property the
-> separate-instance design is for.
+**G-E8 is now a control in §3.5.2**, not a suggestion: the cross-host tests are
+part of the specification, and an instance without them does not meet it.
 
-**This is a code change to a check script, so it is NOT made here.** It belongs
-to the implementing authorization, and adding `www.gov.uk` to `OFF_LIST`
-**re-runs the ECB check by necessity** — so **A-2's "no re-run required" is
-true of the amendment and false of G-E8**, and the two must not be conflated.
-The re-run count would change from 22 to 23 and from 23 to 24; **the existing
-records stay as the evidence for the configuration they were taken on**.
+**This is still a code change to a check script, and it is NOT made here.** It
+belongs to the implementing authorization. Two consequences the owner should
+decide knowingly:
+
+* **Adding `www.gov.uk` to the ECB check's `OFF_LIST` re-runs that check by
+  necessity.** So **A-2's "no re-run required" is true of the amendment and
+  false of G-E8**, and the two must not be conflated. The counts move from
+  **22 to 25** and **23 to 26** (three G-E8 assertions each); **the existing
+  22/22 and 23/23 records stay valid as the evidence for the configuration they
+  were taken on**, and the new runs are additional records, not corrections.
+* **`OFF_LIST` membership must not be read as "this host is forbidden
+  everywhere."** It means *this instance cannot reach it*. The ECB instance
+  refusing `www.gov.uk` is the assertion; the GOV.UK instance admitting it is
+  the design. **A reader seeing `www.gov.uk` in an off-list must not conclude
+  the project cannot reach it**, and the check's own output should say which
+  instance it ran in — the 3.7-L S3 lesson, where a check that did not name its
+  container proved less than it appeared to.
 
 ## 7. Status
 
