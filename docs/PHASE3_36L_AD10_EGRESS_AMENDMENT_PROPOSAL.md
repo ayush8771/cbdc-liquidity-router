@@ -1,8 +1,9 @@
 # Proposed AD-10 §3.5.2 — a second egress instance for `govuk.bank_holidays`
 
-**Status: `[PROPOSAL — NOT APPROVED. No code, Compose file, allowlist, flag or
-test changed. No request has been made to `www.gov.uk`.]` v1.0, 6 December
-2026.** Branch `feature/phase3-target-b`. Prepared under **D-26**: **no
+**Status: `[A-1, A-3 and A-4 ADOPTED as design decisions. A-2 VERIFIED and
+answered. The section 3.5.2 text is still UNAPPROVED as an AD-10 amendment,
+and nothing is implemented.]` v1.1, 6 December 2026.** No code, Compose file,
+allowlist, flag or test changed. **No request has been made to `www.gov.uk`.** Branch `feature/phase3-target-b`. Prepared under **D-26**: **no
 independent human review exists, and D-20 is NOT satisfied.**
 
 Prepared under the owner's **D-7** of 6 December 2026, which approved the
@@ -85,13 +86,63 @@ the two decisions were taken knowingly.
 
 | Ref | Decision | Recommendation |
 |---|---|---|
-| **A-1** | Adopt **§3.5.2** as written, as an **addition** leaving §3.5.1 and its evidence literally unmodified | **ADOPT.** It is the cheapest form of the thing **G-2** already chose |
-| **A-2** | Is **re-running the ECB checks** (**22/22**, **23/23**) required by this change? | **NO, and say so.** Neither asserts the absence of a second, separate network; both assert **their own** instance's one-host allowlist, which does not change. **If either is found to assert a project-wide property, it must be re-run** — verify before relying on this answer |
-| **A-3** | Does the **second proxy instance share the `egress_proxy.py` source**? | **YES, unmodified.** A fork would double the surface that enforces **CONNECT-only**. A second copy of a security control is a second thing to keep correct |
-| **A-4** | Does `govuk.bank_holidays` get **its own `gate3_decision_ref`** and **its own flag**? | **YES** — **L-G7**. `GOVUK_BANK_HOLIDAYS_ADAPTER`, **inert by default**, with `selected_records(allow_real=False)` **failing closed** |
+| **A-1** | **[ADOPTED as a design decision, 6 December 2026]** Adopt **§3.5.2** as written, as an **addition** leaving §3.5.1 and its evidence literally unmodified | **ADOPT.** It is the cheapest form of the thing **G-2** already chose |
+| **A-2** | Is **re-running the ECB checks** (**22/22**, **23/23**) required by this change? | **VERIFIED, 6 December 2026: NO — see §6, which also records a gap the verification found.** Both checks are **instance-scoped by construction** |
+| **A-3** | **[ADOPTED — YES]** Does the **second proxy instance share the `egress_proxy.py` source**? | **YES, unmodified.** A fork would double the surface that enforces **CONNECT-only**. A second copy of a security control is a second thing to keep correct |
+| **A-4** | **[ADOPTED — YES]** Does `govuk.bank_holidays` get **its own `gate3_decision_ref`** and **its own flag**? | **YES** — **L-G7**. `GOVUK_BANK_HOLIDAYS_ADAPTER`, **inert by default**, with `selected_records(allow_real=False)` **failing closed** |
 
-**Nothing is authorized by this document.** It changes no file, adds no host to
-any allowlist, and permits no request. **S5 needs this amendment approved *and*
+## 6. A-2 verified — the ECB checks are instance-scoped, and one gap
+
+**Read in the repository, not inferred.** `infra/ecb_fetch/egress_check.py`:
+
+* **`PROXY = os.environ.get("ECB_EGRESS_PROXY", "egress-proxy:8888")`** and
+  **`ALLOWED = os.environ.get("ECB_EGRESS_ALLOW", "data-api.ecb.europa.eu")`** —
+  every assertion is made **against the proxy it is pointed at**, about **the
+  host that proxy allows**. Nothing reads a project-wide allowlist, enumerates
+  proxies, counts networks, or asserts that only one egress path exists.
+* Its reachability, direct-outbound, `CONNECT`-refusal and port checks all run
+  **from inside `ecb_private`** (`infra/compose.ecb-egress.yaml`, network
+  `internal: true`, no gateway). A second network cannot change what is
+  reachable from inside this one.
+* The control-proxy check (§5 of the script) starts **its own** second proxy
+  with a neutral allowlist on port 8899, inside the same network. Unaffected.
+* The credential scan whitelists `BASE_IMAGE_VARIABLES = {"GPG_KEY", "ECB_EGRESS_ALLOW"}`
+  and otherwise trips on `TOKEN`, `SECRET`, `PASSWORD`, `KEY`. A
+  `GOVUK_EGRESS_ALLOW` variable would live in **the other** container and
+  contains none of those words, so it could not trip this check even if it did.
+* `egress-check-service` adds only the **3.7-L S3** assertion that the shipped
+  adapter package is mounted in the container the check runs in, keyed on
+  `CBDC_S3_SERVICE_CONTAINER=1`. Also instance-scoped.
+
+**A-2 answer: NO re-run is required.** Neither the **22/22** nor the **23/23**
+record is invalidated by a second, separate instance, and both stay valid as
+recorded.
+
+### 6.1 The gap the verification found — G-E8, for the implementing authorization
+
+`OFF_LIST = ("data.ecb.europa.eu", "example.com", "pypi.org", "1.1.1.1")`.
+**`www.gov.uk` is not in it**, and after a second instance exists, *"the ECB
+tunnel cannot reach GOV.UK"* would be an **unasserted** claim — exactly the
+class of silent assumption §6's verification exists to prevent.
+
+> **G-E8 (proposed).** Each instance's off-list set **names the other
+> instance's allowlisted host**: `www.gov.uk` is added to the ECB check's
+> `OFF_LIST`, and `data-api.ecb.europa.eu` to the GOV.UK check's. Each then
+> proves it **cannot reach the other's provider**, which is the property the
+> separate-instance design is for.
+
+**This is a code change to a check script, so it is NOT made here.** It belongs
+to the implementing authorization, and adding `www.gov.uk` to `OFF_LIST`
+**re-runs the ECB check by necessity** — so **A-2's "no re-run required" is
+true of the amendment and false of G-E8**, and the two must not be conflated.
+The re-run count would change from 22 to 23 and from 23 to 24; **the existing
+records stay as the evidence for the configuration they were taken on**.
+
+## 7. Status
+
+**A-1, A-3 and A-4 are adopted as design decisions; A-2 is verified and
+answered.** **The §3.5.2 text is not yet an approved AD-10 amendment**, no file
+changed, no host was added to any allowlist, and no request is permitted. **S5 needs this amendment approved *and*
 the 3.6-L-partial implementing authorization**; **Gates 1 and 4 stay CLOSED**,
 **Gate 2 authorizes no knowledge write** (its **O-2**), and **D-20 is NOT
 satisfied**.

@@ -395,7 +395,7 @@ approved, applied and asserted live**; and **Gates 1 and 4 stay CLOSED**, with
 | # | Outstanding approval | Blocks |
 |---|---|---|
 | **1** | **D-1** — the OGL v3.0 attribution wording, read from the licence and recorded (**L-G8** open; seven routes failed, latest HTTP 403) | **All display** of any GOV.UK value, by **L-G1** |
-| **2** | **The 3.6-L-partial implementing authorization** — slice by slice, as 3.3-L and 3.4-L were | **All code**, and any request to `www.gov.uk` |
+| **2** | **The 3.6-L-partial implementing authorization** — **PREPARED, NOT GRANTED**: `docs/PHASE3_36L_PARTIAL_AUTHORIZATION_PROPOSAL.md` v1.0, decisions **Z-1 to Z-10** undecided | **All code**, and any request to `www.gov.uk` |
 | **3** | **The AD-10 §3.5.1 amendment** naming the second proxy instance and its `internal` network — **PREPARED, NOT APPROVED**: `docs/PHASE3_36L_AD10_EGRESS_AMENDMENT_PROPOSAL.md` v1.0, decisions **A-1 to A-4** undecided | **S5**, and therefore the allowlist |
 | **4** | **The S2 migration proposal** — the two `QuarantinedEvent` views, the widened CHECK, the narrowed `cbdc_app`, and `cbdc_review_reader_observed` — **PREPARED, NOT APPROVED**: `docs/PHASE3_36L_S2_MIGRATION_PROPOSAL.md` v1.0, decisions **S2-1 to S2-5** undecided, and **M-6 cannot be derived until the `createMany` SQL is captured** (its §3.1) | **S2**, and therefore **S3** and any real row |
 | **5** | **A knowledge-write authorization**, if 3.6-L is ever to be reached in full | **D-11**'s distinction, and full 3.6-L |

@@ -1,8 +1,9 @@
 # Proposed 3.6-L-partial S2 migration — AD11-D5 isolation for `QuarantinedEvent`
 
-**Status: `[PROPOSAL — NOT APPROVED. No migration written, generated or
-applied. No privilege, role, view, schema or trigger changed. No code changed.]`
-v1.0, 6 December 2026.** Branch `feature/phase3-target-b`. Prepared under
+**Status: `[S2-1, S2-2, S2-4 and S2-5 ACCEPTED as design decisions only. M-6
+and S2-3 are RESOLVED (§6, §7). A new blocker M-8 was found (§8). No migration
+written, generated or applied; no privilege, role, view, schema, trigger or
+code changed.]` v1.1, 6 December 2026.** Branch `feature/phase3-target-b`. Prepared under
 **D-26**: **no independent human review exists, and D-20 is NOT satisfied.**
 
 Prepared under the owner's **D-4** (the §4.2 isolation design approved **as a
@@ -43,7 +44,7 @@ finding is carried below.
 | **M-3** | Drop the `= 'synthetic'` CHECK; add `CHECK ("provenanceClass" IN ('synthetic','real'))` | The CHECK **stops being the isolation** and becomes a domain constraint. **This is the one statement that opens the door, and it is why M-4 to M-7 must land in the same migration.** A bare `IN` with no privilege split would be the exact failure this proposal exists to prevent |
 | **M-4** | `REVOKE SELECT ON "QuarantinedEvent" FROM cbdc_app;` | Removes `cbdc_app`'s ability to read the real family at all |
 | **M-5** | `GRANT SELECT ON "QuarantinedEventSynthetic" TO cbdc_app;` | Restores the synthetic reads it has today |
-| **M-6** | **Column-scoped `SELECT` on the base table for whatever the writer provably needs — see §3, which is unresolved** | 3.3-L needed `SELECT ("seq")`. The equivalent here is **not yet derived** |
+| **M-6** | **RESOLVED (§6): grant NOTHING on the base table.** The writer needs no `SELECT` at all | 3.3-L needed `SELECT ("seq")` because its writer used `RETURNING`. This writer deliberately does not — §6 |
 | **M-7** | `CREATE ROLE cbdc_review_reader_observed LOGIN;` + `GRANT USAGE ON SCHEMA public` + `GRANT SELECT ON "QuarantinedEventObserved"` **and nothing else** | Mirrors `cbdc_obs_reader_observed`. **No DELETE, no TRUNCATE, no INSERT, no privilege on the base table, no sequence, no other table** |
 
 **Not proposed, and this is a decision not an omission (D-5, approved):**
@@ -115,14 +116,119 @@ real PostgreSQL with migrations and `db-roles.sql` applied:
 
 | Ref | Decision | Recommendation |
 |---|---|---|
-| **S2-1** | Adopt **M-1 to M-7** as the shape, with **M-6 left to be derived** from the captured SQL | **ADOPT THE SHAPE.** The migration may not be written until §3.1 is captured |
-| **S2-2** | Must **M-3 and M-4 to M-7 be in one migration**? | **YES, non-negotiable.** M-3 alone admits a real row to an unisolated table |
-| **S2-3** | Does the review of a **real** item read on the **second connection** (§3.3)? | **YES** — it is the only role that may. The cross-connection `ReviewRecord` join is **open** and belongs to S3/S6 |
-| **S2-4** | Is a **new role password** needed in `infra/env`? | **YES**, as `cbdc_obs_reader_observed` has one. **No secret appears in any document**, and `db-roles.sql` takes it as a `:variable` |
-| **S2-5** | Does `cbdc_review_reader_observed` get **any** write privilege? | **NO.** Unlike 3.4-L's replay reader, this path has **no durable cursor** — the queue is re-derived each request, as 3.5-L's display path is. **If implementation finds it needs one, that is a new proposal, not an extension of this one** |
+| **S2-1** | **[ACCEPTED as a design decision, 6 December 2026]** Adopt **M-1 to M-8** as the shape. **M-6 is resolved** (§6) and **M-8 is added** (§8) | **ACCEPTED AS DESIGN ONLY.** The migration may not be written until **M-8's read rewrite is authorized**, which is now the blocking item rather than §3.1 |
+| **S2-2** | **[ACCEPTED — YES]** Must **M-3 and M-4 to M-7 be in one migration**? | **YES, non-negotiable.** M-3 alone admits a real row to an unisolated table. **And M-8's code must ship with it**, or the migration breaks the running queue (§8) |
+| **S2-3** | **[RESOLVED, §7]** Does the review of a **real** item read on the **second connection** (§3.3)? | **YES**, and the cross-connection read skew is **a stale display, not a correctness defect**: the write-side unique index is the control. **No privilege, transaction or new role is added to fix it** |
+| **S2-4** | **[ACCEPTED — YES]** Is a **new role password** needed in `infra/env`? | **YES**, as `cbdc_obs_reader_observed` has one. **No secret appears in any document**, and `db-roles.sql` takes it as a `:variable` |
+| **S2-5** | **[ACCEPTED — NO]** Does `cbdc_review_reader_observed` get **any** write privilege? | **NO.** Unlike 3.4-L's replay reader, this path has **no durable cursor** — the queue is re-derived each request, as 3.5-L's display path is. **If implementation finds it needs one, that is a new proposal, not an extension of this one** |
+
+## 6. M-6 RESOLVED — the writer needs no `SELECT`, and no conflict target exists
+
+**Two independent reasons, both read off the repository.**
+
+**6.1 No `RETURNING`, by deliberate design.** `services/backend/src/review/store.ts:112`
+states it in terms:
+
+> *"createMany with skipDuplicates, and the returned count rather than a caught
+> error … `create` would compile to INSERT … RETURNING, needing privileges this
+> role should not need. The primary key is the only unique constraint on the
+> table, so `count === 0` can only be that redelivery."*
+
+`createMany` returns an **affected-row count**, which PostgreSQL supplies in the
+command tag — **no `SELECT` privilege is involved**. This is exactly why 3.3-L
+needed `SELECT ("seq")` and this does not: that writer read a value back.
+
+**6.2 No conflict target, so §3.1's trap does not fire here.** The migration
+confirms **`QuarantinedEvent` has exactly one unique index**, the primary key:
+`CONSTRAINT "QuarantinedEvent_pkey" PRIMARY KEY ("eventId")`, and the Prisma
+model carries **`@id` with no `@@unique`**. On Prisma's side, `skipDuplicates`
+means *skip on any unique violation*, which **cannot** be expressed with an
+inference clause, and the installed engine's string table carries
+**`ON CONFLICT DO NOTHING` as a standalone literal** (`@prisma/client` 6.19.3;
+`node_modules/@prisma/engines/query_engine-windows.dll.node` and
+`node_modules/prisma/build/query_compiler_bg.postgresql.wasm`), separately from
+the bare `ON CONFLICT ` literal the targeted upsert path builds on. The
+project's own reading already matches: `src/contextClaims/store.ts:36` —
+*"ON CONFLICT DO NOTHING makes the answer a number."*
+
+**Therefore M-6 grants nothing**, and `cbdc_app` keeps `INSERT` plus `SELECT` on
+the **synthetic view only**. **No excessive privilege, and no read path to the
+real family.**
+
+> **LIMITATION, stated rather than hidden.** This was **not** confirmed against
+> a live query log: **Docker is not running on this machine**
+> (`failed to connect to the docker API … dockerDesktopLinuxEngine`), so no
+> PostgreSQL was available and `log: ["query"]` could not be captured. The
+> evidence is the **engine's string table, the schema, the migration and the
+> code's own comments** — strong, convergent, and **still not the generated
+> statement**. **The implementing authorization must capture the statement with
+> `log: ["query"]` on a live database and assert it, before M-4 is applied.**
+> If a target does appear, either the writer moves to target-less
+> `DO NOTHING` in raw SQL — `src/observations/replayStore.ts:184-199` is the
+> precedent, with its live assertion on the unique-index count — or **M-6
+> becomes a column grant and this resolution is void**.
+
+## 7. S2-3 RESOLVED — the write-side index is the control, not the read
+
+The risk was: after **M-4**, the queue's two reads span **two connections**, so
+a decision committing between them could let an already-decided item reappear.
+
+**It is not a correctness defect.** `ReviewRecord` carries
+**`@@unique([quarantineEventId])`**, and the schema says why:
+
+> *"One decision per item. The constraint — not a prior read — is what makes
+> that safe when two decisions arrive at once: the second gets a 409."*
+
+So acting on a stale item is **refused by the database**: `decide()`'s
+`createMany` returns `count === 0` and the route answers **409**. The reviewer
+sees a stale row and gets a refusal — **no double decision, no lost decision,
+no write that should not have happened**.
+
+**Two cheap requirements, and nothing more:**
+
+1. **Read the decided set AFTER the items**, not before, and filter in
+   application code — `notIn` cannot span two connections. The filter is then at
+   least as fresh as the items, so the displayed set can only shrink.
+2. **Carry the stale-row-then-409 behaviour as a limitation** in the exit
+   record, with the 409's reason distinguishable from a malformed request.
+
+**Explicitly rejected:** a cross-connection transaction (impossible), a
+privilege letting one role read both families (that is the isolation this
+proposal exists to build), and row-level security (**not authorized**; 3.4-L
+already accepted the analogous residual).
+
+## 8. M-8 — the blocker this resolution found: Prisma cannot read the views
+
+**This was not in v1.0 and it changes what S2 costs.**
+
+3.3-L's views have **no Prisma model**: `prisma/schema.prisma` contains neither
+`ObservationEventSynthetic` nor `ObservationEventObserved`, and
+`src/observations/replayStore.ts:25-26` reaches them as **raw SQL identifiers**
+(`OBSERVED_VIEW`, `SYNTHETIC_VIEW`) through `$queryRawUnsafe`. That worked
+because the observation writer was already raw SQL.
+
+**The review store is not.** It reads through Prisma **model** methods, which
+emit the **base table name**:
+
+* `store.ts:139` `prisma.reviewRecord.findMany(...)` — unaffected (`ReviewRecord` stays unsplit, **D-5**).
+* `store.ts:140` `prisma.quarantinedEvent.findMany(...)` — **breaks on M-4.**
+* `store.ts:150` `prisma.quarantinedEvent.findUnique(...)` — **breaks on M-4.**
+
+> **M-8 (proposed).** The two `quarantinedEvent` reads are rewritten as **raw
+> SQL against the family's view**, following `replayStore.ts`, with the observed
+> family read on the `cbdc_review_reader_observed` connection. **No Prisma
+> `views` preview feature** — a preview feature on the isolation boundary is a
+> worse bet than raw SQL with a precedent in this repository.
+
+**Consequence for ordering, and it is strict:** **M-8's code must ship in the
+same change as M-1 to M-7.** Applying the migration without it leaves the
+running review queue answering `permission denied for table QuarantinedEvent` —
+the 3.4-L failure mode (*"the only role allowed to read the observed family was
+the only one that could not record how far it had read"*), repeated one layer
+up. **M-8 is a code change and is NOT made here.**
 
 **Nothing is authorized by this document.** No migration exists, none may be
-written until §3.1 is captured, and none may be applied without its own
+written until **M-8 is authorized and §6's live statement capture is done**, and none may be applied without its own
 approval. **S3 stays blocked until S2 is applied and asserted live.** **Gates 1
 and 4 stay CLOSED**, **Gate 2 authorizes no knowledge write** (its **O-2**),
 **no real row may be stored**, and **D-20 is NOT satisfied**.
