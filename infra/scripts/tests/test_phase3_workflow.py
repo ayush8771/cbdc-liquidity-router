@@ -310,7 +310,7 @@ def test_the_script_defaults_match_the_workflow_wiring():
     sys.path.insert(0, str(ROOT / "e2e"))
     import p3_safeguards as sg
     import wait_for_workflows as wfw
-    assert sg.BASELINE == "28da68f" and len(sg.STATUS_DOCS) == 10 and sg.UI_DIR == "services/web/src"
+    assert sg.BASELINE == "528878e" and len(sg.STATUS_DOCS) == 10 and sg.UI_DIR == "services/web/src"
     assert set(wfw.REQUIRED) == {"tests", "phase2-docker"} and set(wfw.OPTIONAL) == {"phase2-integration", "phase2-stack"}
     for name in wfw.REQUIRED + wfw.OPTIONAL:
         assert any(re.search(rf"^name: {name}$", f.read_text(encoding="utf-8"), re.M) for f in (ROOT / ".github" / "workflows").glob("*.yml")), name
