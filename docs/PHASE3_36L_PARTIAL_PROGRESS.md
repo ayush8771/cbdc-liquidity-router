@@ -1738,3 +1738,165 @@ role secrets; several of them `TRUNCATE "ObservationEvent"`, which `cbdc_app` is
 4. **D-1** stays unresolved, so **L-G1** stays in force and **no content-level
    review may be claimed**.
 5. **D-20 is NOT satisfied**: the owner is the sole reviewer throughout.
+
+---
+
+## 17. Review response, round 3 — C-11 on the genuine record, the guard's negative control, and the three remaining findings
+
+### 17.1 C-11 §8g, on the secured Z-6 evidence
+
+§16 left this unrun: it needs `GOVUK_EVIDENCE_FILE` naming the recorded
+response in local secure storage, which that session did not have. **It has now
+been run.**
+
+The file was located outside the repository and **verified against its recorded
+digests before use** — not assumed:
+
+| Property | Value |
+|---|---|
+| File SHA-256 | `252acdb2a27e0eaa06ec6236458a4f86f2030691bce6398e222c6ce05bd58db8` — **matches** the committed metadata |
+| Body SHA-256 | `d699abfad684b428392302cd9f3fd32f3550ff11ede9e6870954e5ea9046dd2c` — **matches** |
+| Bytes, status, truncated | **20 070**, **200**, **false** |
+| `run_at` | **2026-12-06T14:51:43.193954+00:00** |
+
+§8g reads `run_at` **from the evidence file itself**, so it was never affected by
+§16.2.1's wrong `RETRIEVED_MS` constant — that constant drives §8e's synthetic
+pipeline only.
+
+`CBDC_REVIEW_OBSERVED=1 GOVUK_EVIDENCE_FILE=… bash infra/scripts/review_stack.sh`:
+**84 passed, 0 failed, `RESULT: OK`** (67 → 84). **253 observations, 253
+admissible, 0 refused.** One genuine item admitted end to end through real
+Nginx, backend as `cbdc_app`, the observed family on
+`cbdc_review_reader_observed`: real, quarantined, `retrieved` basis, carrying an
+ISO 3166-2 subdivision and the provider's own U+2019, **its stored name hashing
+to the provider's own bytes**, its subject carrying the subdivision, a decision
+recorded, **still quarantined afterwards**, **no `ObservationEvent`**, **no
+`AuditLog` row**, and **exactly one** genuine record admitted.
+
+**No provider request was made.** The response was read offline; Z-6 and G-TS1
+stay spent and §15.1's interlock refuses them by name. **No provider text was
+printed**: the name is compared as SHA-256s.
+
+**This also confirms §15.4's redaction did not break the genuine path**, because
+the byte-identity check reads the stored row over SQL, not the API.
+
+### 17.2 Critical 3's guard, with a discriminating negative control
+
+§16 recorded the honest gap: the start-up guard had **no live negative
+control** — it had never been run against a database with the migration applied
+and the grants missing. `infra/scripts/isolation_guard_check.sh` now does it,
+**on its own disposable database, never the persistent private-dev one**:
+
+| Case | Expected | Result |
+|---|---|---|
+| migration applied, `db-roles.sql` **not** applied | refuse, naming the base table | **PASS** — `this connection can read "QuarantinedEvent"`, exit 1 |
+| **both applied** (the positive control) | **start** | **PASS** — `Backend listening` |
+| both applied, then `SELECT` on the observed view granted back to `cbdc_app` | refuse, naming the **view** | **PASS** — `this connection can read "QuarantinedEventObserved"`, exit 1 |
+
+**5 passed, 0 failed, `RESULT: OK`.** The middle case is what makes the other
+two evidence: the same flags and the same code start cleanly once the privilege
+half is in place, so the guard **discriminates** rather than always refusing.
+The third proves **both** relations are checked, so a half-applied privilege set
+is caught too.
+
+The unsafe state was confirmed before the first attempt, not assumed: the CHECK
+read `ARRAY['synthetic','real']`, the base table and the observed view were both
+**readable**, and **none** of the five roles existed.
+
+The script creates its own container, port, volume, role secrets and token file
+and removes all of them on exit; it carries §16.2.1's trap fix, so a run that
+stops early fails rather than exiting 0. **The persistent private-dev target was
+re-verified afterwards at 125/125 `RESULT: OK` and no container was left
+behind.** One honest detail: on the disposable database `verify-db-roles.mjs`
+gives **124/125**, the single failure being `INSERT Session` with **SQLSTATE
+23503** — a foreign-key violation on an empty database, not a privilege denial.
+
+### 17.3 The three remaining findings
+
+**Finding 3's nonpersistence — FIXED, by reusing the approved mechanism.** The
+ECB adapter already has a durable ceiling: `infra/ecb_fetch/ceiling_ledger.py`,
+injected as a seam because this package writes no file, written **atomically
+before each request** so a crash still spends it. C-5's own wording is *"as
+3.3-L's D-G3-7 ceiling is"*, and 3.3-L's **is** ledger-backed, so the GOV.UK
+adapter now takes the same seam and its own file. `ledger=None` keeps today's
+behaviour, so **no default changed** and every existing test is untouched. The
+only change to the shared module is an **optional `label`** whose default leaves
+every existing message byte-for-byte unchanged.
+
+Proved, not asserted: a new adapter constructed from the same ledger file on the
+same day **holds the ceiling and makes no request**; without a ledger it does
+**not**, pinned so the limitation cannot drift; the counter is on disk **before**
+the request, so a crash mid-request is still spent; an unwritable ledger
+**refuses at construction**; and a refusal names **GOV.UK**, with the ECB
+default unchanged.
+
+**It is presented as X-2 for ratification** in
+`PHASE3_36L_PARTIAL_EXIT.md`, because it is the one change in three rounds that
+could be read as exceeding the authorization. **If the owner reads it that way,
+revert it and restore the gap as an open limitation.** The residual either way
+is **L-3**: the ledger has 3.3-L's own recorded shortcut — **no file lock** — so
+concurrent or scheduled use needs an exclusive lock first.
+
+**Finding 5, suspension — DEFERRED, with an activation restriction.** Confirmed,
+and **present in the ECB adapter too**, so it is not specific to this source.
+Every fix is outside this authorization: a transition to `degraded` moves what
+the internal status machine reports, which §5 excludes, and a new `suspended`
+state is **AD-9** work that 3.3-L's **N-5** already records as missing. What
+bounds it: `adapter.state` has **no wire, response or display surface** in this
+slice — `service.py` logs it once at start-up and `SourceStatus` is a separate
+`SourcePipeline` construct — and `suspended_reason` plus the
+`deferred_suspended` counter carry the truth. **Activation restriction:
+`adapter.state` must not be used as a health signal for this source.** A test
+now **pins** the behaviour, so a later change makes the limitation be re-read
+rather than silently resolved.
+
+**Finding 6, B-9 — DEFERRED, with the restriction now enforced structurally.**
+The cross-language Unicode vectors stay unwritten: a committed vector must be
+reproduced by **both** languages, so writing one requires fixing the TypeScript
+canonicalizer — a change to a shared contract component with no authorization.
+**Activation restriction: nothing on the review path may recompute a payload
+hash until B-9 is resolved**, and that is now asserted at source level rather
+than written down — no review module may name `observations/canonical`,
+`canonicalize` or `rfc8785`, nor hash a payload field, and the intake must keep
+validating the hash's **shape** while taking the producer's value.
+
+**One note on that test, recorded because it is finding 7's exact class.** Its
+first version was a whole-file substring scan and **failed on a comment** in
+`validate.ts` that discusses the canonicalizer. It now strips comments first
+**and asserts that stripping left enough code to scan**, because a scan over an
+empty string passes vacuously.
+
+### 17.4 Evidence, round 3
+
+| Suite | Result |
+|---|---|
+| `review_stack.sh` observed **with §8g** | **84 passed, 0 failed, `RESULT: OK`** |
+| `isolation_guard_check.sh` | **5 passed, 0 failed, `RESULT: OK`** |
+| `verify-db-roles.mjs` (private-dev, after) | **125/125, `RESULT: OK`** |
+| backend `run-tests.mjs`, live `DATABASE_URL` | **2458 unit + 38 integration, 0 fail, 0 skipped** |
+| `npx tsc --noEmit` | clean |
+| ingestion | **1818 passed** |
+| `infra/scripts` | **708 passed** |
+| Phase 1 | **193 passed, 9 warnings** |
+| `check_event_contracts.py` | conforms |
+
+**Not run in round 3:** nothing in CI (**L-12**), and no real network fault.
+
+### 17.5 C-1 to C-12, final
+
+**The authoritative table is `PHASE3_36L_PARTIAL_EXIT.md` §3.** Three verdicts
+changed in round 3, and each change is a strengthening rather than a
+re-reading:
+
+* **C-3a** was *met and enforced*; it is now **met, enforced and
+  discriminating** — the guard has a positive control, so it is not a constant.
+* **C-5** was *met as written, with the ceiling not durable*; the ceiling is now
+  **durable with a ledger configured**, subject to **X-2**'s ratification and
+  **L-3**'s no-lock residual.
+* **C-11** was *met, with §8g unrun*; **§8g has now run on the genuine Z-6
+  record**. It remains **a pipeline and authorization demonstration ONLY**: the
+  payload is withheld, so **no content-level human review is claimed**.
+
+**All twelve are met, which is not an exit.** The exit is **X-1** in
+`PHASE3_36L_PARTIAL_EXIT.md`, and it is **UNDECIDED**. The author does not
+approve it.

@@ -18,6 +18,7 @@ from cbdc_ingestion.adapters.context import (AdapterContext, CancellationSignal,
 from cbdc_ingestion.adapters.faults import AdapterFault, FaultClass
 from cbdc_ingestion.adapters.govuk_bank_holidays import (DIVISIONS, EVENT_TYPE,
                                                          DEFERRED_DAILY_CEILING,
+                                                         DEFERRED_SUSPENDED,
                                                          MAX_REQUESTS_PER_DAY,
                                                          RESOURCE_PATH, SOURCE_ID,
                                                          GovUkBankHolidaysAdapter,
@@ -291,3 +292,147 @@ def test_a_nesting_depth_that_fits_the_ceiling_is_still_a_clean_refusal():
     with pytest.raises(AdapterFault) as raised:
         parse_payload(deep, today=NOW.date())
     assert raised.value.reason in ("body_not_json", "body_too_deeply_nested")
+
+
+# ------------- finding 3's other half: the ceiling across a RESTART
+
+_LEDGER_MODULE = []
+
+
+def _ledger_module():
+    """The real `infra/ecb_fetch/ceiling_ledger.py`, loaded ONCE.
+
+    Once matters: re-executing it would give a second, distinct
+    `LedgerUnreadable` class, and `pytest.raises` would not catch the one the
+    other instance throws.
+    """
+    if not _LEDGER_MODULE:
+        import importlib.util
+        from pathlib import Path
+
+        source = Path(__file__).resolve().parents[3] / "infra" / "ecb_fetch" / "ceiling_ledger.py"
+        spec = importlib.util.spec_from_file_location("ceiling_ledger_for_test", source)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _LEDGER_MODULE.append(module)
+    return _LEDGER_MODULE[0]
+
+
+def _ledger(path, label="GOV.UK"):
+    module = _ledger_module()
+    return module.CeilingLedger(path, label), module
+
+
+def test_a_configured_ledger_holds_the_ceiling_across_a_restart(tmp_path):
+    """Finding 3: without one, `requests_today` is process state and a restart
+    hands the day's single request straight back."""
+    path = tmp_path / "govuk-ceiling.json"
+    first, _ = _ledger(path)
+    adapter, transport = _running(steps=[lambda p: FakeResponse(body=body(years=YEARS))] * 3)
+    adapter.ledger = first
+    adapter._persist()
+    assert adapter.produce()
+    assert transport.calls == [RESOURCE_PATH]
+    assert adapter.requests_today == 1
+
+    # A NEW adapter, as a restart gives: same ledger file, same day.
+    second, _ = _ledger(path)
+    restarted = GovUkBankHolidaysAdapter(ledger=second)
+    assert restarted.requests_today == 1
+    assert restarted._request_day == NOW.date()
+    restarted.attach(FakeGovUk(steps=[lambda p: FakeResponse(body=body(years=YEARS))]))
+    restarted.start(AdapterContext(source_id=SOURCE_ID, clock=_Clock(NOW), sink=_Sink(),
+                                   cancellation=CancellationSignal(), metrics=NullMetrics()))
+    assert restarted.produce() == (), "the restart handed back a spent request"
+    assert restarted.deferrals[DEFERRED_DAILY_CEILING] == 1
+    assert restarted.transport.calls == []
+
+
+def test_without_a_ledger_the_ceiling_is_process_state_only(tmp_path):
+    """The recorded limitation, pinned so it cannot change unnoticed."""
+    adapter, _ = _running()
+    assert adapter.ledger is None
+    assert adapter.produce()
+    restarted, transport = _running()
+    assert restarted.requests_today == 0
+    assert restarted.produce(), "a ledger-less restart does NOT hold the ceiling"
+    assert transport.calls == [RESOURCE_PATH]
+
+
+def test_the_counter_is_written_BEFORE_the_request(tmp_path):
+    """A crash during a request must still spend it."""
+    path = tmp_path / "govuk-ceiling.json"
+    ledger, _ = _ledger(path)
+    adapter, _ = _running(steps=[lambda p: (_ for _ in ()).throw(RuntimeError("died mid-request"))])
+    adapter.ledger = ledger
+    adapter._persist()
+    # `produce()` swallows the fault deliberately, so one bad poll cannot end
+    # the whole tick; the point here is what reached the ledger first.
+    assert adapter.produce() == ()
+    import json as _json
+    stored = _json.loads(path.read_text(encoding="utf-8"))
+    assert stored["requests_today"] == 1, "a crashed request was not spent"
+
+
+def test_an_unwritable_ledger_refuses_rather_than_running_uncounted(tmp_path):
+    """A counter that cannot be stored cannot hold a ceiling."""
+    path = tmp_path / "nope"
+    path.mkdir()                      # a directory where the file must go
+    ledger, _ = _ledger(path / "x" / "y")
+    (path / "x").write_text("not a directory", encoding="utf-8")
+    with pytest.raises((AdapterFault, OSError)):
+        GovUkBankHolidaysAdapter(ledger=ledger)
+
+
+def test_the_ledger_refusal_names_this_source_not_the_ECB(tmp_path):
+    """One ledger class, two adapters: a refusal must not mislabel the source."""
+    path = tmp_path / "corrupt.json"
+    path.write_text("{ not json", encoding="utf-8")
+    ledger, module = _ledger(path)
+    with pytest.raises(module.LedgerUnreadable) as raised:
+        ledger.load()
+    assert "GOV.UK ceiling ledger" in str(raised.value)
+    # And the default is unchanged, so every ECB message is what it was.
+    default, _ = _ledger(path, label="ECB")
+    with pytest.raises(module.LedgerUnreadable) as ecb:
+        default.load()
+    assert "ECB ceiling ledger" in str(ecb.value)
+
+
+# ------------- finding 5: suspension is NOT reflected in the state machine
+
+def test_a_suspended_adapter_still_reports_running_which_is_the_LIMITATION():
+    """Review finding 5, 7 December 2026 — a DEFERRED limitation, pinned here.
+
+    `suspend()` stops requests and records why, but the state machine stays
+    `running`, so a suspended source does not report as unhealthy. Every fix is
+    outside the 3.6-L-partial authorization: a transition to `degraded` moves
+    what the internal status machine reports, which §5 excludes, and a new
+    `suspended` state is AD-9 work that 3.3-L's N-5 already records as missing.
+    **The same is true of the ECB adapter**, so this is not specific to this
+    source.
+
+    What bounds it: `adapter.state` has NO wire, response or display surface in
+    this slice -- `service.py` logs it once at start-up and `SourceStatus` is a
+    separate `SourcePipeline` construct -- and `suspended_reason` and the
+    `deferred_suspended` counter DO carry the truth for anything reading the
+    adapter itself.
+
+    This test exists so the behaviour cannot change unnoticed: if a later
+    change makes suspension visible in `state`, this fails and the limitation
+    is re-read rather than silently resolved.
+    """
+    adapter, transport = _running(steps=[lambda p: FakeResponse(body=body(years=YEARS))] * 2)
+    assert adapter.produce()                      # `starting` -> `running`
+    assert adapter.state == "running"
+    adapter.suspend("licensing_evidence_to_the_contrary")
+
+    # The misleading half, recorded:
+    assert adapter.state == "running", "suspension now moves the state: re-read finding 5"
+
+    # The truthful half, which is what an operator reading the adapter sees:
+    assert adapter.suspended_reason == "licensing_evidence_to_the_contrary"
+    adapter._context.clock.moment = NOW.replace(day=8)   # past the daily ceiling
+    assert adapter.produce() == ()
+    assert adapter.deferrals[DEFERRED_SUSPENDED] == 1
+    assert transport.calls == [RESOURCE_PATH], "a suspended adapter made a second request"

@@ -5,6 +5,9 @@
 // provider and no row. The live privilege and end-to-end halves are
 // `infra/scripts/review_stack.sh` with CBDC_REVIEW_OBSERVED=1.
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { ConfigError, loadConfig } from "../../src/config/config.js";
@@ -332,5 +335,47 @@ describe("B-9: the TypeScript canonicalizer is ASCII-only, and that is FAIL CLOS
     // The ASCII equivalent still canonicalizes, so this is about the character.
     assert.equal(typeof canonicalize({ country: "GBR", date: "2027-01-01", name: "New Years Day" }),
       "string");
+  });
+});
+
+describe("B-9's ACTIVATION RESTRICTION: nothing on the review path may recompute the hash", () => {
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  const reviewDir = path.join(dir, "../../src/review");
+
+  it("no review module imports the RFC 8785 canonicalizer or a hash of a payload", () => {
+    // Finding 6 is a DEFERRED limitation: the Python canonicalizer is RFC 8785
+    // over full Unicode, the TypeScript one is printable ASCII. The restriction
+    // that makes it safe is that NOTHING here recomputes `payload_sha256` --
+    // L-6 -- so the two never have to agree. That restriction is asserted at
+    // source level here, not merely written down, so adding a recomputation
+    // fails this test and forces B-9 to be resolved first.
+    for (const file of readdirSync(reviewDir).filter((f) => f.endsWith(".ts"))) {
+      const raw = readFileSync(path.join(reviewDir, file), "utf8");
+      // COMMENTS ARE STRIPPED FIRST. These modules discuss the canonicalizer
+      // and B-9 at length, and a whole-file substring scan would match the
+      // prose and prove nothing -- which is review finding 7's exact error,
+      // and which this test made on its first attempt.
+      const code = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      for (const forbidden of ["observations/canonical", "canonicalize", "rfc8785"]) {
+        assert.ok(!code.includes(forbidden),
+          `src/review/${file} reaches for ${forbidden}: B-9 must be resolved before the ` +
+          "review path can recompute a payload hash");
+      }
+      // The strip must not have removed everything: a scan over an empty
+      // string passes vacuously.
+      assert.ok(code.trim().length > raw.length / 4,
+        `src/review/${file}: comment stripping left too little code to scan`);
+      // `evidenceDigest` hashes the event id, the stored hash and the reason --
+      // never a payload field. A createHash over anything named payload would
+      // be the recomputation this forbids.
+      assert.ok(!/createHash\([^)]*\)[\s\S]{0,200}?\.payload\b/.test(code),
+        `src/review/${file} appears to hash a payload directly`);
+    }
+  });
+
+  it("the intake validates the hash's SHAPE and takes the producer's value", () => {
+    const code = readFileSync(path.join(reviewDir, "validate.ts"), "utf8");
+    assert.match(code, /SHA256\.test\(body\.payload_sha256\)/);
+    assert.match(code, /but does NOT recompute it/);
   });
 });

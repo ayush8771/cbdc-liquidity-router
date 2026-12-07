@@ -41,8 +41,12 @@ class CeilingLedger:
     time.
     """
 
-    def __init__(self, path) -> None:
+    def __init__(self, path, label: str = "ECB") -> None:
         self.path = Path(path)
+        # `label` names the source in a refusal, so one ledger class can serve
+        # more than one adapter without a misleading message. It defaults to
+        # "ECB", so every existing message is byte-for-byte what it was.
+        self.label = label
 
     def load(self) -> dict:
         """The stored state, or empty on a first run. A bad file refuses."""
@@ -52,11 +56,11 @@ class CeilingLedger:
             return {}
         except (OSError, ValueError) as exc:
             raise LedgerUnreadable(
-                f"the ECB ceiling ledger at {self.path} could not be read "
+                f"the {self.label} ceiling ledger at {self.path} could not be read "
                 f"({exc.__class__.__name__}): refusing rather than restarting the D-G3-7 "
                 "counters from zero") from None
         if not isinstance(raw, dict):
-            raise LedgerUnreadable(f"the ECB ceiling ledger at {self.path} is not a JSON object")
+            raise LedgerUnreadable(f"the {self.label} ceiling ledger at {self.path} is not a JSON object")
         state = {
             "fetched": set(),
             "request_day": None,

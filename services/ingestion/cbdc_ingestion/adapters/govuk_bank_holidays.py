@@ -189,14 +189,47 @@ def parse_payload(body: bytes, *, today: date) -> dict:
 class GovUkBankHolidaysAdapter(Adapter):
     """One resource, one event type, one request per calendar day."""
 
-    def __init__(self, source_id: str = SOURCE_ID) -> None:
+    def __init__(self, source_id: str = SOURCE_ID, ledger=None) -> None:
         super().__init__(source_id)
         self._transport = None
         self.transport_calls = 0
-        self.requests_today = 0
-        self._request_day: Optional[date] = None
+        # `ledger` is a SEAM, exactly as the ECB adapter's is and for the same
+        # reasons: this package writes no file (`tests/test_boundary.py`), so
+        # the implementation lives outside it in
+        # `infra/ecb_fetch/ceiling_ledger.py`. With one configured the L-G4
+        # ceiling is DURABLE -- a restart or a crash loop cannot hand back a
+        # spent request. With none it is process state, which is what every
+        # test and every synthetic path uses, and which is the limitation the
+        # 7 December 2026 review recorded as finding 3.
+        self.ledger = ledger
+        stored = {} if ledger is None else ledger.load()
+        self.requests_today = stored.get("requests_today", 0)
+        self._request_day: Optional[date] = stored.get("request_day")
         self.suspended_reason: Optional[str] = None
         self.deferrals: dict = {DEFERRED_DAILY_CEILING: 0, DEFERRED_SUSPENDED: 0}
+        # A ledger that cannot be WRITTEN is as bad as one that cannot be read:
+        # the counter would advance in memory and vanish on the next start,
+        # which is the bypass again. Proved by writing back the state just
+        # loaded, so an unwritable path fails NOW, before a request exists.
+        if ledger is not None:
+            try:
+                self._persist()
+            except OSError as exc:
+                raise _fault(f"ceiling_ledger_unwritable_{exc.__class__.__name__}")
+
+    def _persist(self) -> None:
+        """Writes the ceiling counter, when a ledger is configured.
+
+        `fetched` and `retries_this_publication` are the ECB adapter's own
+        counters and are not this source's: it fetches on a calendar day, not
+        per publication, and makes no retry. They are written as empty and zero
+        so one ledger class serves both, and this source keeps its OWN file.
+        """
+        if self.ledger is None:
+            return
+        self.ledger.save(fetched=(), request_day=self._request_day,
+                         requests_today=self.requests_today,
+                         retries_this_publication=0)
 
     # ------------------------------------------------------------------ describe
     def describe(self) -> AdapterDescription:
@@ -245,11 +278,23 @@ class GovUkBankHolidaysAdapter(Adapter):
         if self._request_day is None or now.date() > self._request_day:
             self._request_day = now.date()
             self.requests_today = 0
+            try:
+                self._persist()
+            except OSError as exc:
+                self.suspend(f"ceiling_ledger_unwritable_{exc.__class__.__name__}")
+                return ()
         if self.requests_today >= MAX_REQUESTS_PER_DAY:
             self.deferrals[DEFERRED_DAILY_CEILING] += 1
             return ()
 
         self.requests_today += 1
+        # BEFORE the request, so a crash during one still spends it.
+        try:
+            self._persist()
+        except OSError as exc:
+            self.suspend(f"ceiling_ledger_unwritable_{exc.__class__.__name__}")
+            self.requests_today -= 1
+            raise _fault("ceiling_ledger_unwritable")
         self.transport_calls += 1
         try:
             response = self._transport.fetch(path=RESOURCE_PATH)
