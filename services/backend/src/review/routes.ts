@@ -461,12 +461,18 @@ function knowledgeFromItem(item: QueueEntry): KnowledgeWrite {
   const env = (item.envelope ?? {}) as Record<string, unknown>;
   const timestamps = (env.timestamps ?? {}) as Record<string, unknown>;
   const validation = (env.validation ?? {}) as Record<string, unknown>;
+  const payload = (env.payload ?? {}) as Record<string, unknown>;
   const ts = timestamps.source_timestamp;
   const sourceTimestamp = typeof ts === "string" && !Number.isNaN(Date.parse(ts)) ? new Date(ts) : null;
   const status = typeof validation.status === "string" ? validation.status : "unknown";
+  // A bank_holiday is a single dated event; the subject is only its subdivision
+  // (e.g. bank_holiday.GBR.GB-EAW), so without the date every holiday of a
+  // subdivision would collapse to one factId. Append the date when present so
+  // each holiday is a distinct fact; keep subject-only if a record has no date.
+  const date = typeof payload.date === "string" ? payload.date : undefined;
   return {
     quarantineEventId: item.eventId,
-    factId: `${item.sourceId}:${item.subject}`,
+    factId: date !== undefined ? `${item.sourceId}:${item.subject}:${date}` : `${item.sourceId}:${item.subject}`,
     payloadHash: item.payloadHash,
     source: `${item.sourceId}; ${OGL_ATTRIBUTION}`,
     sourceTimestamp,

@@ -1312,6 +1312,32 @@ describe("A-1: the knowledge writer fires only on an approved real observed bank
     });
   });
 
+  it("date-specific factId: two holidays of one subdivision get distinct ids", async () => {
+    const store = fakeStore({ family: "observed" });
+    const push = (id: string, date: string) =>
+      store.quarantined.push({
+        eventId: id, eventType: "bank_holiday", subject: "bank_holiday.GBR.GB-EAW",
+        sourceId: "govuk.bank_holidays", reason: "REVIEW_REQUIRED", payloadHash: "d".repeat(64),
+        sourceTimestamp: null,
+        envelope: envelope({ event_type: "bank_holiday", payload: { country: "GBR", subdivision: "GB-EAW", name: "New Year's Day", date } }),
+        provenanceClass: "real", submittedBy: SUBMITTER,
+      });
+    const A = "11111111-1111-4111-8111-111111111111";
+    const B = "22222222-2222-4222-8222-222222222222";
+    push(A, "2021-01-01"); push(B, "2022-01-03");
+    await withWriter(store, async (base) => {
+      const ok = (id: string, n: string) =>
+        call(base + decisionPath(id), { token: reviewerToken, body: { outcome: "approved", reason: `SYNTHETIC ${n}` } });
+      assert.equal((await ok(A, "a")).status, 201);
+      assert.equal((await ok(B, "b")).status, 201);
+      assert.equal(store.knowledgeWrites.length, 2);
+      const ids = store.knowledgeWrites.map((k) => k.factId);
+      assert.equal(ids[0], "govuk.bank_holidays:bank_holiday.GBR.GB-EAW:2021-01-01");
+      assert.equal(ids[1], "govuk.bank_holidays:bank_holiday.GBR.GB-EAW:2022-01-03");
+      assert.notEqual(ids[0], ids[1]);
+    });
+  });
+
   it("does NOT fire on a refusal", async () => {
     const store = fakeStore({ family: "observed" });
     bankHoliday(store);
