@@ -55,7 +55,11 @@ export interface QuarantineItem {
   readonly submittedBy: string;
 }
 
-/** One queue entry as the reviewer sees it. The envelope is returned verbatim. */
+/**
+ * One queue entry as the store reads it. The envelope is the stored one; what
+ * the ROUTE serves differs by family -- the observed family's payload is
+ * withheld under L-G1 (see `withholdRealPayload` in routes.ts).
+ */
 export interface QueueEntry {
   readonly eventId: string;
   readonly eventType: ReviewableEventType;

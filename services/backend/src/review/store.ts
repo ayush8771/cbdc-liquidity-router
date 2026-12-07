@@ -110,6 +110,13 @@ export async function assertObservedIsolation(prisma: RawReader): Promise<void> 
   }
 }
 
+/**
+ * How many bounded pages `queue()` will read before giving up on filling a
+ * page. With the route's own maximum limit this bounds one request's work;
+ * see the comment at the read for what a short page means.
+ */
+const QUEUE_PASS_CAP = 20;
+
 /** The queue's columns, quoted, in the same order as `QueueRow` declares them. */
 const QUEUE_COLUMNS =
   '"eventId", "eventType", "subject", "sourceId", "reason", "payloadHash", "insertedAt", "envelope"';
@@ -243,17 +250,45 @@ export function createPrismaReviewStore(
       // answers 409. The filter is applied here rather than in SQL because
       // `notIn` cannot span two connections.
       //
-      // `take` is applied AFTER the filter, so a page is not silently short
-      // when the newest items happen to be decided. `limit` is a number from
-      // the route's own validation, never a string, so it is interpolated;
-      // every value-bearing predicate below is parameterized.
-      const rows = await reader.$queryRawUnsafe<QueueRow>(
-        `SELECT ${QUEUE_COLUMNS} FROM "${view}"
-          ORDER BY "insertedAt" ASC, "eventId" ASC`,
-      ) as unknown as QueueRow[];
-      const decided = await prisma.reviewRecord.findMany({ select: { quarantineEventId: true } });
-      const settled = new Set(decided.map((d) => d.quarantineEventId));
-      return rows.filter((row) => !settled.has(row.eventId)).slice(0, limit).map(toEntry);
+      // BOTH reads are bounded (review finding 1, 7 December 2026). Before
+      // this the view was read with NO LIMIT and the decided set was EVERY
+      // decision ever recorded, so one request grew without limit as the
+      // append-only tables grew.
+      //
+      // The filter still runs AFTER the page, so a page is not silently short
+      // when the newest items happen to be decided -- which is why a single
+      // bounded query cannot do it: for the observed family `ReviewRecord` is
+      // on a DIFFERENT CONNECTION, so there is no join to push down. Instead
+      // the view is paged, and each pass asks only about the ids in its own
+      // page.
+      //
+      // shortcut: a page is short if more than QUEUE_PASS_CAP * limit of the
+      // OLDEST items are all decided; raise the cap or add a decided-at
+      // watermark if that ever happens in practice.
+      //
+      // `limit` and the offset are numbers from the route's own validation,
+      // never strings, so they are interpolated; every value-bearing predicate
+      // is parameterized.
+      const collected: QueueRow[] = [];
+      let offset = 0;
+      for (let pass = 0; pass < QUEUE_PASS_CAP && collected.length < limit; pass += 1) {
+        const page = await reader.$queryRawUnsafe<QueueRow>(
+          `SELECT ${QUEUE_COLUMNS} FROM "${view}"
+            ORDER BY "insertedAt" ASC, "eventId" ASC
+            LIMIT ${limit} OFFSET ${offset}`,
+        ) as unknown as QueueRow[];
+        if (page.length === 0) break;
+        offset += page.length;
+        const decided = await prisma.reviewRecord.findMany({
+          where: { quarantineEventId: { in: page.map((row) => row.eventId) } },
+          select: { quarantineEventId: true },
+        });
+        const settled = new Set(decided.map((d) => d.quarantineEventId));
+        for (const row of page) {
+          if (!settled.has(row.eventId) && collected.length < limit) collected.push(row);
+        }
+      }
+      return collected.map(toEntry);
     },
 
     async findItem(eventId: string): Promise<QueueEntry | undefined> {

@@ -103,6 +103,16 @@ def _fault(reason: str, fault_class: FaultClass = FaultClass.CONTRACT_VIOLATION)
     return AdapterFault(fault_class, reason, source_id=SOURCE_ID)
 
 
+def _no_duplicate_keys(pairs: list) -> dict:
+    """A duplicated JSON key is a refusal, not a last-one-wins silent pick."""
+    seen: dict = {}
+    for key, value in pairs:
+        if key in seen:
+            raise _fault("duplicate_json_key")
+        seen[key] = value
+    return seen
+
+
 def _parse_day(text: object) -> date:
     """`YYYY-MM-DD` and nothing else. `date.fromisoformat` accepts more."""
     if not isinstance(text, str) or len(text) != 10 or text[4] != "-" or text[7] != "-":
@@ -124,9 +134,17 @@ def parse_payload(body: bytes, *, today: date) -> dict:
     if len(body) > MAX_BODY_BYTES:
         raise _fault("body_too_large")
     try:
-        document = json.loads(body.decode("utf-8"))
+        # Review finding 4, 7 December 2026. `json.loads` keeps the LAST of a
+        # duplicated key, so `{"scotland": {...}, "scotland": {...}}` parsed
+        # silently and the strict key-set checks below could not see it; a
+        # duplicate is now a refusal. And CPython's decoder recurses, so a
+        # deeply nested body raised RecursionError past these handlers instead
+        # of being refused -- 1 MiB is ample room for thousands of levels.
+        document = json.loads(body.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise _fault("body_not_json") from None
+    except RecursionError:
+        raise _fault("body_too_deeply_nested") from None
     if not isinstance(document, dict):
         raise _fault("document_not_an_object")
     if tuple(sorted(document)) != tuple(sorted(DIVISIONS)):
@@ -220,7 +238,11 @@ class GovUkBankHolidaysAdapter(Adapter):
         if self.suspended_reason is not None:
             self.deferrals[DEFERRED_SUSPENDED] += 1
             return ()
-        if self._request_day != now.date():
+        # Review finding 3, 7 December 2026: only a day that ADVANCES resets the
+        # counter. `!=` reset it on a clock that went backwards too, so a
+        # rollback -- an NTP step, a container clock, a test clock reused --
+        # bought another request on a day whose ceiling was already spent.
+        if self._request_day is None or now.date() > self._request_day:
             self._request_day = now.date()
             self.requests_today = 0
         if self.requests_today >= MAX_REQUESTS_PER_DAY:

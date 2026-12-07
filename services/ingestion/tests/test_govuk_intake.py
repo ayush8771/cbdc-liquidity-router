@@ -198,12 +198,17 @@ def test_neither_govuk_module_reaches_a_parser_scraper_or_knowledge_layer():
             assert offenders == [], f"{name} imports {forbidden!r}: {offenders}"
         for line in imported:
             assert (line.startswith("from .") or line.startswith("from __future__")
-                    or line in {"import json", "import uuid", "import argparse"}
+                    or line in {"import json", "import uuid", "import argparse", "import sys"}
                     or line.startswith(("from datetime import", "from typing import",
                                         "import ssl"))), f"{name}: {line}"
+        # Review finding 7, 7 December 2026: the scan above reads IMPORT LINES,
+        # so a dynamic import was invisible to it and the whole assertion could
+        # have been a false positive. Neither module may reach for one.
+        for dynamic in ("__import__", "importlib", "exec(", "eval("):
+            assert dynamic not in source, f"{name} uses {dynamic}: the import scan cannot see it"
 
 
-def test_the_adapter_module_still_carries_no_provider_url_in_code():
+def test_the_intake_module_still_carries_no_provider_url_in_code():
     """The URL comes from the registry record, which is configuration under review."""
     from pathlib import Path
 
@@ -214,3 +219,65 @@ def test_the_adapter_module_still_carries_no_provider_url_in_code():
     # Only the docstring may quote it; no executable line may.
     assert all("www.gov.uk" not in line or '"""' in line or line.strip().startswith("*")
                for line in code), code
+
+
+# ------------------------------ review findings 10 and 11, 7 December 2026
+
+def test_a_withdrawn_gate_3_decision_fails_the_whole_run(monkeypatch):
+    """Finding 11: it used to be one refusal per item, and exit 0.
+
+    A missing or withdrawn Gate 3 decision is a condition of the SOURCE, so it
+    must stop the run, not be reported 253 times as if each holiday were
+    separately inadmissible.
+    """
+    from cbdc_ingestion import govuk_intake
+
+    class _Record:
+        endpoint = "https://www.gov.uk"
+        gate3_decision_ref = {"ref": "docs/X.md", "status": "withdrawn"}
+
+    class _Registry:
+        def record_for(self, _source_id):
+            return _Record()
+
+    monkeypatch.setattr(govuk_intake, "load_registry", lambda: _Registry())
+    items = observations()
+    with pytest.raises(govuk_intake.SourceNotApproved):
+        govuk_intake.envelopes_for(items)
+    # And it is NOT the per-item type, so no caller can swallow it as a refusal.
+    assert not issubclass(govuk_intake.SourceNotApproved, govuk_intake.NotAdmissible)
+
+
+def test_the_registry_is_read_once_for_a_whole_run(monkeypatch):
+    """Finding 11: two reads per observation, so 506 for one real document."""
+    from cbdc_ingestion import govuk_intake
+
+    loads = []
+    original = govuk_intake.load_registry
+    monkeypatch.setattr(govuk_intake, "load_registry",
+                        lambda: (loads.append(1), original())[1])
+    items = observations()
+    envelopes, refusals = govuk_intake.envelopes_for(items)
+    assert envelopes and refusals == ()
+    assert len(loads) == 2, f"{len(loads)} registry loads for {len(items)} observations"
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1", "99999999999999", "1700000000000"])
+def test_the_cli_refuses_a_retrieved_instant_outside_its_window(value, tmp_path, capsys):
+    """Finding 10: `type=int` accepted any integer, including 1970 and the year 50000."""
+    document_path = tmp_path / "doc.json"
+    document_path.write_text(json.dumps(document(YEARS)), encoding="utf-8")
+    with pytest.raises(SystemExit) as raised:
+        main([str(document_path), "--retrieved-at-ms", value, "--confirm-real-intake"])
+    assert raised.value.code == 2
+    assert "retrieved" in capsys.readouterr().err
+
+
+def test_the_cli_accepts_the_present_instant():
+    from datetime import datetime as _dt
+    from cbdc_ingestion.govuk_intake import _retrieved_at_ms
+
+    now = int(_dt.now(timezone.utc).timestamp() * 1000)
+    assert _retrieved_at_ms(str(now)) == now
+    with pytest.raises(Exception):
+        _retrieved_at_ms("not-a-number")

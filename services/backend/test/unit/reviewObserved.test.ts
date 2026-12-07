@@ -312,3 +312,25 @@ describe("B1-B (ii): a bank holiday's name may carry provider Unicode", () => {
       || result.errors.some((e) => /bank_holiday/.test(e)), JSON.stringify(result.errors));
   });
 });
+
+// ----------------------------------- review finding 6, 7 December 2026
+
+describe("B-9: the TypeScript canonicalizer is ASCII-only, and that is FAIL CLOSED", () => {
+  it("throws on the provider's own U+2019 rather than producing a different hash", async () => {
+    // Blocker B-9: the Python P-9 canonicalizer is RFC 8785 over full Unicode,
+    // the TypeScript one is printable ASCII. The mismatch is not reachable on
+    // the GOV.UK review path -- the intake does not recompute
+    // `payload_sha256`, and AD-6 B-3's import boundary keeps `src/review/`
+    // away from `src/observations/canonical.ts` -- and if anything ever did
+    // recompute it, this is the failure it would get: a THROW, not a wrong
+    // digest silently disagreeing with the producer. Asserted rather than
+    // assumed, because the whole safety argument rests on it.
+    const { canonicalize, CanonicalizationError } = await import("../../src/observations/canonical.js");
+    const title = `New Year${String.fromCharCode(0x2019)}s Day`;
+    assert.throws(() => canonicalize({ country: "GBR", date: "2027-01-01", name: title }),
+      (error: unknown) => error instanceof CanonicalizationError);
+    // The ASCII equivalent still canonicalizes, so this is about the character.
+    assert.equal(typeof canonicalize({ country: "GBR", date: "2027-01-01", name: "New Years Day" }),
+      "string");
+  });
+});

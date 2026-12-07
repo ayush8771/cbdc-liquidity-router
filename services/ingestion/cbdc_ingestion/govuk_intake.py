@@ -34,6 +34,7 @@ and adding one was not part of B1-A.
 from __future__ import annotations
 
 import json
+import sys
 import uuid
 from datetime import datetime, timezone
 from typing import Iterable, Sequence
@@ -62,7 +63,7 @@ MAX_NAME_CHARS = 200
 def source_url() -> str:
     record = load_registry().record_for(SOURCE_ID)
     if record is None:
-        raise NotAdmissible(f"no registry record for {SOURCE_ID}")
+        raise SourceNotApproved(f"no registry record for {SOURCE_ID}")
     return f"{record.endpoint.rstrip('/')}{RESOURCE_PATH}"
 
 
@@ -78,10 +79,10 @@ def gate3_ref() -> str:
     """
     record = load_registry().record_for(SOURCE_ID)
     if record is None or (record.gate3_decision_ref or {}).get("status") != "active":
-        raise NotAdmissible(f"the Gate 3 decision for {SOURCE_ID} is not active")
+        raise SourceNotApproved(f"the Gate 3 decision for {SOURCE_ID} is not active")
     ref = record.gate3_decision_ref.get("ref")
     if not isinstance(ref, str) or not ref:
-        raise NotAdmissible(f"the Gate 3 decision for {SOURCE_ID} names no ref")
+        raise SourceNotApproved(f"the Gate 3 decision for {SOURCE_ID} names no ref")
     return ref
 
 
@@ -123,8 +124,34 @@ def event_id_for(division: str, day: str, title: str) -> str:
     return str(uuid.uuid5(EVENT_ID_NAMESPACE, f"{division}|{day}|{title}"))
 
 
-def envelope_for(observation) -> dict:
-    """One intake envelope from one adapter observation. Raises if inadmissible."""
+class SourceNotApproved(RuntimeError):
+    """The registry or its Gate 3 decision is wrong. A WHOLE-RUN failure.
+
+    Review finding 11, 7 December 2026: this used to be a `NotAdmissible`, so
+    `envelopes_for` caught it per item and a missing or withdrawn Gate 3
+    decision came out as 253 identical per-item refusals and exit 0. It is a
+    condition of the source, not of an observation, so it is now its own type
+    and `envelopes_for` does not catch it.
+    """
+
+
+def resolve_source() -> tuple[str, str]:
+    """The source URL and Gate 3 reference, read ONCE for a whole run.
+
+    Review finding 11: `envelope_for` called `source_url()` and `gate3_ref()`
+    per observation, so one 253-item document loaded and re-validated the
+    registry 506 times.
+    """
+    return source_url(), gate3_ref()
+
+
+def envelope_for(observation, resolved: tuple[str, str] | None = None) -> dict:
+    """One intake envelope from one adapter observation. Raises if inadmissible.
+
+    `resolved` is `resolve_source()`'s pair; omitted, it is read here, which
+    keeps every existing caller working.
+    """
+    url, gate3 = resolve_source() if resolved is None else resolved
     payload_in = observation.payload
     if observation.event_type != EVENT_TYPE:
         raise NotAdmissible(f"event_type {observation.event_type!r}: only {EVENT_TYPE} is approved")
@@ -158,7 +185,7 @@ def envelope_for(observation) -> dict:
         "event_type": EVENT_TYPE,
         "usage": "display_only",
         "source": {"source_id": SOURCE_ID, "transport": "scheduled",
-                   "source_url": source_url(), "gate3_decision_ref": gate3_ref()},
+                   "source_url": url, "gate3_decision_ref": gate3},
         "provenance_class": "real",
         "derived_from": [],
         "derivation": None,
@@ -194,16 +221,43 @@ def envelopes_for(observations: Iterable) -> tuple[Sequence[dict], Sequence[str]
     is refused and reported, never silently dropped and never coerced. The
     caller decides what a refusal means; this module never guesses.
     """
+    # Read once, and let a source-level failure propagate: a withdrawn Gate 3
+    # decision is not 253 item refusals (review finding 11).
+    resolved = resolve_source()
     envelopes: list = []
     refusals: list = []
     for observation in observations:
         try:
-            envelopes.append(envelope_for(observation))
+            envelopes.append(envelope_for(observation, resolved))
         except (NotAdmissible, KeyError, TypeError) as problem:
             envelopes_key = getattr(observation, "payload", {})
             refusals.append(f"{envelopes_key.get('division', '?')} "
                             f"{envelopes_key.get('date', '?')}: {problem}")
     return tuple(envelopes), tuple(refusals)
+
+
+# Review finding 10, 7 December 2026: `type=int` accepted any integer, so a
+# typo or a stray millisecond/second mix-up produced an envelope whose four
+# timestamps all named an instant in 1970 or in the year 50000 -- and because
+# all four are the same instant, AD-4 §5's ordering check could not catch it.
+# `retrieved` means the instant of OUR fetch, so it must be recent and past.
+MIN_RETRIEVED_MS = 1767225600000   # 2026-01-01T00:00:00Z: before this source existed
+MAX_RETRIEVED_SKEW_MS = 86_400_000  # a day, which covers a slow hand-run and clock skew
+
+
+def _retrieved_at_ms(text: str) -> int:
+    import argparse
+
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("not an integer number of milliseconds") from None
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    if not MIN_RETRIEVED_MS <= value <= now + MAX_RETRIEVED_SKEW_MS:
+        raise argparse.ArgumentTypeError(
+            f"{value} is outside [{MIN_RETRIEVED_MS}, now+{MAX_RETRIEVED_SKEW_MS}]: "
+            "`retrieved` is the instant of our own fetch, not an arbitrary time")
+    return value
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -220,8 +274,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="GOV.UK bank holidays -> review-intake envelopes. Offline; no request is made.")
     parser.add_argument("document", help="a file holding the bank-holidays JSON document")
-    parser.add_argument("--retrieved-at-ms", type=int, required=True,
-                        help="the instant the document was fetched (the `retrieved` basis)")
+    parser.add_argument("--retrieved-at-ms", type=_retrieved_at_ms, required=True,
+                        help="the instant the document was fetched (the `retrieved` basis), "
+                             "within a day of now and not before 2026-01-01")
     parser.add_argument("--confirm-real-intake", action="store_true",
                         help="required: these envelopes are provenance_class real")
     parser.add_argument("--limit", type=int, default=0, help="at most N envelopes (0 = all)")
@@ -241,9 +296,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     for envelope in envelopes:
         print(json.dumps(envelope, separators=(",", ":"), sort_keys=True))
     for refusal in refusals:
-        print(f"REFUSED {refusal}", file=__import__("sys").stderr)
+        print(f"REFUSED {refusal}", file=sys.stderr)
     print(f"INFO {len(envelopes)} admissible, {len(refusals)} refused",
-          file=__import__("sys").stderr)
+          file=sys.stderr)
     return 0
 
 

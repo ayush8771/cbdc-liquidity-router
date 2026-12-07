@@ -91,8 +91,27 @@ def test_only_the_proxy_joins_both_networks(govuk):
 def test_the_proxy_allows_exactly_one_host_on_connect(govuk):
     command = govuk["services"]["egress-proxy"]["command"]
     assert command.count("--allow") == 1
-    assert "www.gov.uk" in command[command.index("--allow") + 1]
+    # Review finding 9, 7 December 2026: EXACT equality, not `in`. The old
+    # assertion read `"www.gov.uk" in command[...]`, which passed against
+    # `${GOVUK_EGRESS_ALLOW:-www.gov.uk}` whatever the variable was set to --
+    # it matched the DEFAULT inside the string and proved nothing about the
+    # host the proxy would actually admit.
+    assert command[command.index("--allow") + 1] == "www.gov.uk"
     assert "--port" in command and command[command.index("--port") + 1] == "8888"
+
+
+def test_neither_allowlist_can_be_changed_by_an_environment_variable(govuk, ecb):
+    """Review finding 8: a literal host, so no variable can widen the one host.
+
+    The rendered `docker compose config` is unchanged by this -- the variable
+    forms defaulted to these same hosts -- so the existing 22/22 and 23/23
+    egress records stay valid for the configuration they were taken on.
+    """
+    for stack, host in ((govuk, "www.gov.uk"), (ecb, "data-api.ecb.europa.eu")):
+        allowed = stack["services"]["egress-proxy"]["command"]
+        value = allowed[allowed.index("--allow") + 1]
+        assert value == host, value
+        assert "$" not in value, f"{value}: an interpolated allowlist is overridable"
 
 
 def test_the_proxy_is_the_unmodified_shared_script(govuk, ecb):

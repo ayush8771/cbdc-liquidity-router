@@ -104,7 +104,7 @@ export interface Config {
   reviewQueue: boolean;
   /**
    * Phase 3.6-L-partial S3: admit the ONE Gate 3-approved real source on the
-   * review intake. **OFF unless REVIEW_REVIEW_REAL_INTAKE=on**, which is the
+   * review intake. **OFF unless REVIEW_REAL_INTAKE=on**, which is the
    * D-24 state, and it requires REVIEW_QUEUE=on, since an intake with no
    * queue mounts no route. With it off, `validateIntake` is byte-for-byte the
    * synthetic-only validator and a real envelope is refused 422.
@@ -414,6 +414,18 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
   if (reviewObserved && reviewReaderUrl === undefined) {
     problems.push(
       "REVIEW_OBSERVED=on requires REVIEW_READER_DATABASE_URL: the observed quarantine family is readable only by cbdc_review_reader_observed (AD11-D5)",
+    );
+  }
+  // Review finding 2, 7 December 2026. A real envelope is quarantined with
+  // `provenanceClass: 'real'`, so the row lands in the OBSERVED family, which
+  // only `cbdc_review_reader_observed` can read. With REVIEW_REAL_INTAKE=on
+  // and REVIEW_OBSERVED=off the intake would accept real items into a family
+  // the configured store can never read: accepted, invisible, and unreviewable
+  // for as long as the process runs. Refused at start-up rather than
+  // discovered when the queue comes back empty.
+  if (reviewRealIntake && !reviewObserved) {
+    problems.push(
+      "REVIEW_REAL_INTAKE=on requires REVIEW_OBSERVED=on: a real item is quarantined into the observed family, which the synthetic store cannot read",
     );
   }
 

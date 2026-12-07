@@ -76,18 +76,35 @@ check() { # check <name> <expected> <actual>
   else FAIL=$((FAIL + 1)); echo "   [FAIL] $1: expected $2, got $3"; fi
 }
 
+COMPLETED=0
 cleanup() {
+  # Review finding 7's class, found 7 December 2026 by running this script:
+  # `set -e` aborted it at section 8e and it still exited 0, because the trap's
+  # own last command (`rm -rf`) succeeded and replaced the failing status. A
+  # harness that stops early and reports success is worse than no harness, so
+  # the incoming status is captured FIRST and re-raised last, and a run that
+  # never reached the summary is reported as a failure in its own right.
+  local status=$?
   # CBDC_KEEP_STACK=1 leaves the stack up so its logs can be read after a failure.
   if [ "${CBDC_KEEP_STACK:-0}" = "1" ]; then
     echo "== CBDC_KEEP_STACK=1: leaving project $PROJECT up (remove it yourself)"
-    return 0
+    if [ "$COMPLETED" -ne 1 ]; then
+      echo "RESULT: FAIL (the run ended at status $status before reaching its summary)"
+      exit "${status:-1}"
+    fi
+    exit "$status"
   fi
   echo "== bringing the stack down and removing its volume"
   CBDC_ENV_DIR="$WORK/env" CBDC_SECRETS_DIR="$WORK/secrets" \
     CBDC_DEV_TOKENS_FILE="$WORK/dev-tokens.json" \
     CBDC_APP_DATABASE_URL="x" CBDC_REVIEW_READER_DATABASE_URL="x" WEB_HOST_PORT="$PORT" \
     "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "$WORK"
+  rm -rf "$WORK" || true
+  if [ "$COMPLETED" -ne 1 ]; then
+    echo "RESULT: FAIL (the run ended at status $status before reaching its summary)"
+    exit "${status:-1}"
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -341,6 +358,24 @@ body="$(payload "$r")"
 check "and the REAL item is listed -- which only the observed reader can see" "$REAL_ID" "$(printf '%s' "$body" | jqv items.0.event_id)"
 check "it is returned display_only" display_only "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items[0].envelope.usage)")"
 check "with the retrieved basis intact" retrieved "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items[0].envelope.timestamps.source_timestamp_basis)")"
+# C-9 / L-G1, live and through real Nginx (review finding 4 of the first round,
+# ratified 7 December 2026 as an L-G1 safeguard). The observed family's payload
+# is WITHHELD: the provider's own text must not leave the process, and the
+# registry record for this source says `redistribution.permitted: false`.
+check "the real payload is WITHHELD from the response" null "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(d.items[0].envelope.payload))")"
+check "and the response says why" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/^WITHHELD: L-G1/.test(d.items[0].envelope.payload_withheld||'')?'ok':'no')")"
+check "the content is still identified by its hash" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/^[0-9a-f]{64}$/.test(d.items[0].payload_sha256)?'ok':'no')")"
+# The strongest form: no payload value of the stored row appears ANYWHERE in
+# what Nginx returned. `subject` legitimately carries the country and the
+# subdivision, so those are excluded by construction, not by exception.
+check "no stored payload value appears anywhere in the served response" ok "$(printf '%s' "$body" | node -e "
+const served = require('fs').readFileSync(0, 'utf8');
+const stored = JSON.parse(process.argv[1]);
+const subject = String(process.argv[2]);
+const leaked = Object.values(stored).filter(v => typeof v === 'string' && !subject.includes(v) && served.includes(v));
+console.log(leaked.length === 0 ? 'ok' : 'LEAKED ' + leaked.length + ' value(s)');
+" "$(sql "SELECT envelope->>'payload' FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")" "$(sql "SELECT subject FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")")"
+
 REF="$(printf '%s' "$body" | jqv reviewer_ref)"
 check "the reviewer reference is an opaque UUID" ok "$(node -e "console.log(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(process.argv[1])?'ok':'no')" "$REF")"
 
@@ -397,7 +432,12 @@ echo "== 8e. B-1/B-2: the COMPLETE pipeline, S4 -> S3 -> S6, from the shipped co
 # `cbdc_ingestion.govuk_intake`'s mapping, over a SYNTHETIC document. No request is made to
 # www.gov.uk and none is authorized (Z-6 and G-TS1 are both spent). The retrieval instant is
 # Z-6's recorded one and the basis is `retrieved`: the provider publishes none (F-2A-1 (i)).
-RETRIEVED_MS=1765032703000
+# Z-6's recorded instant, 2026-12-06T14:51:43Z. It used to read
+# 1765032703000, which is the same clock time in 2025 -- a year out, and the
+# pipeline evidence was taken with it, because nothing bounded the value.
+# Finding 10's bound on `--retrieved-at-ms` refuses it now, which is how the
+# error surfaced.
+RETRIEVED_MS=1796568703000
 PIPE_DOC="$WORK/bank-holidays.json"
 (cd services/ingestion && python -c "
 import json, sys
@@ -604,5 +644,6 @@ fi
 
 echo
 echo "-- $PASS passed, $FAIL failed"
+COMPLETED=1
 [ "$FAIL" -eq 0 ] || exit 1
 echo "RESULT: OK"

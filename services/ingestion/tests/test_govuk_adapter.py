@@ -17,6 +17,7 @@ from cbdc_ingestion.adapters.context import (AdapterContext, CancellationSignal,
                                              NullMetrics)
 from cbdc_ingestion.adapters.faults import AdapterFault, FaultClass
 from cbdc_ingestion.adapters.govuk_bank_holidays import (DIVISIONS, EVENT_TYPE,
+                                                         DEFERRED_DAILY_CEILING,
                                                          MAX_REQUESTS_PER_DAY,
                                                          RESOURCE_PATH, SOURCE_ID,
                                                          GovUkBankHolidaysAdapter,
@@ -240,3 +241,53 @@ def test_the_adapter_asks_for_one_path_and_nothing_else():
     adapter, transport = _running()
     adapter.produce()
     assert transport.calls == ["/bank-holidays.json"]
+
+
+# ------------------------------- review findings 3 and 4, 7 December 2026
+
+def test_a_clock_that_goes_backwards_does_not_buy_another_request():
+    """Finding 3: the counter resets only when the day ADVANCES."""
+    adapter, transport = _running(steps=[lambda path: FakeResponse(body=body(years=YEARS))] * 4)
+    assert adapter.produce()
+    assert transport.calls == [RESOURCE_PATH]
+    # Same day: the ceiling defers, as it always did.
+    assert adapter.produce() == ()
+    # Backwards a day: this used to reset the counter and fetch again.
+    adapter._context.clock.moment = NOW.replace(day=5)
+    assert adapter.produce() == ()
+    assert transport.calls == [RESOURCE_PATH], "a rollback bought a second request"
+    assert adapter.deferrals[DEFERRED_DAILY_CEILING] == 2
+    # Forwards: a genuinely new day still gets its request.
+    adapter._context.clock.moment = NOW.replace(day=7)
+    assert adapter.produce()
+    assert transport.calls == [RESOURCE_PATH, RESOURCE_PATH]
+
+
+def test_a_duplicated_division_key_is_refused_not_last_one_wins():
+    """Finding 4: `json.loads` kept the last of a duplicated key, silently."""
+    one = json.dumps(document(YEARS))
+    # Two "scotland" members in one object: valid JSON, invalid document.
+    doubled = one.replace('"scotland":', '"scotland": {"division": "scotland", '
+                          '"events": []}, "scotland":', 1).encode("utf-8")
+    with pytest.raises(AdapterFault) as raised:
+        parse_payload(doubled, today=NOW.date())
+    assert raised.value.reason == "duplicate_json_key"
+
+
+def test_a_deeply_nested_body_is_a_refusal_not_a_recursion_error():
+    """Finding 4: CPython's decoder recurses; RecursionError escaped unclassified."""
+    deep = (b"[" * 200_000) + (b"]" * 200_000)
+    with pytest.raises(AdapterFault) as raised:
+        parse_payload(deep[: (1 << 20)], today=NOW.date())
+    # Either refusal is correct and neither is a crash: the ceiling catches a
+    # body this size first, and the recursion guard catches one that fits.
+    assert raised.value.reason in ("body_too_large", "body_not_json",
+                                  "body_too_deeply_nested")
+
+
+def test_a_nesting_depth_that_fits_the_ceiling_is_still_a_clean_refusal():
+    deep = (b"[" * 40_000) + (b"]" * 40_000)
+    assert len(deep) < (1 << 20)
+    with pytest.raises(AdapterFault) as raised:
+        parse_payload(deep, today=NOW.date())
+    assert raised.value.reason in ("body_not_json", "body_too_deeply_nested")

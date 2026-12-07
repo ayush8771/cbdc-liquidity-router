@@ -6,6 +6,9 @@
 // only through a running intake with REVIEW_REAL_INTAKE=on, which no test
 // enables against a live database.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { REAL_SOURCE, validateIntake } from "../../src/review/validate.js";
@@ -180,11 +183,20 @@ describe("Phase 3.6-L-partial S3: REVIEW_REAL_INTAKE is off by default", () => {
     assert.equal(loadConfig(env()).reviewRealIntake, false);
   });
 
-  it("is false when off, and true only with REVIEW_QUEUE=on", () => {
+  it("is false when off, and true only with the whole observed configuration", () => {
     assert.equal(loadConfig(env({ REVIEW_REAL_INTAKE: "off" })).reviewRealIntake, false);
-    const on = loadConfig(env({ REVIEW_QUEUE: "on", REVIEW_REAL_INTAKE: "on" }));
+    // Review finding 2, 7 December 2026: REVIEW_QUEUE=on alone is no longer
+    // enough -- a real item lands in the observed family, so the observed
+    // reader must be configured too, or the item would be unreviewable.
+    const on = loadConfig(env({
+      REVIEW_QUEUE: "on",
+      REVIEW_REAL_INTAKE: "on",
+      REVIEW_OBSERVED: "on",
+      REVIEW_READER_DATABASE_URL: "postgresql://r:p@127.0.0.1:5432/cbdc",
+    }));
     assert.equal(on.reviewRealIntake, true);
     assert.equal(on.reviewQueue, true);
+    assert.equal(on.reviewObserved, true);
   });
 
   it("refuses to start with the real intake on and the queue off", () => {
@@ -192,10 +204,51 @@ describe("Phase 3.6-L-partial S3: REVIEW_REAL_INTAKE is off by default", () => {
       .some((p) => /REVIEW_REAL_INTAKE=on requires REVIEW_QUEUE=on/.test(p)));
   });
 
+// ----------------------------------- review finding 2, 7 December 2026
+
+  describe("REVIEW_REAL_INTAKE=on requires REVIEW_OBSERVED=on", () => {
+    it("refuses the combination that would accept real items nobody can read", () => {
+      // A real envelope is quarantined with provenanceClass 'real', so the row
+      // lands in the OBSERVED family. With REVIEW_OBSERVED off the store reads
+      // the SYNTHETIC view, so the item is accepted and then invisible.
+      assert.ok(problemsFor({ REVIEW_QUEUE: "on", REVIEW_REAL_INTAKE: "on" })
+        .some((p) => /REVIEW_REAL_INTAKE=on requires REVIEW_OBSERVED=on/.test(p)));
+    });
+
+    it("still refuses the real intake with the observed family but no reader URL", () => {
+      assert.ok(problemsFor({ REVIEW_QUEUE: "on", REVIEW_REAL_INTAKE: "on", REVIEW_OBSERVED: "on" })
+        .some((p) => /REVIEW_OBSERVED=on requires REVIEW_READER_DATABASE_URL/.test(p)));
+    });
+  });
+
   it("refuses an unrecognized value rather than treating it as off", () => {
     for (const value of ["yes", "1", "ON", "true"]) {
       assert.ok(problemsFor({ REVIEW_QUEUE: "on", REVIEW_REAL_INTAKE: value })
         .some((p) => /REVIEW_REAL_INTAKE must be/.test(p)), `${value} was accepted`);
     }
+  });
+});
+
+// ----------------------------------- review finding 1, 7 December 2026
+
+describe("the review queue's reads are bounded", () => {
+  const source = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../src/review/store.ts"), "utf8");
+
+  it("pages the view with LIMIT and OFFSET instead of reading all of it", () => {
+    assert.match(source, /LIMIT \$\{limit\} OFFSET \$\{offset\}/);
+    assert.ok(!/ORDER BY "insertedAt" ASC, "eventId" ASC`/.test(source),
+      "an unbounded ordered read remains in store.ts");
+  });
+
+  it("asks about the decided ids in its own page only, never every decision", () => {
+    assert.match(source, /where: \{ quarantineEventId: \{ in: page\.map/);
+    assert.ok(!/reviewRecord\.findMany\(\{ select:/.test(source),
+      "an unscoped findMany over every decision remains in store.ts");
+  });
+
+  it("bounds the number of passes, so one request cannot walk the whole table", () => {
+    assert.match(source, /const QUEUE_PASS_CAP = \d+;/);
+    assert.match(source, /pass < QUEUE_PASS_CAP && collected\.length < limit/);
   });
 });

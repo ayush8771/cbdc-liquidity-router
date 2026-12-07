@@ -1489,3 +1489,252 @@ earlier evidence predates these changes.
 
 **The reviewer's thirteen informational findings are not these.** They were not
 recoverable from the repository and should be re-obtained.
+
+---
+
+## 16. Review response, round 2 — the 13 informational findings, and live evidence
+
+The owner supplied the original `/review`'s **13 informational findings** on
+7 December 2026, and **ratified** the two decisions §15 left open: Critical 2's
+contract-aligned `gate3_decision_ref` **string** and Critical 4's API
+**redaction** as an **L-G1 safeguard**. The ratification carries a condition
+that is recorded here as a standing constraint:
+
+> **No content-level human review may be claimed while the content is hidden.**
+> §15.4's redaction means a reviewer sees provenance, shape and content
+> identity. **C-11 and S6 are a pipeline and authorization demonstration, not
+> evidence that a human judged the content.** Any later record that claims
+> content-level review must first resolve **D-1** and lift **L-G1**.
+
+**This round also produced the live evidence §15.5 could not**, on the existing
+`cbdc-36l-private-dev` target.
+
+### 16.1 Finding by finding
+
+| # | Finding | Status |
+|---|---|---|
+| **1** | Unbounded SQL queue and decided-set reads | **FIXED** |
+| **2** | `REAL_INTAKE` enabled without `REVIEW_OBSERVED` | **FIXED** |
+| **3** | Nonpersistent daily ceiling and clock rollback | **rollback FIXED; nonpersistence RECORDED, not fixed** |
+| **4** | JSON nesting / duplicate-key validation weaknesses | **FIXED** |
+| **5** | Adapter suspension incorrectly reports running | **CONFIRMED, needs an owner decision** |
+| **6** | Python/TypeScript canonicalizer mismatch, missing Unicode vectors | **bound ASSERTED; B-9 stays open** |
+| **7** | False-positive `grep` assertions | **FIXED** |
+| **8** | Environment-overridable GOV.UK egress allowlist | **FIXED, both instances** |
+| **9** | Tautological ECB egress assertion | **FIXED** |
+| **10** | Unbounded `--retrieved-at-ms` | **FIXED** |
+| **11** | Missing Gate 3 silently swallowed; repeated registry loads | **FIXED** |
+| **12** | `REVIEW_REAL_INTAKE` configuration typo | **FIXED (a doc comment)** |
+| **13** | Stale contract and implementation documentation | **FIXED** |
+
+**Finding 1.** `queue()` read the provenance view with **no `LIMIT` at all** and
+built the decided set from **every `ReviewRecord` ever written**, so one request
+grew without bound as two append-only tables grew. A single bounded query cannot
+replace it: for the observed family `ReviewRecord` is on a **different
+connection**, so there is no join to push down, and the documented
+"filter after the page, so a page is not silently short" property depends on the
+filter being applied late. The view is now **paged** (`LIMIT`/`OFFSET`, page
+size = the route's validated `limit`, at most `QUEUE_PASS_CAP = 20` passes) and
+each pass asks about **only the ids in its own page** (`where ... in`). Both
+reads are bounded and the property is kept. The recorded shortcut: a page is
+short only if more than 20 × limit of the **oldest** items are all decided.
+
+**Finding 2.** A real envelope is quarantined with `provenanceClass: 'real'`, so
+the row lands in the **observed** family, readable only by
+`cbdc_review_reader_observed`. `REVIEW_REAL_INTAKE=on` with `REVIEW_OBSERVED=off`
+was accepted, and the store would read the **synthetic** view — the item
+accepted and then **invisible and unreviewable**. The configuration is now
+refused at start-up. One pre-existing test asserted exactly that combination as
+valid and has been updated, deliberately and visibly.
+
+**Finding 3, in two halves.** The **clock rollback is fixed**: the counter reset
+on `self._request_day != now.date()`, so a clock that went **backwards** — an
+NTP step, a container clock, a reused test clock — bought another request on a
+day whose ceiling was already spent. It now resets only when the day
+**advances**. The **nonpersistence is not fixed and is recorded as a
+limitation**: `requests_today` is adapter state, so it bounds one long-lived
+adapter and not a loop of short-lived ones. A durable counter is a store
+decision nobody has taken, and nothing schedules this adapter; **the named
+permission (§15.1) is what actually bounds requests today.** **C-5 must not be
+read as a durable ceiling.**
+
+**Finding 4.** `json.loads` keeps the **last** of a duplicated key, so
+`{"scotland": …, "scotland": …}` parsed silently and the strict key-set checks
+could not see it; a duplicate is now `duplicate_json_key`. And CPython's decoder
+**recurses**, so a deeply nested body raised `RecursionError` **past** the
+handlers instead of being refused; it is now `body_too_deeply_nested`.
+
+**Finding 5 — confirmed, and it needs a decision.** `suspend()` records
+`suspended_reason` and `_produce` returns nothing, but the state machine stays
+`running`, so a suspended source reports healthy. **The same is true of the ECB
+adapter**, which is 3.3-L's evidenced behaviour. Every available fix is outside
+this authorization: a transition to `degraded` moves what the internal status
+machine reports, and §5 excludes **any change to `SourceStatus`**; a new
+"suspended" state is **AD-9** work, and 3.3-L's **N-5** already records that
+AD-9 has no display state for "closed, not failing". `suspended_reason` is
+exposed, so an operator reading the adapter object has the truth. **Presented,
+not guessed at.**
+
+**Finding 6 — the bound is now asserted rather than assumed.** The Python P-9
+canonicalizer is RFC 8785 over full Unicode; the TypeScript one is
+**printable ASCII**. This is blocker **B-9** and it stays open. What is new is
+that the safety argument is tested: the review intake **does not recompute**
+`payload_sha256` (**L-6**), AD-6 B-3's import boundary keeps `src/review/` away
+from `src/observations/canonical.ts` (already asserted), and the canonicalizer
+**throws** on the provider's own U+2019 rather than producing a different digest
+— so the failure mode is fail-closed, not silent disagreement. **The missing
+cross-language Unicode vectors are NOT added**: a committed vector must be
+reproduced by both languages, so adding one would require fixing the TypeScript
+canonicalizer, which is a change to a shared contract component with no
+authorization. **Unresolved decision.**
+
+**Finding 7.** The import-surface scan reads **import lines**, so a dynamic
+import was invisible to it and the whole assertion could pass vacuously —
+`govuk_intake.py` itself used `__import__("sys")` twice. Those are now a plain
+`import sys`, and `__import__`, `importlib`, `exec(` and `eval(` are forbidden
+in both modules, so the scan means what it says. Finding 9's assertion is the
+same class and is fixed with it.
+
+**Findings 8 and 9 together.** The proxy's allowlist was
+`"${GOVUK_EGRESS_ALLOW:-www.gov.uk}"`, so **an environment variable could change
+the one host the proxy admits** — the control §3.5.1's whole evidence rests on.
+It also made the test tautological: `assert "www.gov.uk" in command[...]` matched
+the **default inside the string** whatever the variable was set to. Both hosts
+are now **literals**, the assertion is **exact equality**, and a new test
+forbids `$` in either allowlist. **The ECB file carried the identical defect and
+is fixed with it**; `docker compose config` was diffed before and after on both
+files and the rendered configuration is **byte-identical**, so 3.3-L's egress
+records stay valid for exactly the configuration they were taken on.
+
+**Finding 10.** `--retrieved-at-ms` was `type=int`, so a typo or a
+seconds/milliseconds mix-up produced an envelope whose **four** timestamps all
+named 1970 or the year 50000 — and because all four are the same instant, AD-4
+§5's ordering rule could not catch it. It is now bounded to
+`[2026-01-01, now + 24 h]`.
+
+**Finding 11.** `gate3_ref()` raised `NotAdmissible`, which `envelopes_for`
+catches **per item**, so a **withdrawn or missing Gate 3 decision** came out as
+253 identical per-item refusals and **exit 0** rather than a stopped run. It is
+now `SourceNotApproved`, a distinct type `envelopes_for` does not catch, and a
+test asserts it is **not** a subclass of the per-item type. The same two
+functions were called **per observation**, loading and re-validating the registry
+**506 times** for one real document; they are resolved **once** per run, asserted
+at 2 loads.
+
+**Finding 12.** `config.ts`'s doc comment said `REVIEW_REVIEW_REAL_INTAKE`. The
+code was always correct; the comment is the thing an operator reads.
+
+**Finding 13.** `port.ts` still said the envelope "is returned verbatim", which
+§15.4 made false; the adapter docstring claimed the envelope schema was not
+widened for `retrieved`, which was false; the fetch overlay still said S4 was
+deferred; and a test named "the adapter module" reads the intake module. All
+corrected.
+
+### 16.2 Live evidence, on `cbdc-36l-private-dev`
+
+Container `cbdc-36l-private-dev-postgres`, `127.0.0.1:55435`, PostgreSQL 18,
+the S2 migration and the S2 `db-roles.sql` already applied.
+
+| Check | Result |
+|---|---|
+| `verify-db-roles.mjs`, all three roles | **125/125, `RESULT: OK`** |
+| `smoke-m8-review-queue.mjs` | **13/13, `RESULT: OK`** — re-run **after** finding 1's rewrite |
+| backend `run-tests.mjs` with `DATABASE_URL` | **2456 unit + 38 integration, 0 fail, 0 skipped** |
+| `npx tsc --noEmit` | clean |
+| ingestion `python -m pytest -q` | **1812 passed** |
+| `infra/scripts` `python -m pytest -q` | **708 passed** |
+| Phase 1 `python -m pytest tests/` | **193 passed, 9 warnings** |
+| `check_event_contracts.py` | conforms; a generated envelope conforms |
+| GOV.UK egress check | **26/26, `RESULT: OK`** |
+| ECB egress check (**G-E8**'s other half) | **26/26, `RESULT: OK`** |
+| ECB `egress-check-service` (3.7-L S3) | **27/27, `RESULT: OK`** |
+| `docker compose config` diff, both egress files | **byte-identical** before and after |
+| `review_stack.sh` synthetic | **49 passed, 0 failed, `RESULT: OK`** |
+| `review_stack.sh` `CBDC_REVIEW_OBSERVED=1` | **67 passed, 0 failed, `RESULT: OK`** |
+
+### 16.2.1 Two defects the harness itself had, found by running it
+
+**Neither was in the reviewer's list; both were found by actually running the
+observed stack, which §15 had not done.**
+
+1. **`review_stack.sh` exited 0 after stopping early.** `set -e` aborted the run
+   at section 8e and the process still exited **0**, because the `EXIT` trap's
+   own last command (`rm -rf`) succeeded and **replaced the failing status**. A
+   harness that stops early and reports success is worse than no harness. The
+   trap now captures `$?` first and re-raises it, and a run that never reaches
+   its summary prints `RESULT: FAIL` and exits non-zero in its own right.
+2. **`RETRIEVED_MS` was a year wrong.** It read `1765032703000`, which is
+   **2025**-12-06T14:51:43Z — the same clock time one year before Z-6's actual
+   instant — and the §14 pipeline evidence was taken with it, because **nothing
+   bounded the value**. Finding 10's new bound refused it, which is how it
+   surfaced. It is now `1796568703000`, **2026**-12-06T14:51:43Z.
+
+**And one in this session's own first attempt, recorded because it is finding
+7's exact class.** The four new L-G1 checks were first inserted into the
+**synthetic** section, which observed mode skips, so they **never ran** while
+the run still reported `RESULT: OK` at 63 checks. They are now in section 8a and
+the count is **67** — four more than before, which is how it is known they
+executed. A check that does not run is indistinguishable from a check that
+passes, unless the count is read.
+
+**The L-G1 safeguard is now verified LIVE, through real Nginx**, on the observed
+family:
+
+```
+[PASS] the real payload is WITHHELD from the response
+[PASS] and the response says why
+[PASS] the content is still identified by its hash
+[PASS] no stored payload value appears anywhere in the served response
+```
+
+The last of those scans the **whole serialized response** for every payload
+value of the stored row, excluding only what `subject` legitimately carries.
+
+**How the role connections were made, stated because it qualifies the
+evidence.** The five role secrets are held in files **outside the repository**
+and were not available to this session, so each role was driven as
+`?options=-c role=<role>` from the owner connection. PostgreSQL evaluates
+privileges for the `SET ROLE` target, and none of the three target roles is a
+superuser, so **every privilege result is the same result**. What this does
+**not** exercise is that each role's **password and login** work — that half
+rests on the 6 December apply evidence, unchanged since.
+
+**One number differs from an earlier record and the earlier one was a
+projection:** C-8a anticipated counts of 25 and 26; both instances measure
+**26/26**.
+
+**The integration count is 38, not the 115 of the apply evidence.** Those extra
+suites need fixture connections this session could not reproduce without the
+role secrets; several of them `TRUNCATE "ObservationEvent"`, which `cbdc_app` is
+**correctly denied**, so they are meant for an owner-level fixture connection.
+
+### 16.3 C-1 to C-12, reassessed against evidence
+
+| # | Verdict |
+|---|---|
+| **C-1** | **MET.** Default off asserted; `selected_records(allow_real=False)` fails closed |
+| **C-2** | **MET, LIVE.** 125/125 and 13/13, including every 3.6-S behaviour and `cbdc_retention` granted nothing |
+| **C-3** | **MET**, on the 6 December capture. **Not re-taken here**, and M-4 is applied, so it cannot be |
+| **C-3a** | **MET, and now ENFORCED** rather than procedural — §15.3's start-up assertion. `verify-db-roles.mjs` green **125/125** on the applied state |
+| **C-4** | **MET.** 17 fault tests, every classification read from the adapter's own report |
+| **C-5** | **MET AS WRITTEN, with a correction**: the ceiling is **in code** and the **rollback hole is closed**, but it is **per process, not durable** (finding 3). Do not read it as a durable ceiling |
+| **C-6** | **MET, and stronger**: duplicate keys and nesting now refuse too (finding 4) |
+| **C-7** | **MET, and now meaningful**: the scan could previously be defeated by a dynamic import (finding 7) |
+| **C-8** | **MET, LIVE.** 26/26 |
+| **C-8a** | **MET, LIVE, both ways.** 26/26 and 26/26, each naming its instance |
+| **C-9** | **MET, and now LIVE.** It was **NOT** met when first reported (§15.4). Three unit tests plus **four checks through real Nginx** on the observed family, the last scanning the whole serialized response |
+| **C-10** | **MET**, at source level, now undefeatable by a dynamic import |
+| **C-11** | **MET as a pipeline and authorization demonstration ONLY, LIVE at 67/67.** Under the ratified L-G1 safeguard it is **NOT** evidence of content-level human review. **8g, the genuine Z-6 record, did NOT run here**: it needs `GOVUK_EVIDENCE_FILE` naming the response in local secure storage outside the repository, which this session did not have. Its evidence remains §14's, taken at the wrong `RETRIEVED_MS` — **it should be re-run** |
+| **C-12** | **MET, LIVE.** See §16.2. The backend integration suite ran with a database and is **not** reported as skipped |
+
+### 16.4 Unresolved decisions
+
+1. **Finding 5** — a suspended adapter reports `running`, in **both** adapters.
+   Every fix touches `SourceStatus` (§5 excludes it) or AD-9 (**N-5**).
+2. **Finding 6 / B-9** — the TypeScript canonicalizer stays ASCII-only and the
+   cross-language Unicode vectors stay unwritten. Fail-closed and unreachable on
+   this path, asserted; **not** resolved.
+3. **Finding 3's nonpersistence** — a durable daily ceiling needs a store.
+4. **D-1** stays unresolved, so **L-G1** stays in force and **no content-level
+   review may be claimed**.
+5. **D-20 is NOT satisfied**: the owner is the sole reviewer throughout.

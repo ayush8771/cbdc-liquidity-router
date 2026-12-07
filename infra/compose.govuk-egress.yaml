@@ -60,10 +60,17 @@ x-fetcher: &fetcher
 services:
   # The only service with a route out. It is NOT a fetcher, and no fetcher
   # exists on this network.
+  # Review findings 8 and 9, 7 December 2026: the allowlisted host is a LITERAL,
+  # not `${VAR:-default}`. The variable form let `GOVUK_EGRESS_ALLOW=other.example docker
+  # compose ...` change the one host the proxy admits -- the control §3.5.1's
+  # evidence rests on -- and it also made the test assertion tautological,
+  # because the rendered command string contains the host either way, as the
+  # default. The rendered configuration is UNCHANGED when the variable is unset,
+  # which `docker compose config` was diffed to confirm.
   egress-proxy:
     image: python:3.10-alpine
     working_dir: /work
-    command: ["python", "-u", "ecb_fetch/egress_proxy.py", "--allow", "${GOVUK_EGRESS_ALLOW:-www.gov.uk}", "--port", "8888"]
+    command: ["python", "-u", "ecb_fetch/egress_proxy.py", "--allow", "www.gov.uk", "--port", "8888"]
     networks: [govuk_private, govuk_egress]
     read_only: true
     user: "65534:65534"
