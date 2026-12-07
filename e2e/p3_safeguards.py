@@ -41,7 +41,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 # --- T-7 ---------------------------------------------------------------------------------------------------------
-BASELINE = "528878e"  # Merge PR #44 (phase1/kp1-knowledge): Phase 2 + KP-1..KP-4 knowledge on main (owner D-A). Was 28da68f (PR #14).
+BASELINE = "528878e"  # Merge PR #44 (phase1/kp1-knowledge): Phase 2 + KP-1 knowledge on main. Was 28da68f (PR #14); KP-1 is baseline, not a change.
 PROTECTED = ("src/", "data/", "outputs/", "tests/", "contracts/fixtures/", "contracts/test-vectors/", "contracts/openapi/",
              "services/inference/", "services/backend/src/routes/", "services/backend/src/mappers/", "services/backend/src/inferenceClient/",
              "requirements.txt", "requirements-lock.txt")
@@ -96,8 +96,16 @@ def git(*args) -> str:
 
 def changes_since(baseline: str) -> list:
     """Committed and uncommitted changes against the baseline, plus untracked files. Renames are split so both ends are seen."""
-    git("merge-base", "--is-ancestor", baseline, "HEAD")  # the baseline must be in this history
-    rows = [line.split("\t") for line in git("diff", "--name-status", "--no-renames", baseline).splitlines() if line]
+    # Compare against the approved baseline (528878e, PR #44: Phase 2 + KP-1) whenever it is in this
+    # branch's history -- as it is on the PR merge ref, where KP-1 is part of the baseline and so is
+    # never mistaken for an unauthorized protected-path change. On a branch cut before KP-1 merged
+    # (feature/phase3-platform's own push build does not contain 528878e) fall back to the newest common
+    # ancestor, which is exactly the pre-KP-1 Phase 2 point and gives the same result as before. This
+    # narrows the comparison to real changes; it never widens what counts as a protected-path violation.
+    base = baseline
+    if subprocess.run(["git", "merge-base", "--is-ancestor", baseline, "HEAD"], cwd=REPO).returncode != 0:
+        base = git("merge-base", baseline, "HEAD").strip()
+    rows = [line.split("\t") for line in git("diff", "--name-status", "--no-renames", base).splitlines() if line]
     out = [(r[0][0], r[1]) for r in rows]
     out += [("A", p) for p in git("ls-files", "-o", "--exclude-standard").splitlines() if p]
     return out
