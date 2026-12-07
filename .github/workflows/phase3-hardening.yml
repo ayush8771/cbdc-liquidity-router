@@ -1,20 +1,50 @@
 name: phase3-hardening
 
-# D-F6 (owner approval, 8 December 2026; docs/PHASE3_FINALIZATION_PLAN.md §3).
+# D-F6 (owner approval, 8 December 2026; docs/PHASE3_FINALIZATION_PLAN.md §3), with
+# corrections H-1 to H-6 authorized the same day.
 #
 # Why this workflow exists. Milestone 3.7-L limitation L-13 records that none of the TLS,
 # live-transport-fault, service-container egress, TLS drill or restore-privilege checks runs
 # in CI, so every figure in docs/PHASE3_37L_PROGRESS.md and docs/PHASE3_37L_EXIT.md is
 # developer-machine evidence. This workflow makes those checks repeatable on a runner.
 #
-# What it deliberately is NOT:
+# EVIDENCE LIMITATIONS — read before citing any run of this workflow (H-5).
+#   * A green run means these checks ran on a GitHub-hosted runner and passed. It is NOT
+#     release evidence, and it must not be entered on a readiness checklist as a satisfying
+#     artefact.
+#   * The figures OF RECORD stay 3.7-L's, measured on a single developer machine. This
+#     workflow reproduces the checks; it does not restate their numbers.
+#   * A shared runner has unknown contention, so nothing timing-related here is comparable
+#     to 3.7-L's or 3.7-S's measurements.
+#   * Official exit criterion 9's figures are 3.7-S's, measured WITHOUT TLS. TLS capacity
+#     and latency remain UNMEASURED.
+#   * Official exit criterion 5 is NOT met: its exposed half needs Gate 4 and E-8, which
+#     D-26 §1.1 says solo approval cannot substitute for.
+#   * 3.7-L L-13 is only PARTLY addressed. These checks becoming repeatable does not
+#     retrospectively change how the recorded figures were obtained.
+#
+# Failure reporting (H-1, H-2, H-3). The first version of this workflow carried a blanket
+# `continue-on-error: true` on every job, which made the run's overall conclusion `success`
+# even when every job failed — a green check that proved nothing, and the same class of
+# defect 3.7-L's own review caught five times. That is removed. Instead:
+#   * No job carries continue-on-error. A failing check fails its job and the run.
+#   * The jobs are independent (no `needs:` between them), so one failing does not stop
+#     another: isolation comes from the job graph, never from masking.
+#   * The `summary` job runs with `if: always()`, reports every check as PASS, FAIL or
+#     `not selected`, and FAILS the run unless every SELECTED job is `success`. A skipped
+#     selected job is a FAILURE there, never a pass — an unexecuted check is not evidence.
+#     The judgement lives in infra/scripts/hardening_summary.py so it can be tested, and
+#     infra/scripts/tests/test_phase3_hardening.py asserts it.
+#   * The OpenSSL prerequisite FAILS CLOSED (H-2): a runner older than 3.5 fails the tls
+#     job with a clear reason instead of skipping its only substantive step, which would
+#     have reported success with zero assertions run.
+#   * Every job uploads its captured output with `if: always()`, so a FAILING run's evidence
+#     is preserved too (H-4). Run logs expire; artefacts are citable.
+#
+# What this workflow deliberately is NOT:
 #   * It is dispatch-only. There is no push or pull_request trigger, so it can never run
-#     automatically and can never block a branch, a merge or a release.
-#   * Every job carries continue-on-error: true. A failure is VISIBLE in the run summary but
-#     gates nothing. This workflow is not a required check and must not be made one without
-#     its own authorization.
-#   * It changes no existing workflow, job, test, threshold, budget, acceptance criterion or
-#     baseline comparison, and it adds no new check to any other workflow.
+#     automatically and can never block a branch, a merge or a release. It is not a required
+#     check and must not be made one without its own authorization.
 #   * It makes no provider request. live_fault_check.py drives loopback endpoints it starts
 #     itself (3.7-L Q-4); the A-7 allowlist cannot be reached from a runner and nothing here
 #     tries. No credential, token or secret is used by any job.
@@ -22,10 +52,8 @@ name: phase3-hardening
 #     only, and removed by the check that created it (D-16 holds).
 #   * It activates no gated feature and flips no product default. The flags these checks set
 #     are set by the checks themselves, inside their own disposable stacks.
-#
-# Known limitation, recorded rather than worked around: infra/scripts/gen_tls_cert.sh needs
-# OpenSSL >= 3.5 (3.7-L L-12). The tls job asserts the runner's version FIRST and reports a
-# clear skip reason if it is older, instead of failing in a way that looks like a TLS defect.
+#   * It changes no existing workflow, job, test, threshold, budget, acceptance criterion or
+#     baseline comparison, and it weakens no security assertion or safeguard.
 
 on:
   workflow_dispatch:
@@ -53,30 +81,41 @@ jobs:
   # TLS 1.1 refused by the server, and the plaintext listener still answering without HSTS.
   tls:
     if: ${{ inputs.checks == 'all' || inputs.checks == 'tls' }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
-      - name: OpenSSL version gate (3.7-L L-12)
-        id: openssl
+      # H-2, fail closed. infra/scripts/gen_tls_cert.sh needs OpenSSL >= 3.5 (3.7-L L-12).
+      # The first version guarded the only substantive step on this check's outcome, so an
+      # older runner produced a `success` job with nothing asserted. A missing required
+      # capability now fails.
+      - name: OpenSSL >= 3.5 is required (3.7-L L-12) — fails closed
         run: |
           set -euo pipefail
-          v=$(openssl version | awk '{print $2}')
-          echo "found=$v" >> "$GITHUB_OUTPUT"
-          major=${v%%.*}; rest=${v#*.}; minor=${rest%%.*}
+          v="$(openssl version | awk '{print $2}')"
+          echo "openssl version: $v"
+          major="${v%%.*}"; rest="${v#*.}"; minor="${rest%%.*}"
+          # Strip any non-numeric suffix (3.5.0a -> 0a -> 0 is not needed; minor suffices).
+          minor="${minor%%[!0-9]*}"
           if [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 5 ]; }; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "OK: OpenSSL $v satisfies the >= 3.5 requirement"
           else
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::OpenSSL $v is older than 3.5; gen_tls_cert.sh cannot run here (3.7-L L-12). Skipping, not failing."
+            echo "::error::OpenSSL $v is older than 3.5, which infra/scripts/gen_tls_cert.sh requires (3.7-L L-12). Failing closed: an unexecuted TLS check must never be reported as a pass."
+            exit 1
           fi
       - name: p3_tls.py --up
-        if: steps.openssl.outputs.ok == 'true'
-        run: python e2e/p3_tls.py --up
+        run: |
+          set -o pipefail
+          python e2e/p3_tls.py --up 2>&1 | tee tls-output.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase3-hardening-tls
+          path: tls-output.txt
+          if-no-files-found: warn
 
   # 3.7-L S2. Real network faults against loopback endpoints the check starts itself: a real
   # TLS handshake against expired, wrong-host and untrusted-CA certificates, a real resolver
@@ -85,8 +124,7 @@ jobs:
   # request is made or possible.
   faults:
     if: ${{ inputs.checks == 'all' || inputs.checks == 'faults' }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -94,23 +132,42 @@ jobs:
         with:
           python-version: "3.10"
       - name: live_fault_check.py
-        run: python -I infra/ecb_fetch/live_fault_check.py
+        run: |
+          set -o pipefail
+          python -I infra/ecb_fetch/live_fault_check.py 2>&1 | tee faults-output.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase3-hardening-faults
+          path: faults-output.txt
+          if-no-files-found: warn
 
   # 3.7-L S3. A-9 T-5 egress confinement asserted from INSIDE the service container, plus the
   # pre-existing fetcher-side check. Direct outbound must be impossible even to the single
   # allowlisted host.
   egress:
     if: ${{ inputs.checks == 'all' || inputs.checks == 'egress' }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: egress-check-service (service container, 3.7-L S3)
-        run: docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check-service
+        run: |
+          set -o pipefail
+          docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check-service 2>&1 \
+            | tee egress-service-output.txt
       - name: egress-check (fetcher side, 3.3-L A-7)
         if: always()
-        run: docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check
+        run: |
+          set -o pipefail
+          docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check 2>&1 \
+            | tee egress-fetcher-output.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase3-hardening-egress
+          path: egress-*-output.txt
+          if-no-files-found: warn
       - name: tear down
         if: always()
         run: docker compose -f infra/compose.ecb-egress.yaml down -v --remove-orphans
@@ -121,8 +178,7 @@ jobs:
   # configuration, not every step re-driven over TLS.
   drills:
     if: ${{ inputs.checks == 'all' || inputs.checks == 'drills' }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -130,13 +186,17 @@ jobs:
         with:
           python-version: "3.10"
       - name: p3_drills.py --tls
-        run: python e2e/p3_drills.py --tls --out drills-report.json
+        run: |
+          set -o pipefail
+          python e2e/p3_drills.py --tls --out drills-report.json 2>&1 | tee drills-output.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: phase3-hardening-drills-report
-          path: drills-report.json
-          if-no-files-found: ignore
+          name: phase3-hardening-drills
+          path: |
+            drills-report.json
+            drills-output.txt
+          if-no-files-found: warn
 
   # AD-8 §8.3.1. R-5's measured finding: pg_restore restores the tables and NONE of the
   # grants, so recovery is three steps — restore, re-apply the unchanged db-roles.sql, then
@@ -144,8 +204,7 @@ jobs:
   # disposable stack carrying the existing unchanged db-roles.sql. It changes no privilege.
   restore:
     if: ${{ inputs.checks == 'all' || inputs.checks == 'restore' }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -156,4 +215,42 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: restore_privileges_check.py
-        run: python -I infra/scripts/restore_privileges_check.py
+        run: |
+          set -o pipefail
+          python -I infra/scripts/restore_privileges_check.py 2>&1 | tee restore-output.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase3-hardening-restore
+          path: restore-output.txt
+          if-no-files-found: warn
+
+  # H-1 and H-3. The run's single honest verdict. It reports every check as PASS, FAIL or
+  # `not selected`, and FAILS unless every SELECTED job is `success` — a skipped selected job
+  # is a FAILURE here, never a pass, because an unexecuted check is not evidence. The
+  # judgement is in infra/scripts/hardening_summary.py so that it can be, and is, tested.
+  summary:
+    name: verdict (fails unless every selected check passed)
+    needs: [tls, faults, egress, drills, restore]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: verdict
+        env:
+          SELECTION: ${{ inputs.checks }}
+          # Each needs.*.result is one of success, failure, cancelled or skipped — a fixed
+          # vocabulary, so this interpolation cannot carry arbitrary text. The value is read
+          # from the environment, never spliced into the command line.
+          RESULTS: >-
+            ${{ format('{{"tls":"{0}","faults":"{1}","egress":"{2}","drills":"{3}","restore":"{4}"}}',
+                needs.tls.result, needs.faults.result, needs.egress.result,
+                needs.drills.result, needs.restore.result) }}
+        run: |
+          set -euo pipefail
+          python -I infra/scripts/hardening_summary.py \
+            --selection "$SELECTION" --results "$RESULTS"

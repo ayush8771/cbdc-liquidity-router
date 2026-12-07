@@ -146,7 +146,8 @@ limitations are part of its grant and are carried forward unchanged here.
 | `tests` and `phase2-docker` on `5e243ac` | **never triggered**, despite `main` being in both push branch lists. Their last `main` runs are on `244b64c` |
 | The merged tree's actual validation | the **pull_request** runs on `29f0fc7`, the identical tree: `tests`, `phase2-docker`, `phase2-stack`, `phase2-integration`, `phase3-oidc-smoke`, `phase3-observations` — **6/6 success** |
 | Re-dispatched under this plan | **four runs on `--ref main`. Three green, one FAILED:** `phase2-stack` **47902341276 success**, `phase2-docker` **47902350028 success**, `phase3-oidc-smoke` **47906830277 success**, `phase3-observations` **47906837826 FAILURE** — **11 of 12 jobs green**, and the one failure is the **AD-6 T-7 gate**, which **failed correctly**: its step *"Wait for the existing Phase 1 and 2 workflows"* timed out after about 15 minutes with `a required workflow never started for this commit: tests: not found yet`. Dispatching an existing workflow changes nothing and is ordinary verification |
-| **The deadlock this exposes** | The T-7 gate requires the Phase 1 and Phase 2 suites to have run **on the same commit**. `tests` never started on `5e243ac`, and until **D-F1 is on the default branch** it **cannot be dispatched there** — GitHub offers `workflow_dispatch` only from the default branch. **So `main`'s `phase3-observations` cannot go green until D-F1 merges.** This is not a defect in the merged tree: the identical tree passed all six workflows as a pull request on `29f0fc7`, and it passes again on PR #48 |
+| **RESOLVED on `032e145`** (PR #48's merge commit, 8 December 2026) | **`main` now has its own green CI record.** `tests` **47911893858 success**, `phase2-integration` **47911893683 success**, `phase2-docker` **47911893837 success**, and `phase3-observations` **47912070832 success — 13 of 13 jobs on attempt 1**, including the **AD-6 T-7 gate** that failed on `5e243ac`. `tests` and `phase2-integration` **auto-triggered on the push**, so the earlier miss was a **one-off GitHub failure** alongside the `startup_failure`, not a trigger misconfiguration. `phase2-stack` did not trigger (its path filter covers only its own workflow file, `.gitattributes` and `.nvmrc`), which T-7 treats as required-only-if-it-ran. **B-4 is closed.** No threshold, guard or gate was weakened to achieve it |
+| **The deadlock this exposed** | The T-7 gate requires the Phase 1 and Phase 2 suites to have run **on the same commit**. `tests` never started on `5e243ac`, and until **D-F1 is on the default branch** it **cannot be dispatched there** — GitHub offers `workflow_dispatch` only from the default branch. **So `main`'s `phase3-observations` cannot go green until D-F1 merges.** This is not a defect in the merged tree: the identical tree passed all six workflows as a pull request on `29f0fc7`, and it passes again on PR #48 |
 | **`tests.yml` and `phase2-integration.yml` had no `workflow_dispatch:`** | so the **mandatory Phase 1 + Phase 2 suite could not be re-run on `main` without a new commit**. **CLOSED by `D-F1`, implemented on this branch** — both now carry a `workflow_dispatch` trigger and nothing else changed |
 
 **So: `main`'s content is validated; `main`'s own CI record is not.** For a
@@ -178,7 +179,41 @@ documentation and review-package preparation only.** What that produced, all on
 |---|---|---|
 | **D-F1** | `workflow_dispatch:` added to `.github/workflows/tests.yml` and `phase2-integration.yml`. The diff is **literally two trigger lines plus comments** — no job, step, test, threshold, path filter, branch list or baseline comparison touched | All nine workflows parse; triggers enumerated (`RESULT: OK`). `git diff -U0` against `main`, comments excluded, is exactly `+  workflow_dispatch:` twice |
 | **D-F4** | **Documentation only.** New `PHASE3_AD10_THREAT_MODEL.md` **§6.2** catalogues the **seventeen** `SecurityEvent` `action` values the enforced CHECK constraint permits, including the three case (a) mutations; records that **`auth_failure` is emitted by no path** and that **`boundary` is the backend's intake class, not an `action` and not AD-5 §7.1's**; and records that §6.1 option (c), the definer function, is **not implemented**. A cross-reference note added under **AD11-D8**, which **stays provisional** | No code, migration, CHECK constraint, privilege, event, field or threshold changed. Closes the **descriptive** half of 3.6-S **L-8** |
-| **D-F6** | New `.github/workflows/phase3-hardening.yml`: **`workflow_dispatch` only**, five jobs (`tls`, `faults`, `egress`, `drills`, `restore`), **every job `continue-on-error: true`** so failures are visible and gate nothing. Not a required check. Makes no provider request, uses no secret, exposes nothing | Parses; trigger set is `['workflow_dispatch']` alone. **Cannot run until it is on the default branch** — GitHub only offers `workflow_dispatch` from the default branch |
+| **D-F6** | New `.github/workflows/phase3-hardening.yml`: **`workflow_dispatch` only**, five check jobs (`tls`, `faults`, `egress`, `drills`, `restore`) plus a `summary` verdict job. Not a required check. Makes no provider request, uses no secret, exposes nothing | Parses; trigger set is `['workflow_dispatch']` alone. **Cannot run until it is on the default branch** — GitHub only offers `workflow_dispatch` from the default branch |
+
+#### D-F6 corrections H-1 to H-6, authorized and implemented 8 December 2026
+
+The first version of `phase3-hardening.yml` carried a blanket
+`continue-on-error: true` on every job, which made the **run's overall
+conclusion `success` even when every job failed** — a green check, citable as
+evidence, that proved nothing. It is the same class of defect 3.7-L's own
+six-pass review caught five times, and it is **worse than having no workflow**,
+because it manufactures evidence. All six corrections are implemented on branch
+`fix/phase3-hardening-evidence`.
+
+| # | Correction | How it is held |
+|---|---|---|
+| **H-1** | **`continue-on-error` removed from every job**, and from every step. A failing check fails its job and the run. Isolation comes from the job graph — the five checks have no `needs:` between them, so one failing never stops another — never from masking | `test_no_job_carries_continue_on_error`, `test_no_step_carries_continue_on_error` |
+| **H-2** | **The OpenSSL prerequisite fails closed.** A runner below 3.5 now **fails** the `tls` job with an explicit reason, instead of guarding the only substantive step so the job reported `success` with nothing asserted | `test_the_openssl_prerequisite_fails_closed`, which asserts both the `exit 1` and that the `p3_tls.py` step carries **no `if:`** |
+| **H-3** | **A `summary` job**, `needs:` all five and `if: always()`, reports each check as **PASS**, **FAIL** or **`not selected`** and **fails the run unless every selected job is `success`**. A **skipped selected job is a FAILURE, never a pass** — an unexecuted check is not evidence. A selection that runs nothing is also not a pass. The judgement lives in `infra/scripts/hardening_summary.py` **so that it can be tested**, which YAML-embedded shell cannot be | 32 tests in `infra/scripts/tests/test_phase3_hardening.py`, including every bad result value, the all-jobs-failed case the old masking turned green, and fail-closed parsing of an unreadable result set |
+| **H-4** | **Every check job uploads its captured output with `if: always()`**, so a **failing** run's evidence is preserved — run logs expire, artefacts are citable | `test_every_check_job_uploads_its_evidence_even_when_it_fails` |
+| **H-5** | **Evidence limitations documented** in the workflow header **and printed into every run's `$GITHUB_STEP_SUMMARY`**: the figures of record stay 3.7-L's, a shared runner has unknown contention, **criterion 9's figures are 3.7-S's measured without TLS**, **TLS capacity and latency stay UNMEASURED**, **criterion 5 is NOT met** (Gate 4 and E-8), and **L-13 is only partly addressed** | `test_the_workflow_documents_its_evidence_limitations`, `test_the_rendered_summary_states_the_evidence_limitations` |
+| **H-6** | **Every job pinned to `ubuntu-24.04`**, matching 22 of the repository's 32 jobs. A floating label makes security evidence non-reproducible, and the image version is exactly what changes OpenSSL and the TLS behaviour | `test_every_job_is_pinned_to_ubuntu_24_04` |
+
+**The tests were mutation-checked, not merely run.** Four deliberate
+regressions were applied to the workflow in turn and the suite **caught all
+four**: re-adding `continue-on-error`, unpinning the runner, making the TLS step
+conditional, and downgrading the OpenSSL failure to a warning. The file was
+restored and verified byte-identical afterwards.
+
+**No existing security assertion or safeguard was weakened.** The workflow still
+promises, and a test asserts, that it is dispatch-only, not a required check,
+makes no provider request, exposes nothing and activates no gated feature.
+
+**Still true after the corrections:** `phase3-hardening` has **never run**. Until
+it is on the default branch GitHub will not offer its dispatch, so its five
+check jobs remain unproven — and per **H-5** a green run would not be release
+evidence even once they pass.
 | **D-F8** | **Documentation only:** `PHASE3_GATE4_DECISION_PACK.md` (prepared, `G4-A` to `G4-D` **undecided**, **not approvable by the owner**), `PHASE3_DEPLOYMENT_RUNBOOK.md` (private-stack bring-up, the three-step R-5, and the **Flag Activation Register**), and `PHASE3_OWNER_DECISIONS_OPTION_B.md` (consolidated **D-F2/3/5/7/9** recommendations) | No gate opened, no tag, no deployment, no flag activated |
 
 **Protected paths (AD-6 T-7) untouched:** `git diff --name-only origin/main`
