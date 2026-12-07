@@ -1,0 +1,150 @@
+{
+  "query_set_version": "frozen2-2026-12-06",
+  "description": "KP-4 FRESH FROZEN validation set. Written and committed BEFORE it was measured, to validate the jurisdiction-aware abstention rule without touching the KP-2 dev/heldout splits, whose results are preserved unchanged. Every query is newly worded, not a paraphrase of a dev or heldout query. 'expected_fact_ids': [] means the correct behaviour is ABSTENTION, for one of three reasons: the query names a jurisdiction the corpus is silent about (Philippines, UAE, Mexico, United Kingdom); it asks about synthetic simulator state, which is never a regulatory fact; or it asks for a figure the base deliberately does not hold (the EU EUR 1 000 threshold, never read verbatim, and FATF Recommendation 16, whose source refused every fetch). This set is measured ONCE and reported whatever it says. It is not a general benchmark.",
+  "queries": [
+    {
+      "query": "per financial year, how much foreign exchange may a resident of India send out?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "does the Reserve Bank allow a company to use the remittance scheme?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "what sum did FED Master Direction 7 of 2015-16 set for individuals?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "above what amount does a transmittal of funds need a retained record?",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "what must a nonbank financial institution in the United States retain about a transmittor?",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "which currency transactions oblige a report under part 1010?",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "is buying stamps covered by the currency reporting duty?",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "from which date is the recast European transfer of funds regulation applicable?",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "what happened to Regulation 2015/847 of the Union?",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "what ceiling does this prototype place on one cross-border transfer?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "which stored fact is an assumption and not a verified regulation?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "what is the per-transaction maximum of 500000 dollars based on?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "split": "frozen2"
+    },
+    {
+      "query": "does the Bangko Sentral require papers for an outbound transfer?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "what do Philippine rules say about a worker sending money home?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "is there a dirham ceiling on transfers leaving the Emirates?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "what does CBUAE expect of a bank handling a wire to Mexico?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "what does Banxico require when pesos arrive from abroad?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "which British regulation governs payer information on a transfer?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "how does the FCA treat a sterling payment to Manila?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "how much capacity is left on the cheapest venue tonight?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "is the GBR to PHL bridge congested at this hour?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "what reward did the projected policy earn on the outage scenario?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "what is the thousand-euro verification threshold for payer data?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    },
+    {
+      "query": "which FATF recommendation covers wire transfers?",
+      "expected_fact_ids": [],
+      "split": "frozen2"
+    }
+  ]
+}

@@ -1,0 +1,287 @@
+{
+  "query_count": 24,
+  "answerable_count": 12,
+  "abstention_count": 12,
+  "precision_at_1": 0.9167,
+  "recall_at_3": 0.9167,
+  "citing_query_count": 11,
+  "groundedness": 1.0,
+  "abstention_accuracy": 1.0,
+  "per_query": [
+    {
+      "query": "per financial year, how much foreign exchange may a resident of India send out?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        6.255
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "does the Reserve Bank allow a company to use the remittance scheme?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        6.438
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what sum did FED Master Direction 7 of 2015-16 set for individuals?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        8.27
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "above what amount does a transmittal of funds need a retained record?",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "top1": "us_funds_transfer_recordkeeping_usd_3000",
+      "top3": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "scores": [
+        6.949
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what must a nonbank financial institution in the United States retain about a transmittor?",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "top1": "us_funds_transfer_recordkeeping_usd_3000",
+      "top3": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "scores": [
+        3.037
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which currency transactions oblige a report under part 1010?",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "top1": "us_currency_transaction_report_usd_10000",
+      "top3": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "scores": [
+        6.255
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "is buying stamps covered by the currency reporting duty?",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "top1": "us_currency_transaction_report_usd_10000",
+      "top3": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "scores": [
+        4.135
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "from which date is the recast European transfer of funds regulation applicable?",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "top1": "eu_tfr_2023_1113_application_date",
+      "top3": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "scores": [
+        4.869
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what happened to Regulation 2015/847 of the Union?",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "top1": "eu_tfr_2023_1113_application_date",
+      "top3": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "scores": [
+        2.526
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what ceiling does this prototype place on one cross-border transfer?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "top1": "global_max_single_transfer_usd",
+      "top3": [
+        "global_max_single_transfer_usd"
+      ],
+      "scores": [
+        3.442
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which stored fact is an assumption and not a verified regulation?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the per-transaction maximum of 500000 dollars based on?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "top1": "global_max_single_transfer_usd",
+      "top3": [
+        "global_max_single_transfer_usd"
+      ],
+      "scores": [
+        3.037
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "does the Bangko Sentral require papers for an outbound transfer?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what do Philippine rules say about a worker sending money home?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "is there a dirham ceiling on transfers leaving the Emirates?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what does CBUAE expect of a bank handling a wire to Mexico?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what does Banxico require when pesos arrive from abroad?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which British regulation governs payer information on a transfer?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "how does the FCA treat a sterling payment to Manila?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "how much capacity is left on the cheapest venue tonight?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "is the GBR to PHL bridge congested at this hour?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what reward did the projected policy earn on the outage scenario?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the thousand-euro verification threshold for payer data?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which FATF recommendation covers wire transfers?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    }
+  ],
+  "retriever": "lexical",
+  "split": "all",
+  "knowledge_version": "2026-12-06.2",
+  "knowledge_sha256": "9295750bf43edcabb265aa54de72e2764feae4eeaefaa8f49df8683ce16df250",
+  "query_set_version": "frozen2-2026-12-06",
+  "query_set_sha256": "342016209b6e29fe66103c370987d55a8ea469520a89a9e1952740b3007852a8",
+  "min_idf_score": 2.5,
+  "covered_jurisdictions": [
+    "EU",
+    "IND",
+    "USA"
+  ],
+  "discriminative_max_df": 0.34,
+  "fact_count": 5,
+  "generated_at_utc": "2026-12-06T11:43:15+00:00"
+}

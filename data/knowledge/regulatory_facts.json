@@ -1,19 +1,92 @@
 {
   "schema_version": 1,
-  "knowledge_version": "2026-11-02.1",
-  "description": "Stage 1E seed knowledge base. Holds only the constraints already enforced by the pre-Stage-1E memory stub. No real regulatory facts have been added yet; any future fact must cite a real, verifiable source.",
+  "knowledge_version": "2026-12-06.2",
+  "description": "Stage 1E knowledge base. The single max_single_transfer_usd fact is the frozen project constraint and is the ONLY fact that affects feasibility. Every real-world fact carries rule_type 'informational', which StaticMemoryProvider._decide never reads: under decision P5 a knowledge update never affects routing feasibility. Populated under KP-1 and extended under KP-2 (docs/PHASE1_KNOWLEDGE_POPULATION_PROPOSAL.md); every informational fact was read from its primary issuer's own document on 6 December 2026 and nothing unread was carried forward.",
   "facts": [
     {
       "fact_id": "global_max_single_transfer_usd",
       "rule_type": "max_single_transfer_usd",
       "value": 500000.0,
-      "scope": {"sender": "*", "receiver": "*"},
+      "scope": {
+        "sender": "*",
+        "receiver": "*"
+      },
       "effective_from": null,
       "effective_to": null,
       "provenance_tag": "project_assumption",
       "verified": false,
       "source": "Frozen project constraint previously hard-coded in src/memory/cognee_layer.py (CogneeMemoryLayer.constraints). Not a real regulation.",
-      "notes": "Also mirrored by MAX_REGULATORY_TRANSFER_USD in src/training/transaction_generator.py. Overridable per environment via CBDCLiquidityEnv(max_transfer_usd=...)."
+      "notes": "Also mirrored by MAX_REGULATORY_TRANSFER_USD in src/training/transaction_generator.py. Overridable per environment via CBDCLiquidityEnv(max_transfer_usd=...).",
+      "source_checked_on": null,
+      "review_interval_days": null
+    },
+    {
+      "fact_id": "rbi_lrs_annual_limit_usd_250000",
+      "rule_type": "informational",
+      "value": null,
+      "scope": {
+        "sender": "IND",
+        "receiver": "*"
+      },
+      "effective_from": null,
+      "effective_to": null,
+      "provenance_tag": "real_regulation",
+      "verified": true,
+      "source": "Reserve Bank of India, 'Master Direction - Liberalised Remittance Scheme (LRS)', FED Master Direction No. 7/2015-16, reference RBI/FED/2017-18/3, dated 1 January 2016, updated as on 6 September 2024. Paragraph A.1. Read at https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=10192 on 2026-12-06.",
+      "notes": "Outward remittances by Indian resident individuals: up to USD 2,50,000 per Financial Year (April-March), for any permitted current or capital account transaction or a combination of both. Not available to corporates, partnership firms, HUF or Trusts (A.1); available to all resident individuals including minors (A.3). INFORMATIONAL ONLY: this is a per-individual annual aggregate, not a per-transaction cap, and it does not and must not affect routing feasibility (P5). The PDF at rbidocs.rbi.org.in was not fetched; the figure was read from the issuer's own HTML page.",
+      "source_checked_on": "2026-12-06",
+      "review_interval_days": 365
+    },
+    {
+      "fact_id": "us_funds_transfer_recordkeeping_usd_3000",
+      "rule_type": "informational",
+      "value": null,
+      "scope": {
+        "sender": "USA",
+        "receiver": "*"
+      },
+      "effective_from": null,
+      "effective_to": null,
+      "provenance_tag": "real_regulation",
+      "verified": true,
+      "source": "31 CFR 1010.410, 'Records to be made and retained by financial institutions', paragraph (e) 'Nonbank financial institutions'. 2024 CFR edition, title 31 volume 3, dated 2024-07-01; source amendment citation '[75 FR 65812, Oct. 26, 2010, as amended at 81 FR 76864, Nov. 4, 2016]'. Read at https://www.govinfo.gov/content/pkg/CFR-2024-title31-vol3/xml/CFR-2024-title31-vol3-sec1010-410.xml on 2026-12-06.",
+      "notes": "Recordkeeping obligations attach to 'a transmittal of funds in the amount of $3,000 or more'. The threshold is in the paragraph (e) lead-in, not in a sub-paragraph. INFORMATIONAL ONLY: it is a recordkeeping duty, never a transfer prohibition, and does not affect routing feasibility (P5). The 2024-07-01 edition was read; no check was made for later amendments. eCFR itself refused the automated fetch (HTTP 302 to unblock.federalregister.gov).",
+      "source_checked_on": "2026-12-06",
+      "review_interval_days": 365
+    },
+    {
+      "fact_id": "eu_tfr_2023_1113_application_date",
+      "rule_type": "informational",
+      "value": null,
+      "scope": {
+        "sender": "*",
+        "receiver": "*"
+      },
+      "effective_from": null,
+      "effective_to": null,
+      "provenance_tag": "real_regulation",
+      "verified": true,
+      "source": "Regulation (EU) 2023/1113 of the European Parliament and of the Council of 31 May 2023 on information accompanying transfers of funds and certain crypto-assets and amending Directive (EU) 2015/849 (recast), OJ L 150, 9.6.2023, pp. 1-39, CELEX 32023R1113. Article 40, read verbatim at https://eur-lex.europa.eu/eli/reg/2023/1113/oj/eng on 2026-12-06.",
+      "notes": "Article 40: the Regulation enters into force on the twentieth day following publication in the Official Journal and 'It shall apply from 30 December 2024.' Article 39 repeals Regulation (EU) 2015/847 with effect from that date. DELIBERATELY EXCLUDED: the EUR 1 000 payer-information threshold attributed to Articles 2(5)(c), 5(2), 6(2), 7(3)-(4), 14(5) and 16(2) is NOT recorded here, because EUR-Lex truncated both the OJ and TXT views before those articles and the wording was never read verbatim. INFORMATIONAL ONLY, and no project corridor (USA-IND, GBR-PHL, ARE-MEX) is an EU corridor; this fact affects no feasibility decision (P5).",
+      "source_checked_on": "2026-12-06",
+      "review_interval_days": 365
+    },
+    {
+      "fact_id": "us_currency_transaction_report_usd_10000",
+      "rule_type": "informational",
+      "value": null,
+      "scope": {
+        "sender": "USA",
+        "receiver": "*"
+      },
+      "effective_from": null,
+      "effective_to": null,
+      "provenance_tag": "real_regulation",
+      "verified": true,
+      "source": "31 CFR 1010.311, 'Filing obligations for reports of transactions in currency'. 2024 CFR edition, title 31 volume 3, FDSYS DATE and ORIGINALDATE both 2024-07-01; Title 31, Subtitle B, Chapter X (FinCEN), Part 1010, Subpart C. Read at https://www.govinfo.gov/content/pkg/CFR-2024-title31-vol3/xml/CFR-2024-title31-vol3-sec1010-311.xml on 2026-12-06.",
+      "notes": "A financial institution other than a casino 'shall file a report of each deposit, withdrawal, exchange of currency or other payment or transfer' 'which involves a transaction in currency of more than $10,000'. The test is STRICTLY greater than $10,000. US Postal Service postage and philatelic purchases are excluded. INFORMATIONAL ONLY: a currency-transaction reporting duty, not a transfer prohibition, and it does not affect routing feasibility (P5). Distinct from the $3,000 funds-transfer recordkeeping threshold of 31 CFR 1010.410(e). No amendment citation is printed in the granule and none was checked.",
+      "source_checked_on": "2026-12-06",
+      "review_interval_days": 365
     }
   ]
 }

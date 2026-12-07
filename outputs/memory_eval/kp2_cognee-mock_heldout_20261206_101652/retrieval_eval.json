@@ -1,0 +1,244 @@
+{
+  "query_count": 18,
+  "answerable_count": 13,
+  "abstention_count": 5,
+  "precision_at_1": 0.8462,
+  "recall_at_3": 0.8462,
+  "citing_query_count": 13,
+  "groundedness": 1.0,
+  "abstention_accuracy": 0.6,
+  "per_query": [
+    {
+      "query": "RBI annual outward remittance allowance for resident individuals",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "is the LRS scheme available to partnership firms or trusts?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "Master Direction FED 7/2015-16 paragraph A.1",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "may an Indian minor use the scheme?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "31 CFR 1010.410 nonbank financial institutions",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "top1": "us_funds_transfer_recordkeeping_usd_3000",
+      "top3": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "transmittal of funds of 3000 dollars or more",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "top1": "us_funds_transfer_recordkeeping_usd_3000",
+      "top3": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "transaction in currency of more than 10000",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "top1": "us_currency_transaction_report_usd_10000",
+      "top3": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "31 CFR 1010.311 filing obligations",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "top1": "us_currency_transaction_report_usd_10000",
+      "top3": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which deposits and withdrawals must a bank report?",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which regulation repealed Regulation (EU) 2015/847?",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "top1": "eu_tfr_2023_1113_application_date",
+      "top3": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "information accompanying transfers of funds and crypto-assets",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "top1": "eu_tfr_2023_1113_application_date",
+      "top3": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "single transfer cap of 500000 USD",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the regulatory maximum per transaction in this prototype?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "top1": "global_max_single_transfer_usd",
+      "top3": [
+        "global_max_single_transfer_usd"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the Philippine outward remittance documentation threshold?",
+      "expected_fact_ids": [],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what does FATF Recommendation 16 require?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what congestion is expected on the USD to INR corridor tomorrow?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the UAE central bank limit on outbound remittances?",
+      "expected_fact_ids": [],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        1.0
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "how much latency does the cheapest bridge add?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    }
+  ],
+  "retriever": "cognee-mock",
+  "split": "heldout",
+  "knowledge_version": "2026-12-06.2",
+  "knowledge_sha256": "9295750bf43edcabb265aa54de72e2764feae4eeaefaa8f49df8683ce16df250",
+  "query_set_version": "2026-12-06.2",
+  "query_set_sha256": "722a9da6d45c8e34bbbcfc90276b110667d16eabf75386f131ae1c9a45459103",
+  "min_idf_score": null,
+  "discriminative_max_df": null,
+  "fact_count": 5,
+  "generated_at_utc": "2026-12-06T10:16:52+00:00"
+}

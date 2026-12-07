@@ -41,7 +41,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 # --- T-7 ---------------------------------------------------------------------------------------------------------
-BASELINE = "28da68f"  # Merge pull request #14 (phase2-platform): Phase 2 integrated into main, all CI checks passed.
+BASELINE = "528878e"  # Merge PR #44 (phase1/kp1-knowledge): Phase 2 + KP-1..KP-4 knowledge on main (owner D-A). Was 28da68f (PR #14).
 PROTECTED = ("src/", "data/", "outputs/", "tests/", "contracts/fixtures/", "contracts/test-vectors/", "contracts/openapi/",
              "services/inference/", "services/backend/src/routes/", "services/backend/src/mappers/", "services/backend/src/inferenceClient/",
              "requirements.txt", "requirements-lock.txt")

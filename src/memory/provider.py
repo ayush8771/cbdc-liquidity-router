@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from typing import Optional, Protocol, runtime_checkable
 
-from .knowledge import DEFAULT_KNOWLEDGE_PATH, Fact, KnowledgeBase, load_knowledge
+from .knowledge import (DEFAULT_KNOWLEDGE_PATH, FEASIBILITY_RULE_TYPES, Fact, KnowledgeBase,
+                        load_knowledge)
 
 # Exact reason strings of the pre-Stage-1E stub (kept so environment behaviour is unchanged).
 REASON_OK = "Valid transaction under memory rules."
@@ -80,12 +81,23 @@ class StaticMemoryProvider:
         """The stub's `constraints` dict, derived from the knowledge base.
 
         Only global, undated caps and undated exact-corridor restrictions can be
-        expressed in the legacy (date-free) environment check. Any other fact
-        would change environment semantics, so it is rejected here rather than
-        silently ignored; enabling it needs an approved, tested change.
+        expressed in the legacy (date-free) environment check. Any other
+        FEASIBILITY fact would change environment semantics, so it is rejected
+        here rather than silently ignored; enabling it needs an approved, tested
+        change.
+
+        KP-2: the check is scoped to FEASIBILITY_RULE_TYPES. It previously applied
+        `not f.is_undated` to EVERY fact, so adding a dated `informational` fact -
+        one that no feasibility code path reads - raised NotImplementedError out of
+        CogneeMemoryLayer() and therefore out of the CBDCLiquidityEnv constructor:
+        a knowledge update that cannot change a decision could still stop every
+        decision. Narrowing it preserves the guard exactly where it matters (dated
+        or corridor-scoped CAPS and RESTRICTIONS are still refused) and makes P5
+        true for availability as well as for outcomes.
         """
         unsupported = [f.fact_id for f in self.knowledge.facts
-                       if not f.is_undated or (f.rule_type == "max_single_transfer_usd" and not f.is_global)]
+                       if f.rule_type in FEASIBILITY_RULE_TYPES
+                       and (not f.is_undated or (f.rule_type == "max_single_transfer_usd" and not f.is_global))]
         if unsupported:
             raise NotImplementedError(
                 f"facts {unsupported} are dated or corridor-scoped caps; the current environment check is "
