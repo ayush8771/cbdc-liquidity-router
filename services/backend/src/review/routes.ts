@@ -192,24 +192,49 @@ export function quarantineIntake(deps: Deps): RequestHandler {
 }
 
 /**
- * Phase 3.6-L-partial, critical finding 4. The queue served `entry.envelope`
- * verbatim for both families, so a real GOV.UK item's `payload.name` -- the
- * provider's own Crown-copyright text -- left the process over HTTP. L-G1
- * blocks every displayed value from this source while D-1 is unresolved, and
- * criterion C-9 requires it ASSERTED; nothing asserted it.
+ * Phase 3.6-L: L-G1' (owner decision D1-C, 7 December 2026). D-1 is RESOLVED on
+ * the owner's OGL v3.0 evidence (`docs/PHASE3_36L_D1_LICENSING_EVIDENCE.md`),
+ * and L-G1 is lifted to L-G1': the real observed payload is released to the
+ * AUTHENTICATED REVIEWER, so a human reads the content they cite -- carrying the
+ * exact OGL v3.0 attribution, the licence link and the non-endorsement note.
+ * This is the only read path to a quarantined item and it is reviewer-only
+ * (`requireReviewer`); the dashboard never uses this path and stays BLOCKED.
  *
- * The payload becomes `null` on the observed family and the reason says so.
- * `payload_sha256` stays, so the item is still identifiable and a decision is
- * still about a specific content; the envelope keeps every provenance marker.
+ * Fail closed: the observed payload is never returned without its `licence`
+ * block, and an item that has no payload keeps the withheld marker instead.
+ * (Supersedes 3.6-L-partial's criterion C-9 for the reviewer path only.)
  */
-export const PAYLOAD_WITHHELD = "WITHHELD: L-G1 blocks display of this source while D-1 is unresolved";
+export const OGL_ATTRIBUTION =
+  "Contains public sector information licensed under the Open Government Licence v3.0.";
+export const OGL_LICENCE_URL =
+  "http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/";
+export const OGL_NON_ENDORSEMENT =
+  "This information is reproduced under the OGL v3.0 and does not imply official status or endorsement by GOV.UK or any government department.";
+export const PAYLOAD_WITHHELD = "WITHHELD: no payload to attribute (L-G1' fail-closed)";
 
-export function withholdRealPayload(
+export function reviewerObservedPayload(
   family: "synthetic" | "observed",
   envelope: unknown,
 ): unknown {
   if (family !== "observed" || envelope === null || typeof envelope !== "object") return envelope;
-  return { ...(envelope as Record<string, unknown>), payload: null, payload_withheld: PAYLOAD_WITHHELD };
+  const env = envelope as Record<string, unknown>;
+  // Fail closed: never emit an observed value with no attribution to attach.
+  if (env.payload === null || env.payload === undefined) {
+    return { ...env, payload: null, payload_withheld: PAYLOAD_WITHHELD };
+  }
+  // L-G1': release the payload WITH its binding attribution, so the reviewer's
+  // UI can never render the value without the OGL statement and licence link.
+  return {
+    ...env,
+    licence: {
+      name: "Open Government Licence v3.0",
+      attribution: OGL_ATTRIBUTION,
+      licence_url: OGL_LICENCE_URL,
+      non_endorsement: OGL_NON_ENDORSEMENT,
+      reviewer_only: true,
+      display_blocked: true,
+    },
+  };
 }
 
 /**
@@ -271,15 +296,13 @@ export function reviewQueue(deps: Deps): RequestHandler {
             // envelope is AD-4's own marker, and approval permits DISPLAY
             // only, never knowledge (AD-4 §6).
             //
-            // For the OBSERVED family the payload is WITHHELD: it is real
-            // provider content, and L-G1 blocks every displayed value while
-            // D-1 is unresolved (Phase 3.6-L-partial authorization §1 bound 1,
-            // criterion C-9). The envelope's markers -- source, provenance,
-            // timestamps, validation -- are all still served, and
-            // `payload_sha256` identifies the content exactly, which is how
-            // C-11's own evidence compared it. Nothing else about the response
-            // changes, and the synthetic family is byte for byte as it was.
-            envelope: withholdRealPayload(deps.store.family, entry.envelope),
+            // For the OBSERVED family L-G1' releases the real payload to this
+            // authenticated reviewer, carrying its binding OGL v3.0 attribution,
+            // licence link and non-endorsement note (`licence` block). It is
+            // served ONLY here, reviewer-only; the dashboard never uses this
+            // path and stays blocked. The synthetic family is byte for byte as
+            // it was.
+            envelope: reviewerObservedPayload(deps.store.family, entry.envelope),
           })),
           // The reviewer's own opaque reference, so the UI can show whose
           // decisions are whose without ever holding a name or an email.

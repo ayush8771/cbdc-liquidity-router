@@ -57,8 +57,9 @@ export interface QuarantineItem {
 
 /**
  * One queue entry as the store reads it. The envelope is the stored one; what
- * the ROUTE serves differs by family -- the observed family's payload is
- * withheld under L-G1 (see `withholdRealPayload` in routes.ts).
+ * the ROUTE serves differs by family -- under L-G1' the observed family's
+ * payload is released to the authenticated reviewer with its OGL attribution
+ * (see `reviewerObservedPayload` in routes.ts).
  */
 export interface QueueEntry {
   readonly eventId: string;

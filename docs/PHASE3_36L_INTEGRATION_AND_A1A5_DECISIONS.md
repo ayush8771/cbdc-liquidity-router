@@ -1,0 +1,79 @@
+# Full 3.6-L — KP-1 integration path and the consolidated A-1–A-5 decisions
+
+**Status: `[PLAN. Nothing here is authorized, no branch is merged, no code of
+A-1–A-5 is written. The reviewer-visibility implementation (L-G1', D1-C) is the
+only code landed for 3.6-L so far.]` v1.0, 7 December 2026.** Branch
+`feature/phase3-target-b`. Prepared under **D-26**: **no independent human
+review exists, and D-20 is NOT satisfied.**
+
+This finalizes what the owner asked be settled before implementation: the safest
+KP-1 integration path (§1) and the consolidated A-1–A-5 decisions for one
+append-only GOV.UK bank-holiday knowledge writer (§2), with the exact owner
+authorizations still required listed in §3. It **reopens nothing** and **merges
+nothing**.
+
+## 1. KP-1 (`5d8af33`) integration with Target B — safest path, not yet taken
+
+**Measured fact.** `git merge-base feature/phase3-target-b 5d8af33` is `935b0bb`
+(KP-1 itself, once on this branch, reverted under Option B). The only delta
+`5d8af33` carries into T-7 protected paths is KP-1's content:
+
+```
+data/knowledge/regulatory_facts.json, retrieval_eval_queries*.json, 20× retrieval_eval.json
+src/memory/{knowledge,provider,cognee_adapter}.py
+tests/test_stage1e*.py
+```
+
+Every path is inside a T-7 protected root (`src/`, `data/`, `tests/`;
+`e2e/p3_safeguards.py` line 45). **Merging `5d8af33` into Target B re-introduces
+exactly the changes T-7 failed on twice.**
+
+**Three options, with the recommendation.**
+
+| Option | What it does | Verdict |
+|---|---|---|
+| **(a) Per-file T-7 exception** on `src/memory/*`, `data/knowledge/*`, `tests/test_stage1e*` against baseline `28da68f` | Widens T-7 for `src`/`data`/`tests` | **Refuse.** This is precisely what Option B rejected; it weakens the gate that is the project's core control |
+| **(b) Re-baseline — land KP-1 to `main` first** (its own Phase 1 PR), then rebase Target B onto the new `main`; T-7's baseline advances to a commit that already contains the knowledge content | KP-1 content stops being "a change"; T-7 is never disabled, whitelisted or widened — its baseline legitimately moves | **RECOMMENDED** |
+| **(c) Cherry-pick KP-1 content onto Target B** | Same protected-path collision as a merge | **Refuse.** Identical T-7 failure |
+
+**Preservation check for option (b):**
+- **T-7 preserved** — baseline moves by a legitimate merge to `main`, no exception added. After rebase, `e2e/p3_safeguards.py protected --baseline <new>` sees the knowledge files as baseline, not as a diff.
+- **Contracts preserved** — KP-1 is additive; `StaticMemoryProvider._decide` never reads the new `informational` rule type (P5 = No), so feasibility is unchanged. The generator ↔ knowledge-base cap equality test still holds.
+- **Fixtures preserved** — KP-1 adds `tests/test_stage1e_knowledge_population.py`; it removes none of 1A–1F or the existing 1E tests.
+
+**This is a branch-and-gating decision (D-A), not a coding task.** It is the
+single prerequisite that unblocks W-4 (PPO-isolation re-proof) and the
+"cite against a real base" problem — the base on *this* branch still holds one
+`verified: false` fact.
+
+## 2. Consolidated A-1–A-5 decisions — one append-only GOV.UK bank-holiday writer
+
+One bounded slice: **one source `govuk.bank_holidays`, one event type
+`bank_holiday`, one writer, append-only, feasibility untouched.** `announcement`,
+a second Gate 3 source and ScrapeGraphAI are **excluded** (A-6/A-7).
+
+| Ref | Decision | Content, as recommended |
+|---|---|---|
+| **A-1 cited write** | The writer fires only on an **approved** review decision (the P-5 path already built), and writes the reviewed fact + citation carrying the scope's four fields — **source, timestamp, confidence, validation status** — append-only, **never** touching feasibility. It is the *only* code permitted to write knowledge, and it runs behind an off-by-default flag | Needs A-1 authorization (Gate 2 O-2 forbids a write; approval ≠ authorization) |
+| **A-2 storage** | Write to a **new append-only store/seam**, not by editing `data/knowledge/regulatory_facts.json` in place. The file is a T-7 protected path and in-place edits collide; an append-only Phase-3 store (like the ledger/spool pattern) keeps provenance isolation and avoids widening the AD-1 §3.6 [P-6] one-volume exemption | Needs a storage decision + any file-write exemption/privilege it needs |
+| **A-3 reviewer visibility** | **DONE** — L-G1' is implemented reviewer-only (`reviewerObservedPayload`), exact OGL attribution + licence link + non-endorsement, fail-closed, dashboard still blocked | Landed this session |
+| **A-4 import boundaries** | **Narrow, not delete**, C-10 and the ingestion `test_boundary.py`: allow the *one named writer* to reach the knowledge seam, keep the prohibition for every other `src/review/` and ingestion path. A relaxed control is the owner's, never a silent refactor | Needs A-3-of-completion-plan approval to narrow the two boundaries |
+| **A-5 PPO isolation** | Re-prove "nothing unverified affects routing" on the integrated branch (the 360-decision differential grid lives only on `feature/phase1-kp1-knowledge`). The `informational` rule type is the structural guarantee; the write adds only `informational` records, which `_decide` does not read | Depends on §1 landing first; then a re-run of the grid, no new decision |
+
+## 3. Exact owner authorizations still required before any A-1/A-2/A-4 code
+
+1. **D-A — Land KP-1 to `main`** and advance the T-7 baseline (option (b)). *Blocks A-5 and the real citation base.*
+2. **A-1 — Knowledge-write authorization**, slice-structured as 3.3-L/3.4-L were.
+3. **A-2 — Storage decision** + any file-write exemption or DB privilege (explicitly **not** a widened spool exemption).
+4. **A-4 — Approval to narrow** C-10 and the ingestion import boundary to the one named writer.
+5. **Scope confirmation** — 3.6-L stays `bank_holiday`-only, one source, one writer, append-only; `announcement`/second Gate 3/ScrapeGraphAI excluded.
+
+**Already granted and done:** D1-A/B/C (licensing), A-3 (reviewer visibility).
+
+## 4. What stays true regardless
+
+**No knowledge write exists or may be built** until A-1. **No provider fetch**,
+no PR, no `main` merge, no deployment are authorized here. **Dashboard display
+stays blocked** (L-G1' is reviewer-only). **Gates 1, 2 and 4 stay CLOSED**; Gate
+3 covers two sources and two event types. **`ppoProjected` stays disabled.**
+**D-20 is NOT satisfied.**

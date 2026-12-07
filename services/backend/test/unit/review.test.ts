@@ -19,7 +19,13 @@ import {
   type ReviewStore,
   type ReviewerIdentity,
 } from "../../src/review/port.js";
-import { PAYLOAD_WITHHELD } from "../../src/review/routes.js";
+import {
+  OGL_ATTRIBUTION,
+  OGL_LICENCE_URL,
+  OGL_NON_ENDORSEMENT,
+  PAYLOAD_WITHHELD,
+  reviewerObservedPayload,
+} from "../../src/review/routes.js";
 import { evidenceDigest, validateDecision, validateIntake } from "../../src/review/validate.js";
 import { newToken, sha256Hex } from "../helpers/devTokens.js";
 import { silentLogger } from "../helpers/server.js";
@@ -1137,10 +1143,10 @@ describe("a review decision writes NO AuditLog row (AD-10 §6 case (a), contract
   });
 });
 
-// ------------- Phase 3.6-L-partial, critical finding 4: L-G1 and criterion C-9
+// ------------- Phase 3.6-L: L-G1' (D1-C) -- reviewer-only release with OGL attribution
 
-describe("L-G1: the observed family's real payload is never served", () => {
-  it("withholds the payload on the observed family and keeps every marker", async () => {
+describe("L-G1': the observed payload is released to the authenticated reviewer with OGL attribution", () => {
+  it("serves the real payload and attaches the exact OGL v3.0 attribution", async () => {
     const store = fakeStore({ family: "observed" });
     await withStack(store, async (base) => {
       assert.equal((await call(base + INTAKE, { token: submitterToken })).status, 201);
@@ -1148,34 +1154,35 @@ describe("L-G1: the observed family's real payload is never served", () => {
       assert.equal(res.status, 200);
       const item = (res.body!.items as Array<Record<string, unknown>>)[0]!;
       const envelope = item.envelope as Record<string, unknown>;
-      assert.equal(envelope.payload, null, "the real payload must not be served");
-      assert.equal(envelope.payload_withheld, PAYLOAD_WITHHELD);
-      // Still identifiable, and every provenance marker still served.
-      assert.equal(typeof item.payload_sha256, "string");
-      assert.equal(envelope.payload_sha256, (store.quarantined[0]!.envelope as Record<string, unknown>).payload_sha256);
+      const stored = store.quarantined[0]!.envelope as Record<string, unknown>;
+      // Released: the authenticated reviewer sees the real content they cite.
+      assert.deepEqual(envelope.payload, stored.payload);
+      assert.equal(envelope.payload_withheld, undefined);
+      // Carrying its binding licence block, verbatim -- a close-but-wrong
+      // attribution is a breach, so this asserts the exact string.
+      const licence = envelope.licence as Record<string, unknown>;
+      assert.equal(licence.attribution, OGL_ATTRIBUTION);
+      assert.equal(
+        licence.attribution,
+        "Contains public sector information licensed under the Open Government Licence v3.0.",
+      );
+      assert.equal(licence.licence_url, OGL_LICENCE_URL);
+      assert.equal(licence.non_endorsement, OGL_NON_ENDORSEMENT);
+      assert.equal(licence.reviewer_only, true);
+      assert.equal(licence.display_blocked, true);
+      // Every provenance marker still served.
+      assert.equal(envelope.payload_sha256, stored.payload_sha256);
       for (const key of ["source", "provenance_class", "timestamps", "validation", "usage"]) {
-        assert.deepEqual(envelope[key], (store.quarantined[0]!.envelope as Record<string, unknown>)[key], key);
+        assert.deepEqual(envelope[key], stored[key], key);
       }
     });
   });
 
-  it("serves no value from the payload anywhere in the observed response", async () => {
-    const store = fakeStore({ family: "observed" });
-    await withStack(store, async (base) => {
-      assert.equal((await call(base + INTAKE, { token: submitterToken })).status, 201);
-      const res = await call(base + QUEUE, { method: "GET", token: reviewerToken });
-      const sent = JSON.stringify(res.body);
-      const payload = (store.quarantined[0]!.envelope as { payload: Record<string, unknown> }).payload;
-      // `subject` is a provenance MARKER and legitimately carries the country
-      // and, for a bank holiday, the ISO 3166-2 subdivision. Every OTHER
-      // payload value -- the provider's own text above all -- must be absent.
-      const subject = String((res.body!.items as Array<Record<string, unknown>>)[0]!.subject);
-      for (const value of Object.values(payload)) {
-        if (typeof value === "string" && !subject.includes(value)) {
-          assert.equal(sent.includes(value), false, `the response carries payload value ${value}`);
-        }
-      }
-    });
+  it("fails closed: an observed item with no payload is withheld, never served unattributed", () => {
+    const released = reviewerObservedPayload("observed", { payload: null, source: "x" }) as Record<string, unknown>;
+    assert.equal(released.payload, null);
+    assert.equal(released.payload_withheld, PAYLOAD_WITHHELD);
+    assert.equal(released.licence, undefined, "no licence block without a value to attribute");
   });
 
   it("leaves the synthetic family byte for byte as it was", async () => {
@@ -1186,6 +1193,7 @@ describe("L-G1: the observed family's real payload is never served", () => {
       const envelope = (res.body!.items as Array<Record<string, unknown>>)[0]!.envelope;
       assert.deepEqual(envelope, store.quarantined[0]!.envelope);
       assert.equal((envelope as Record<string, unknown>).payload_withheld, undefined);
+      assert.equal((envelope as Record<string, unknown>).licence, undefined);
     });
   });
 });
