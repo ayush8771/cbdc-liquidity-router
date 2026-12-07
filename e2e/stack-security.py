@@ -106,11 +106,17 @@ def check_no_secrets_in_inspect(by_service: dict, needles: list[str], secrets_pr
         scanned = env if secrets_profile else [e for e in env if not e.startswith("DATABASE_URL=")]
         text = "\n".join(scanned)
         check_no_secrets(f"the {name} container's environment", text, needles)
-        # A *_FILE variable must name a path, never hold the value itself.
-        for entry in env:
-            key, _, value = entry.partition("=")
-            if key.endswith("_FILE"):
-                assert value.startswith("/"), f"{name}: {key} is not a path"
+        # The "*_FILE names an absolute path" rule is a secrets-profile property: there every
+        # value is a file under /run/secrets. The default dev stack sets e.g.
+        # DEV_TOKENS_FILE=./dev-tokens.json (a RELATIVE path, resolved against the backend
+        # workdir) by design (infra/env/backend.env.example), so only enforce this under the
+        # secrets profile. The value-scan above already catches any KNOWN secret value placed
+        # in a *_FILE variable in either stack.
+        if secrets_profile:
+            for entry in env:
+                key, _, value = entry.partition("=")
+                if key.endswith("_FILE"):
+                    assert value.startswith("/"), f"{name}: {key} is not a path"
         checked.append(name)
     return f"{len(checked)} container environments"
 
