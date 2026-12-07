@@ -125,6 +125,15 @@ export interface ReviewerIdentity {
 
 export interface ReviewStore {
   /**
+   * Which provenance family this store reads: `"synthetic"` by default,
+   * `"observed"` when it was given the observed reader's connection.
+   *
+   * The queue route needs it because the OBSERVED family holds **real provider
+   * content**, which L-G1 blocks from being displayed while D-1 is unresolved
+   * (Phase 3.6-L-partial authorization §1 bound 1, acceptance criterion C-9).
+   */
+  readonly family: "synthetic" | "observed";
+  /**
    * False when the primary key already holds this event, which the caller
    * turns into a 409. The constraint, not a prior read, is what makes a
    * redelivery safe when two intakes arrive at once.

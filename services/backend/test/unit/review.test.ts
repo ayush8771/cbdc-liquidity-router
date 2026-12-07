@@ -19,6 +19,7 @@ import {
   type ReviewStore,
   type ReviewerIdentity,
 } from "../../src/review/port.js";
+import { PAYLOAD_WITHHELD } from "../../src/review/routes.js";
 import { evidenceDigest, validateDecision, validateIntake } from "../../src/review/validate.js";
 import { newToken, sha256Hex } from "../helpers/devTokens.js";
 import { silentLogger } from "../helpers/server.js";
@@ -108,7 +109,14 @@ interface Fake extends ReviewStore {
  * caller -- the same division of labour as the unique index in the database.
  */
 function fakeStore(
-  options: { conflict?: boolean; inactive?: boolean; throws?: boolean; logUnavailable?: "decide" | "enrol" } = {},
+  options: {
+    conflict?: boolean;
+    inactive?: boolean;
+    throws?: boolean;
+    logUnavailable?: "decide" | "enrol";
+    /** The provenance family, as the real store reports it. */
+    family?: "synthetic" | "observed";
+  } = {},
 ): Fake {
   const quarantined: QuarantineItem[] = [];
   const decisions: Decision[] = [];
@@ -128,6 +136,7 @@ function fakeStore(
   });
 
   return {
+    family: options.family ?? "synthetic",
     quarantined,
     decisions,
     enrolments,
@@ -884,12 +893,24 @@ describe("A-8: the review module cannot write knowledge (Gate 2 authorizes none)
       // Every occurrence is either a CALL whose statement this test reads, or
       // the `Pick<PrismaClient, ...>` type that declares the capability. A
       // third kind would mean a raw statement nobody here checked.
+      //
+      // One raw read is DELIBERATELY aimed at the base table:
+      // `assertObservedIsolation`'s probe, which exists to prove the read is
+      // REFUSED (critical finding 3). It is a bare `SELECT 1 ... LIMIT 1`,
+      // reads no column and returns no row, and it is asserted by name below.
       const occurrences = code.split("$queryRawUnsafe").length - 1;
       const typePositions = [...code.matchAll(/Pick<PrismaClient, "\$queryRawUnsafe">/g)].length;
       const raw = [...code.matchAll(/\$queryRawUnsafe<[\s\S]*?>\(\s*`([\s\S]*?)`/g)].map((m) => m[1]!);
       assert.equal(raw.length + typePositions, occurrences,
         `src/review/${file} names $queryRawUnsafe somewhere this test cannot read as a call or a type`);
-      for (const statement of raw) {
+      // The ONE exception, stated here rather than matched loosely: the
+      // isolation probe, which must reach the base table because it exists to
+      // prove the read is refused. It reads no column and returns no row, and
+      // the test below asserts its exact text.
+      const PROBE = 'SELECT 1 FROM "${relation}" LIMIT 1';
+      assert.equal(raw.filter((s) => s === PROBE).length, file === "store.ts" ? 1 : 0,
+        `src/review/${file}: the isolation probe must appear exactly once, in store.ts`);
+      for (const statement of raw.filter((s) => s !== PROBE)) {
         assert.match(statement.trimStart(), /^SELECT /,
           `src/review/${file} runs a raw statement that is not a SELECT: ${statement}`);
         assert.ok(!/"QuarantinedEvent"/.test(statement),
@@ -1113,5 +1134,84 @@ describe("a review decision writes NO AuditLog row (AD-10 §6 case (a), contract
       });
     });
     assert.deepEqual([...new Set(seen)].sort(), ["decide", "findItem", "quarantine", "reviewerIdentity"]);
+  });
+});
+
+// ------------- Phase 3.6-L-partial, critical finding 4: L-G1 and criterion C-9
+
+describe("L-G1: the observed family's real payload is never served", () => {
+  it("withholds the payload on the observed family and keeps every marker", async () => {
+    const store = fakeStore({ family: "observed" });
+    await withStack(store, async (base) => {
+      assert.equal((await call(base + INTAKE, { token: submitterToken })).status, 201);
+      const res = await call(base + QUEUE, { method: "GET", token: reviewerToken });
+      assert.equal(res.status, 200);
+      const item = (res.body!.items as Array<Record<string, unknown>>)[0]!;
+      const envelope = item.envelope as Record<string, unknown>;
+      assert.equal(envelope.payload, null, "the real payload must not be served");
+      assert.equal(envelope.payload_withheld, PAYLOAD_WITHHELD);
+      // Still identifiable, and every provenance marker still served.
+      assert.equal(typeof item.payload_sha256, "string");
+      assert.equal(envelope.payload_sha256, (store.quarantined[0]!.envelope as Record<string, unknown>).payload_sha256);
+      for (const key of ["source", "provenance_class", "timestamps", "validation", "usage"]) {
+        assert.deepEqual(envelope[key], (store.quarantined[0]!.envelope as Record<string, unknown>)[key], key);
+      }
+    });
+  });
+
+  it("serves no value from the payload anywhere in the observed response", async () => {
+    const store = fakeStore({ family: "observed" });
+    await withStack(store, async (base) => {
+      assert.equal((await call(base + INTAKE, { token: submitterToken })).status, 201);
+      const res = await call(base + QUEUE, { method: "GET", token: reviewerToken });
+      const sent = JSON.stringify(res.body);
+      const payload = (store.quarantined[0]!.envelope as { payload: Record<string, unknown> }).payload;
+      // `subject` is a provenance MARKER and legitimately carries the country
+      // and, for a bank holiday, the ISO 3166-2 subdivision. Every OTHER
+      // payload value -- the provider's own text above all -- must be absent.
+      const subject = String((res.body!.items as Array<Record<string, unknown>>)[0]!.subject);
+      for (const value of Object.values(payload)) {
+        if (typeof value === "string" && !subject.includes(value)) {
+          assert.equal(sent.includes(value), false, `the response carries payload value ${value}`);
+        }
+      }
+    });
+  });
+
+  it("leaves the synthetic family byte for byte as it was", async () => {
+    const store = fakeStore();
+    await withStack(store, async (base) => {
+      assert.equal((await call(base + INTAKE, { token: submitterToken })).status, 201);
+      const res = await call(base + QUEUE, { method: "GET", token: reviewerToken });
+      const envelope = (res.body!.items as Array<Record<string, unknown>>)[0]!.envelope;
+      assert.deepEqual(envelope, store.quarantined[0]!.envelope);
+      assert.equal((envelope as Record<string, unknown>).payload_withheld, undefined);
+    });
+  });
+});
+
+describe("critical finding 3: the S2 isolation probe, named so no control is slipped past", () => {
+  const source = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../src/review/store.ts"), "utf8");
+
+  it("probes the base table AND the observed view, and only as a denial check", () => {
+    assert.match(source, /export async function assertObservedIsolation/);
+    // Both relations, so applying only half the grants is caught too.
+    assert.match(source, /for \(const relation of \["QuarantinedEvent", QUARANTINE_OBSERVED_VIEW\]\)/);
+    // The one raw statement allowed to reach the base table reads no column.
+    assert.match(source, /\$queryRawUnsafe<unknown\[\]>\(`SELECT 1 FROM "\$\{relation\}" LIMIT 1`\)/);
+  });
+
+  it("treats only a privilege refusal as isolation, and rethrows anything else", () => {
+    assert.match(source, /code === "42501" \|\| \/permission denied\/i\.test\(message\)/);
+    assert.match(source, /if \(!denied\) throw error;/);
+  });
+
+  it("is what the server refuses to start on, with the real intake on", () => {
+    const server = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "../../src/server.ts"), "utf8");
+    assert.match(server, /if \(config\.reviewRealIntake && prisma !== undefined\)/);
+    assert.match(server, /assertObservedIsolation\(/);
+    assert.match(server, /process\.exit\(1\)/);
   });
 });

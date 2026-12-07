@@ -274,10 +274,14 @@ export function validateIntake(body: unknown, options: IntakeOptions = {}): Inta
     if (s.source_url !== REAL_SOURCE.sourceUrl) {
       errors.push(`source.source_url: must be exactly "${REAL_SOURCE.sourceUrl}"`);
     }
-    if (!isObject(s.gate3_decision_ref)
-        || !hasExactKeys(s.gate3_decision_ref, ["ref", "status"])
-        || s.gate3_decision_ref.ref !== REAL_SOURCE.gate3Ref
-        || s.gate3_decision_ref.status !== "active") {
+    // A STRING naming the decision, which is what the normative envelope
+    // contract requires on a `real` envelope
+    // (contracts/events/event-envelope.v1.schema.json) and what the
+    // observation envelope contract the ECB real path already uses requires
+    // (src/observations/envelope.ts). The decision's ACTIVE status is the
+    // registry's own and is asserted by the producer before an envelope exists;
+    // it was never a fact this boundary could verify from the wire.
+    if (s.gate3_decision_ref !== REAL_SOURCE.gate3Ref) {
       errors.push("source.gate3_decision_ref: must name the active Gate 3 decision for this source");
     }
     // Gate 3 approves one event type for this source, and only this type.

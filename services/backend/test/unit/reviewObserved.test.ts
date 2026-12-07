@@ -28,7 +28,7 @@ const real = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
     source_id: REAL_SOURCE.sourceId,
     transport: REAL_SOURCE.transport,
     source_url: REAL_SOURCE.sourceUrl,
-    gate3_decision_ref: { ref: REAL_SOURCE.gate3Ref, status: "active" },
+    gate3_decision_ref: REAL_SOURCE.gate3Ref,
   },
   provenance_class: "real",
   derived_from: [],

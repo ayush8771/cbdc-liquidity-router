@@ -24,7 +24,7 @@ const real = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
     source_id: REAL_SOURCE.sourceId,
     transport: REAL_SOURCE.transport,
     source_url: REAL_SOURCE.sourceUrl,
-    gate3_decision_ref: { ref: REAL_SOURCE.gate3Ref, status: "active" },
+    gate3_decision_ref: REAL_SOURCE.gate3Ref,
   },
   provenance_class: "real",
   derived_from: [],
@@ -107,9 +107,13 @@ describe("Phase 3.6-L-partial S3: with the flag on, every marker must match", ()
     refused(real({ source: { ...base, source_url: "https://www.gov.uk/bank-holidays" } }), /source\.source_url/);
     refused(real({ source: { ...base, source_url: null } }), /source\.source_url/);
     refused(real({ source: { ...base, gate3_decision_ref: null } }), /gate3_decision_ref/);
-    refused(real({ source: { ...base, gate3_decision_ref: { ref: REAL_SOURCE.gate3Ref, status: "withdrawn" } } }),
+    // A STRING, as the normative envelope contract requires on a `real`
+    // envelope. The decision's active STATUS is the registry's own and is
+    // asserted by the producer (govuk_intake.gate3_ref) before an envelope
+    // exists; it was never a fact this boundary could verify from the wire.
+    refused(real({ source: { ...base, gate3_decision_ref: { ref: REAL_SOURCE.gate3Ref, status: "active" } } }),
       /gate3_decision_ref/);
-    refused(real({ source: { ...base, gate3_decision_ref: { ref: "docs/OTHER.md", status: "active" } } }),
+    refused(real({ source: { ...base, gate3_decision_ref: "docs/OTHER.md" } }),
       /gate3_decision_ref/);
   });
 

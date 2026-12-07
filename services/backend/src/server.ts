@@ -10,7 +10,7 @@ import {
   getReviewReaderClient,
 } from "./db/prisma.js";
 import { createPrismaContextClaimStore } from "./contextClaims/store.js";
-import { createPrismaReviewStore } from "./review/store.js";
+import { IsolationNotAppliedError, assertObservedIsolation, createPrismaReviewStore } from "./review/store.js";
 import { createPrismaComparisonStore } from "./db/comparisons.js";
 import { createPrismaDashboardRepository } from "./db/dashboard.js";
 import { createPrismaExplanationStore } from "./db/explanations.js";
@@ -160,6 +160,23 @@ const review =
         prisma,
         reviewReader === undefined ? {} : { family: "observed", reader: reviewReader },
       );
+
+// Phase 3.6-L-partial, critical finding 3. The S2 isolation is a migration AND
+// a set of grants, and only the migration is applied by `prisma migrate
+// deploy`. With the real intake on, refuse to start unless this connection is
+// actually denied on the base table and the observed view -- otherwise a real
+// row would land in a table `cbdc_app` can still read in full.
+if (config.reviewRealIntake && prisma !== undefined) {
+  try {
+    await assertObservedIsolation(prisma as unknown as Parameters<typeof assertObservedIsolation>[0]);
+  } catch (error) {
+    console.error(
+      "Failed to start backend. " +
+        (error instanceof IsolationNotAppliedError ? error.message : String(error)),
+    );
+    process.exit(1);
+  }
+}
 
 const routeStatusPort =
   config.observations?.routeStatus !== true || observations === undefined ? undefined : createRouteStatusPort();

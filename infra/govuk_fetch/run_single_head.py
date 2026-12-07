@@ -36,6 +36,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ecb_fetch"))
 
 import ecb_https_transport as T  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from permission import permission_or_refuse  # noqa: E402
+
 HOST = "www.gov.uk"
 PATH = "/bank-holidays.json"
 MAX_HEADER_BYTES = 8192
@@ -94,6 +97,8 @@ def head(proxy: str | None) -> tuple[dict, str]:
 
 
 def main() -> int:
+    # A spent permission is refused before any socket exists (see permission.py).
+    named_permission = permission_or_refuse()
     proxy = os.environ.get("ECB_EGRESS_PROXY") or None
     allowed = [h.strip() for h in (os.environ.get("ECB_EGRESS_ALLOW") or "").split(",") if h.strip()]
     checks = [("the run goes through the CONNECT proxy", proxy is not None),
@@ -113,6 +118,7 @@ def main() -> int:
 
     record = {
         "milestone": "3.6-L-partial",
+        "permission": named_permission,
         "grant": "G-TS1, owner grant of 6 December 2026: one HEAD, one day, one URL",
         "source_id": "govuk.bank_holidays",
         "method": "HEAD",

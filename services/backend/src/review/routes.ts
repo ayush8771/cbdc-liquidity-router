@@ -192,11 +192,32 @@ export function quarantineIntake(deps: Deps): RequestHandler {
 }
 
 /**
+ * Phase 3.6-L-partial, critical finding 4. The queue served `entry.envelope`
+ * verbatim for both families, so a real GOV.UK item's `payload.name` -- the
+ * provider's own Crown-copyright text -- left the process over HTTP. L-G1
+ * blocks every displayed value from this source while D-1 is unresolved, and
+ * criterion C-9 requires it ASSERTED; nothing asserted it.
+ *
+ * The payload becomes `null` on the observed family and the reason says so.
+ * `payload_sha256` stays, so the item is still identifiable and a decision is
+ * still about a specific content; the envelope keeps every provenance marker.
+ */
+export const PAYLOAD_WITHHELD = "WITHHELD: L-G1 blocks display of this source while D-1 is unresolved";
+
+export function withholdRealPayload(
+  family: "synthetic" | "observed",
+  envelope: unknown,
+): unknown {
+  if (family !== "observed" || envelope === null || typeof envelope !== "object") return envelope;
+  return { ...(envelope as Record<string, unknown>), payload: null, payload_withheld: PAYLOAD_WITHHELD };
+}
+
+/**
  * GET /api/rt/v1/review/queue — the undecided items, oldest first.
  *
  * A quarantined item is NEVER served as a value (AD-4 §6): this is the only
  * read path to one, it is reviewer-only, and the response is plainly a review
- * queue — the envelope is returned verbatim as DATA, with its text escaped by
+ * queue — the envelope is returned as DATA, with its text escaped by
  * JSON encoding and never rendered as HTML (AD-4 §4).
  */
 export function reviewQueue(deps: Deps): RequestHandler {
@@ -245,10 +266,20 @@ export function reviewQueue(deps: Deps): RequestHandler {
             reason: entry.reason,
             payload_sha256: entry.payloadHash,
             quarantined_at: entry.insertedAt.toISOString(),
-            // Verbatim, as data. It is not a value and must not be displayed as
-            // one; `usage: display_only` on the envelope is AD-4's own marker,
-            // and approval permits DISPLAY only, never knowledge (AD-4 §6).
-            envelope: entry.envelope,
+            // Verbatim, as data, for the SYNTHETIC family. It is not a value
+            // and must not be displayed as one; `usage: display_only` on the
+            // envelope is AD-4's own marker, and approval permits DISPLAY
+            // only, never knowledge (AD-4 §6).
+            //
+            // For the OBSERVED family the payload is WITHHELD: it is real
+            // provider content, and L-G1 blocks every displayed value while
+            // D-1 is unresolved (Phase 3.6-L-partial authorization §1 bound 1,
+            // criterion C-9). The envelope's markers -- source, provenance,
+            // timestamps, validation -- are all still served, and
+            // `payload_sha256` identifies the content exactly, which is how
+            // C-11's own evidence compared it. Nothing else about the response
+            // changes, and the synthetic family is byte for byte as it was.
+            envelope: withholdRealPayload(deps.store.family, entry.envelope),
           })),
           // The reviewer's own opaque reference, so the UI can show whose
           // decisions are whose without ever holding a name or an email.

@@ -1338,3 +1338,154 @@ are part of any such record.
 knowledge write**, Gate 3 two sources and two event types, every flag **off by
 default**, D-24 defaults unchanged, **no provider request, no release, no
 display, no knowledge write, no PR, no merge, no deployment.**
+
+---
+
+## 15. Review response, 7 December 2026 — the four critical findings
+
+A `/review` of the finished S1–S6 work reported **four critical findings** and
+thirteen informational ones. **The reviewer's own report is not in the
+repository and could not be recovered**, so the four criticals below were
+re-derived from their one-line summaries and **confirmed against the code with
+evidence**; the informational list is this session's own, not the reviewer's,
+and the original thirteen should be re-obtained before the next review is
+treated as answered.
+
+**C-1 to C-12 were previously reported as met. Two of them were not.** C-9 was
+never asserted anywhere (finding 4), and C-3a's "both halves in one change" was
+a procedure with nothing enforcing it (finding 3). Both are now enforced in
+code and asserted by tests.
+
+### 15.1 Finding 1 — a provider request could be started by accident
+
+`infra/compose.govuk-fetch.yaml` declared `govuk-fetch` and `govuk-head` as
+ordinary services, so **`docker compose -f … -f … up` started BOTH**, and
+nothing refused a permission already spent: **Z-6 and G-TS1 are spent**, and
+either script would have made a second request under a grant covering one.
+
+Two independent guards now:
+
+* **a Compose profile.** Both services carry `profiles: [govuk-request]`, so an
+  `up` on the two files starts only `egress-proxy` and `egress-check`. Measured:
+  `docker compose … config --services` lists two services without the profile
+  and four with it.
+* **a named-permission interlock.** `infra/govuk_fetch/permission.py` holds the
+  spent set (`Z-6`, `G-TS1`) and refuses an unset, blank or spent
+  `GOVUK_REQUEST_PERMISSION` with exit 2, before any socket exists. Both scripts
+  call it as the first statement of `main()`, and the permission is recorded on
+  the evidence record. The overlay also requires the variable with `:?`, so an
+  accidental run fails at interpolation.
+
+Four tests in `infra/scripts/tests/test_compose_govuk_egress.py`.
+
+### 15.2 Finding 2 — the generated envelopes violated the normative contract
+
+Validating a **generated** envelope with the project's own checker
+(`infra/scripts/check_event_contracts.py --instance envelope`) returned:
+
+```
+FAIL schema: payload: Additional properties are not allowed ('subdivision' was unexpected)
+FAIL schema: source/gate3_decision_ref: … is not of type 'string'
+```
+
+* **`payload.subdivision`.** B1-A was applied to the producer and to
+  `services/backend/src/review/validate.ts` but **not to
+  `contracts/events/event-envelope.v1.schema.json`**, whose `bank_holiday`
+  payload is `additionalProperties: false` over `{country, date, name}`. The
+  optional field is now in the normative schema as the **same closed list** of
+  `GB-EAW`, `GB-SCT`, `GB-NIR`. This finishes approved B1-A; it adds nothing the
+  owner did not approve.
+* **`source.gate3_decision_ref`.** The producer emitted `{ref, status}` and the
+  review intake **required** that object. Both the normative schema and
+  `services/backend/src/observations/envelope.ts` — the observation envelope
+  contract the **ECB real path already uses** — require a **string** on a `real`
+  envelope. The review intake was the outlier, and it is now a string. The
+  decision's **active status** is the registry's own and is asserted in
+  `govuk_intake.gate3_ref()` before an envelope exists; it was never a fact that
+  boundary could verify from the wire. **This narrows no other check**: the
+  intake still requires the literal reference, the literal source id, transport
+  and URL, and `bank_holiday` alone.
+
+The generated envelope now conforms. **The gap that let this ship is closed**:
+`infra/scripts/tests/test_govuk_envelope_conformance.py` runs the real producer
+and validates every envelope with the project's own checker, so a producer
+change that leaves the contract behind fails. Nothing had ever validated a
+generated envelope — only hand-written fixtures and the TypeScript intake.
+
+### 15.3 Finding 3 — the migration and the privileges were not enforced together
+
+`20261206120000_phase36l_review_provenance_views` widens the `provenanceClass`
+CHECK to admit `'real'`, and **its own comment says the privilege half "must be
+applied in the same step"** — but `prisma migrate deploy` without
+`infra/scripts/db-roles.sql` leaves `cbdc_app` holding `SELECT` on the base
+table while the database now accepts a real row. C-3a was a procedure
+(A-M8-1 to A-M8-3) with nothing enforcing it, and forgetting one command gives
+**a real row in an unisolated table**.
+
+`assertObservedIsolation` now runs at startup when `REVIEW_REAL_INTAKE=on`: on
+`cbdc_app`'s own connection, reading `"QuarantinedEvent"` **and**
+`"QuarantinedEventObserved"` must both be **refused** (SQLSTATE 42501). Anything
+other than a privilege refusal is rethrown as itself, and a success means the
+grants are not applied, so the process **exits 1** with the three-step AD-8
+§8.3.1 recovery in the message. It is two bare `SELECT 1 … LIMIT 1` reads: **no
+grant, revoke, create or alter.**
+
+The existing source-level guard that forbids raw SQL naming the base table was
+**not weakened to let it through** — it was given one named exception for this
+probe, asserted by text, with its own three tests.
+
+### 15.4 Finding 4 — the observed queue served real GOV.UK content
+
+`GET /api/rt/v1/review/queue` returned `entry.envelope` **verbatim for both
+families**, so a real item's `payload.name` — the provider's own text — left the
+process over HTTP. The registry record for this source says
+`redistribution.permitted: false`, the authorization's **first bound** is "no
+display", and **C-9 required it asserted: nothing asserted it.**
+
+The payload is now **withheld on the observed family** (`payload: null` plus a
+`payload_withheld` reason) while every provenance marker — source, class,
+timestamps, validation, `usage` — and `payload_sha256` are still served, which
+is how C-11's own evidence identified the item. **The synthetic family is byte
+for byte unchanged**, asserted. Three tests, including one that scans the whole
+serialized response for every payload value.
+
+**This is the one change that narrows what a reviewer can see, and it needs
+ratification**: a reviewer now decides on provenance, shape and content
+identity, not on the content itself. The alternative — serving real provider
+text — contradicts a granted bound, so the conservative side was taken.
+
+### 15.5 Evidence
+
+| Suite | Result |
+|---|---|
+| `services/backend` `node scripts/run-tests.mjs` | **2450 pass, 0 fail**; integration **SKIPPED, no `DATABASE_URL`** |
+| `npx tsc --noEmit` (backend) | clean |
+| `services/ingestion` `python -m pytest -q` | **1800 passed** |
+| `infra/scripts` `python -m pytest -q` | **707 passed** |
+| Phase 1 `python -m pytest tests/` | **193 passed, 9 warnings** |
+| `python infra/scripts/check_event_contracts.py` | conforms: envelope 4 valid + 19 invalid, and the three other kinds |
+| `--instance envelope` on a generated envelope | **conforms** (it did not, before) |
+| import boundaries (`tests/test_boundary.py`) | hold |
+
+**Not run:** the backend **integration** suite (no database available here —
+the project's own pre-push rule, so it must not be reported as passing), the
+live privilege checks (`verify-db-roles.mjs`, `smoke-m8-review-queue.mjs`),
+`infra/scripts/review_stack.sh`, and the Compose egress evidence runs. **C-2,
+C-3, C-3a, C-8, C-8a and C-11 therefore have no new live evidence**, and their
+earlier evidence predates these changes.
+
+### 15.6 Informational findings, this session's own
+
+| # | Finding |
+|---|---|
+| **I-1** | **The ≤1 request/day ceiling is per process.** `requests_today` is adapter state, so a restart resets it: it bounds one long-lived adapter, not a loop of short-lived ones. Nothing schedules the adapter and the named permission is the real bound today, but **C-5 should not be read as a durable ceiling**. A durable counter is a store decision, not taken here. Recorded in the adapter's docstring. |
+| **I-2** | The adapter's docstring claimed the envelope schema was "deliberately NOT widened" for `retrieved`. It **was** widened, scoped to this one `source_id`. Corrected. |
+| **I-3** | The fetch overlay's header still said "there is still no adapter (S4 deferred under F-2(c))". S4 exists. Corrected, with the point that matters kept: nothing in that file loads it. |
+| **I-4** | **"No non-character" is inaccurate** in both `_admissible_text` and `unicodeText`: both reject U+FFFE/U+FFFF only, not U+FDD0–U+FDEF or the other plane non-characters. The two implementations **agree with each other**, and RFC 8785 encodes them, so no hash or compatibility defect follows — but the comment overstates the rule. Widening the admissible set is a contract change; **not made**. |
+| **I-5** | `govuk_intake.main()` prints real provider text to stdout. It is a hand-run CLI behind `--confirm-real-intake`, but **`redistribution.permitted: false`**, so its output must not be committed, pasted into a document or logged. No code change; stated so it is not forgotten. |
+| **I-6** | The registry record carries `plausibility.max_relative_jump: 0.2` with empty `ranges` — meaningless for a bank holiday and read by nothing on this path. Dead configuration, left alone. |
+| **I-7** | `payload_sha256` covers the payload including `subdivision`, so B1-A changed the hash of a subdivision-carrying payload while `event_id` (keyed on `division|date|title`) did not move. Intended and already recorded in §14; noted because the two identities now disagree in what they cover. |
+| **I-8** | The queue's two reads are not one transaction (§3's stale-row-then-409), and on the observed family they are on **two different connections**. Already a carried limitation; unchanged. |
+
+**The reviewer's thirteen informational findings are not these.** They were not
+recoverable from the repository and should be re-obtained.

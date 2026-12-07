@@ -90,7 +90,9 @@ def test_the_envelope_is_real_quarantined_and_retrieved():
     assert stamps["source_timestamp_basis"] == "retrieved"
     assert stamps["source_timestamp"] == stamps["retrieved_at"] == stamps["emitted_at"]
     assert stamps["source_timestamp"] == "2026-12-06T14:51:43.000Z"
-    assert envelope["source"]["gate3_decision_ref"]["status"] == "active"
+    # A STRING, as both envelope contracts require on a `real` envelope. The
+    # registry's `status` is asserted in `gate3_ref()`, not carried on the wire.
+    assert envelope["source"]["gate3_decision_ref"] ==         "docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md"
     assert envelope["source"]["source_url"] == "https://www.gov.uk/bank-holidays.json"
 
 

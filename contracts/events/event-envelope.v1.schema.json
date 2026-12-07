@@ -222,11 +222,13 @@
       }
     },
     "bank_holiday": {
+      "$comment": "B1-A, owner approval of 7 December 2026: `subdivision` is OPTIONAL, so a payload of exactly {country, date, name} stays valid byte for byte and its subject is unchanged. It exists because ISO 3166-1 alpha-3 -- which `country` requires -- has no code for England and Wales, Scotland or Northern Ireland; those are ISO 3166-2. It is a CLOSED LIST of the three approved codes rather than a GB-[A-Z]{3} pattern, because a fourth division is a provider change to review. The same closed list is enforced in services/backend/src/review/validate.ts (SUBDIVISIONS) and services/ingestion/cbdc_ingestion/govuk_intake.py (SUBDIVISIONS).",
       "type": "object",
       "additionalProperties": false,
       "required": ["country", "date", "name"],
       "properties": {
         "country": {"$ref": "#/$defs/country"},
+        "subdivision": {"enum": ["GB-EAW", "GB-SCT", "GB-NIR"]},
         "date": {"$ref": "#/$defs/date"},
         "name": {"$ref": "#/$defs/text200"}
       }

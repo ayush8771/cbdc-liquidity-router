@@ -39,6 +39,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ecb_fetch"))
 
 import ecb_https_transport as T  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from permission import permission_or_refuse  # noqa: E402
+
 HOST = "www.gov.uk"
 PATH = "/bank-holidays.json"
 # T-4: 30 seconds, connect and read. Set on the shipped module for this process
@@ -94,6 +97,8 @@ class GovUkTransport(T.EcbHttpsTransport):
 
 
 def main() -> int:
+    # A spent permission is refused before any socket exists (see permission.py).
+    named_permission = permission_or_refuse()
     proxy = os.environ.get("ECB_EGRESS_PROXY") or None
     allowed = [h.strip() for h in (os.environ.get("ECB_EGRESS_ALLOW") or "").split(",") if h.strip()]
     checks = [
@@ -118,6 +123,7 @@ def main() -> int:
 
     evidence = {
         "milestone": "3.6-L-partial",
+        "permission": named_permission,
         "grant": "Z-6, owner grant of 6 December 2026, under T-1 to T-4 and X-1 to X-9",
         "source_id": "govuk.bank_holidays",
         "run_at": now.isoformat(),

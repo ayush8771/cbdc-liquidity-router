@@ -175,3 +175,52 @@ def test_the_containers_are_locked_down(govuk):
 def test_the_two_stacks_share_no_network_or_project_name(govuk, ecb):
     assert govuk["name"] != ecb["name"]
     assert set(govuk["networks"]) & set(ecb["networks"]) == set()
+
+
+# --------------------------------------------------------------- the interlock
+# Phase 3.6-L-partial, critical finding 1: before these, `docker compose up` on
+# the two files started BOTH request services, and nothing refused a permission
+# already spent.
+
+def test_no_request_service_starts_without_its_profile(overlay):
+    """`up` must start neither: each service is behind the `govuk-request` profile."""
+    for name, service in overlay["services"].items():
+        assert service.get("profiles") == ["govuk-request"], name
+
+
+def test_a_request_needs_the_named_permission_with_no_default(overlay):
+    """Unset, Compose fails at interpolation before a container exists."""
+    for name, service in overlay["services"].items():
+        declared = service["environment"]["GOVUK_REQUEST_PERMISSION"]
+        assert declared.startswith("${GOVUK_REQUEST_PERMISSION:?"), name
+
+
+def test_both_spent_permissions_are_refused():
+    """A re-run under Z-6 or G-TS1 is refused, and an unspent one is admitted."""
+    import os
+    import sys
+
+    sys.path.insert(0, str(INFRA / "govuk_fetch"))
+    import permission  # noqa: PLC0415
+
+    assert set(permission.SPENT) == {"Z-6", "G-TS1"}
+    for spent in ("Z-6", "G-TS1", ""):
+        os.environ["GOVUK_REQUEST_PERMISSION"] = spent
+        try:
+            permission.permission_or_refuse()
+        except SystemExit as exit_code:
+            assert exit_code.code == 2, spent
+        else:
+            raise AssertionError(f"{spent!r} was not refused")
+    os.environ["GOVUK_REQUEST_PERMISSION"] = "  G-TS2  "
+    assert permission.permission_or_refuse() == "G-TS2"
+    del os.environ["GOVUK_REQUEST_PERMISSION"]
+
+
+def test_every_request_script_asks_the_interlock_first():
+    """A script run by hand is guarded too, not only one started by Compose."""
+    for name in ("run_single_fetch.py", "run_single_head.py"):
+        source = (INFRA / "govuk_fetch" / name).read_text(encoding="utf-8")
+        assert "permission_or_refuse()" in source, name
+        body = source.split("def main() -> int:", 1)[1]
+        assert body.index("permission_or_refuse()") < body.index("ECB_EGRESS_PROXY"), name

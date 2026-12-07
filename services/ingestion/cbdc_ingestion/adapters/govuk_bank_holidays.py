@@ -34,10 +34,19 @@ partial batch.
 
 **Nothing here ingests, stores, quarantines, displays or writes knowledge.** The
 record stays inert by default (`GOVUK_BANK_HOLIDAYS_ADAPTER` off and
-`CBDC_INGESTION_SOURCES` empty), `REVIEW_REAL_INTAKE` stays off, and the
-**event-envelope schema is deliberately NOT widened for the `retrieved` basis**,
-so a real envelope for this source cannot be built or stored: that is
-fail-closed, and seeking it is S6's work, not this file's.
+`CBDC_INGESTION_SOURCES` empty) and `REVIEW_REAL_INTAKE` stays off. The
+event-envelope schema admits the `retrieved` basis for this one `source_id`
+(F-2A-1 option (i), scoped in the schema's own `allOf` and in `registry.py`
+against a single literal), so `cbdc_ingestion/govuk_intake.py` can build a real
+envelope from these observations; **nothing in the running service calls it**,
+and a person submits what it writes to stdout.
+
+**The daily ceiling is per process, not durable.** `requests_today` is adapter
+state, so a restart resets it: the `MAX_REQUESTS_PER_DAY` ceiling bounds one
+long-lived adapter and not a loop of short-lived ones. Nothing here is
+scheduled, and the provider is reached only under a named permission the
+Compose overlay and `infra/govuk_fetch/permission.py` both require, which is
+what actually bounds requests today.
 """
 from __future__ import annotations
 

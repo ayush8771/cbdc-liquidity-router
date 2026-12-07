@@ -66,11 +66,23 @@ def source_url() -> str:
     return f"{record.endpoint.rstrip('/')}{RESOURCE_PATH}"
 
 
-def gate3_ref() -> dict:
+def gate3_ref() -> str:
+    """The Gate 3 decision reference, as the STRING both envelope contracts require.
+
+    `contracts/events/event-envelope.v1.schema.json` requires a string on a
+    `real` envelope, and so does the observation envelope contract the ECB real
+    path already uses (`services/backend/src/observations/envelope.ts`). The
+    registry record holds `{ref, status}`; `status` is the REGISTRY's own and is
+    asserted here rather than copied onto the wire, so an inactive decision is
+    refused before an envelope exists.
+    """
     record = load_registry().record_for(SOURCE_ID)
     if record is None or (record.gate3_decision_ref or {}).get("status") != "active":
         raise NotAdmissible(f"the Gate 3 decision for {SOURCE_ID} is not active")
-    return dict(record.gate3_decision_ref)
+    ref = record.gate3_decision_ref.get("ref")
+    if not isinstance(ref, str) or not ref:
+        raise NotAdmissible(f"the Gate 3 decision for {SOURCE_ID} names no ref")
+    return ref
 
 
 # A stable namespace for this source's identities, so a redelivery of the same

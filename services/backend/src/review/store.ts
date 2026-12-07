@@ -60,6 +60,56 @@ export function quarantineViewFor(family: QuarantineFamily): string {
   return family === "observed" ? QUARANTINE_OBSERVED_VIEW : QUARANTINE_SYNTHETIC_VIEW;
 }
 
+/**
+ * Phase 3.6-L-partial, critical finding 3: the schema half and the privilege
+ * half of the S2 isolation are two separate steps, and **nothing enforced that
+ * both had been taken.**
+ *
+ * The migration `20261206120000_phase36l_review_provenance_views` widens the
+ * `provenanceClass` CHECK to admit `'real'`, and its own comment says the
+ * privilege half "must be applied in the same step" -- but `prisma migrate
+ * deploy` without `infra/scripts/db-roles.sql` leaves `cbdc_app` holding
+ * `SELECT` on the base table while the database now accepts a real row. That
+ * is a real row in an unisolated table, the failure every exit record since
+ * 3.4-S has refused, reachable by forgetting one command.
+ *
+ * So the process asserts it, on the only connection that matters, at the only
+ * moment that matters: before the real intake serves anything, `cbdc_app` must
+ * be DENIED on the base table and on the observed view. Both denials are the
+ * state `db-roles.sql` produces and `verify-db-roles.mjs` checks (R-Q3); either
+ * one succeeding means the grants are not applied, and the process refuses to
+ * start rather than admit a real row it cannot isolate.
+ *
+ * It is a read of two tables, not a privilege change: nothing here grants,
+ * revokes, creates or alters anything.
+ */
+export class IsolationNotAppliedError extends Error {}
+
+export async function assertObservedIsolation(prisma: RawReader): Promise<void> {
+  for (const relation of ["QuarantinedEvent", QUARANTINE_OBSERVED_VIEW]) {
+    let denied = false;
+    try {
+      await prisma.$queryRawUnsafe<unknown[]>(`SELECT 1 FROM "${relation}" LIMIT 1`);
+    } catch (error) {
+      // Only a privilege refusal counts. Any other failure (no such relation,
+      // no connection) is reported as itself rather than read as isolation.
+      const code = (error as { code?: string }).code;
+      const message = String((error as { message?: string }).message ?? error);
+      denied = code === "42501" || /permission denied/i.test(message);
+      if (!denied) throw error;
+    }
+    if (!denied) {
+      throw new IsolationNotAppliedError(
+        `the real review intake needs the S2 privilege half applied: this connection can ` +
+          `read "${relation}", so infra/scripts/db-roles.sql has not been applied since the ` +
+          `20261206120000_phase36l_review_provenance_views migration. Apply it as the owner ` +
+          `with scripts/apply-db-roles.mjs, then verify with scripts/verify-db-roles.mjs ` +
+          `BEFORE restarting (AD-8 §8.3.1).`,
+      );
+    }
+  }
+}
+
 /** The queue's columns, quoted, in the same order as `QueueRow` declares them. */
 const QUEUE_COLUMNS =
   '"eventId", "eventType", "subject", "sourceId", "reason", "payloadHash", "insertedAt", "envelope"';
@@ -143,6 +193,7 @@ export function createPrismaReviewStore(
   const view = quarantineViewFor(family);
   const reader: RawReader = options.reader ?? prisma;
   return {
+    family,
     async quarantine(item: QuarantineItem): Promise<boolean> {
       // createMany with skipDuplicates, and the returned count rather than a
       // caught error: a redelivery of the same event_id is a NORMAL outcome

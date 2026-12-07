@@ -311,7 +311,7 @@ console.log(JSON.stringify({
   schema_version: "1.0", event_id: id, event_type: "bank_holiday", usage: "display_only",
   source: { source_id: "govuk.bank_holidays", transport: "scheduled",
             source_url: "https://www.gov.uk/bank-holidays.json",
-            gate3_decision_ref: { ref: "docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md", status: "active" } },
+            gate3_decision_ref: "docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md" },
   provenance_class: "real", derived_from: [], derivation: null,
   timestamps: { source_timestamp: at, source_timestamp_basis: "retrieved", retrieved_at: at, emitted_at: at },
   source_sequence: null,
