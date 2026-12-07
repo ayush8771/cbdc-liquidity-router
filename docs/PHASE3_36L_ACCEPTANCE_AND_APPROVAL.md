@@ -10,6 +10,33 @@ main, no deployment. The disposable review database was torn down after the
 committed evidence was verified preserved.]` v3.0, 7 December 2026.**
 Branch `feature/phase3-target-b`.
 
+> **Dated correction, 8 December 2026 — three statements in the status block
+> above are superseded. The grant itself, its scope and its limitations are
+> unchanged, and no milestone is reopened.**
+>
+> 1. **"Gates 1/2/4 stay CLOSED" → Gates 1 and 4 stay CLOSED; Gate 2 is
+>    APPROVED.** Gate 2 was decided **APPROVED on 6 December 2026** by the
+>    project owner under **D-26**, in `PHASE1_GATE2_DECISION_RECORD.md` **v1.3**,
+>    expressly accepting its limitations **L-1 to L-9**, **C-3.5 PARTLY MET**
+>    and **D-20 unsatisfied**, with outcomes **O-1 to O-5**. That record is the
+>    only document that *decides* the gate; the line above was carried-forward
+>    boilerplate written after it. The sequence is coherent: Gate 2 opened the
+>    capability class on 6 December (**O-2**: the approval authorizes no
+>    implementation), the 3.6-L authorization then authorized the
+>    implementation, and the reviewer-triggered write happened on 7 December.
+>    **Nothing here reapproves Gate 2 and no term of that decision changes.**
+> 2. **"Gate 3 covers one source / one event type" → two sources, one event
+>    type each**: `ecb.fx.reference` / `fx_rate` (5 December 2026) and
+>    `govuk.bank_holidays` / `bank_holiday` (6 December 2026).
+> 3. **"no Target B merge to main" → merged.** PR **#47** merged on
+>    7 December 2026; `main` advanced to `5e243ac` and has since advanced
+>    further. The statement was true when written. **No deployment follows from
+>    the merge**, and no gated feature was activated by it.
+>
+> Also reconciled: **D-1 is RESOLVED** as **L-G1′** (§2, item **A-3 / W-5**),
+> which `PHASE3_GATE3_GOVUK_DECISION_PACK.md` v1.3 now records; **L-G8 stands**
+> and **GOV.UK dashboard display remains BLOCKED**.
+
 ## 1. What full 3.6-L requires
 
 `PHASE3_SCOPE.md` line 697, the 3.6 **L** column: *"reviewed, cited updates

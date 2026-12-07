@@ -1,9 +1,35 @@
 # Gate 3 decision pack — GOV.UK Bank Holidays, and a 3.6-L slice with no knowledge write
 
 **Status: `[DECIDED — Gate 3 is APPROVED for govuk.bank_holidays. D-2 to D-11
-are decided; D-1 remains UNRESOLVED]`. v1.2, 6 December 2026.** Branch
-`feature/phase3-target-b`. Decided under **D-26**: **no independent human
-review exists, and D-20 is NOT satisfied.**
+are decided; D-1 was RESOLVED on 7 December 2026 as L-G1′ — see the correction
+below]`. v1.3, 8 December 2026.** Branch `main`. Decided under **D-26**: **no
+independent human review exists, and D-20 is NOT satisfied.**
+
+> **Dated correction, 8 December 2026 — D-1 is RESOLVED; nothing else below
+> moves.** Every statement in this pack that reads *"D-1 is UNRESOLVED"* was
+> true when written and is **superseded** by the owner's resolution of
+> 7 December 2026, recorded in `PHASE3_36L_ACCEPTANCE_AND_APPROVAL.md` v3.0 §2,
+> item **A-3 / W-5**, on the owner's own OGL evidence. The condition became
+> **L-G1′**: the observed payload is released to an **authenticated reviewer**
+> carrying the exact OGL v3.0 attribution, the licence link and the
+> non-endorsement statement, **fail-closed** — and **dashboard display of a
+> GOV.UK value remains BLOCKED**. The dashboard path is untouched.
+>
+> **What this does not change.** **L-G8 stands**: the OGL v3.0 licence text
+> itself is **UNREAD**, and the attribution wording rests on the owner's
+> evidence from GOV.UK's own pages, not on a retrieved licence artefact.
+> **L-G2 to L-G7 and W-1 are unchanged.** Gate 3 remains approved for **this
+> one source and the one event type `bank_holiday`**, in the **private
+> development environment only**. No allowlist, privilege, schema or default
+> changed, and **Gate 2's and Gate 4's status is not touched by this
+> correction**.
+>
+> **Project-level reconciliation (same date).** Gate 3 is now approved for
+> **two** sources, each with one event type: **`ecb.fx.reference` / `fx_rate`**
+> (`PHASE3_GATE3_APPROVAL.md` v1.0, 5 December 2026) and
+> **`govuk.bank_holidays` / `bank_holiday`** (this pack, 6 December 2026). Any
+> record that says Gate 3 covers "one source and one event type" predates the
+> second approval.
 
 > **Owner decision, 6 December 2026 (v1.2).** The owner **approved D-2 and D-3**
 > (Gate 3 for `govuk.bank_holidays` on §2's scope, under **L-G1 to L-G8** and
