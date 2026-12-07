@@ -1,0 +1,159 @@
+name: phase3-hardening
+
+# D-F6 (owner approval, 8 December 2026; docs/PHASE3_FINALIZATION_PLAN.md §3).
+#
+# Why this workflow exists. Milestone 3.7-L limitation L-13 records that none of the TLS,
+# live-transport-fault, service-container egress, TLS drill or restore-privilege checks runs
+# in CI, so every figure in docs/PHASE3_37L_PROGRESS.md and docs/PHASE3_37L_EXIT.md is
+# developer-machine evidence. This workflow makes those checks repeatable on a runner.
+#
+# What it deliberately is NOT:
+#   * It is dispatch-only. There is no push or pull_request trigger, so it can never run
+#     automatically and can never block a branch, a merge or a release.
+#   * Every job carries continue-on-error: true. A failure is VISIBLE in the run summary but
+#     gates nothing. This workflow is not a required check and must not be made one without
+#     its own authorization.
+#   * It changes no existing workflow, job, test, threshold, budget, acceptance criterion or
+#     baseline comparison, and it adds no new check to any other workflow.
+#   * It makes no provider request. live_fault_check.py drives loopback endpoints it starts
+#     itself (3.7-L Q-4); the A-7 allowlist cannot be reached from a runner and nothing here
+#     tries. No credential, token or secret is used by any job.
+#   * It exposes nothing. Every stack is disposable, published on the runner's own loopback
+#     only, and removed by the check that created it (D-16 holds).
+#   * It activates no gated feature and flips no product default. The flags these checks set
+#     are set by the checks themselves, inside their own disposable stacks.
+#
+# Known limitation, recorded rather than worked around: infra/scripts/gen_tls_cert.sh needs
+# OpenSSL >= 3.5 (3.7-L L-12). The tls job asserts the runner's version FIRST and reports a
+# clear skip reason if it is older, instead of failing in a way that looks like a TLS defect.
+
+on:
+  workflow_dispatch:
+    inputs:
+      checks:
+        description: "Which checks to run"
+        type: choice
+        default: all
+        options: [all, tls, faults, egress, drills, restore]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase3-hardening-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # 3.7-L S1. TLS and HSTS on a disposable private stack: the six headers exactly once, the
+  # CSP byte-identical to the plaintext server's, an untrusting client refused ON VERIFICATION,
+  # TLS 1.1 refused by the server, and the plaintext listener still answering without HSTS.
+  tls:
+    if: ${{ inputs.checks == 'all' || inputs.checks == 'tls' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: OpenSSL version gate (3.7-L L-12)
+        id: openssl
+        run: |
+          set -euo pipefail
+          v=$(openssl version | awk '{print $2}')
+          echo "found=$v" >> "$GITHUB_OUTPUT"
+          major=${v%%.*}; rest=${v#*.}; minor=${rest%%.*}
+          if [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 5 ]; }; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::OpenSSL $v is older than 3.5; gen_tls_cert.sh cannot run here (3.7-L L-12). Skipping, not failing."
+          fi
+      - name: p3_tls.py --up
+        if: steps.openssl.outputs.ok == 'true'
+        run: python e2e/p3_tls.py --up
+
+  # 3.7-L S2. Real network faults against loopback endpoints the check starts itself: a real
+  # TLS handshake against expired, wrong-host and untrusted-CA certificates, a real resolver
+  # failure, a real RST mid-body, a real 302 on the wire, and a real CONNECT refusal from the
+  # shipped A-7 proxy. Classification is read from the adapter's own report. No provider
+  # request is made or possible.
+  faults:
+    if: ${{ inputs.checks == 'all' || inputs.checks == 'faults' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: live_fault_check.py
+        run: python -I infra/ecb_fetch/live_fault_check.py
+
+  # 3.7-L S3. A-9 T-5 egress confinement asserted from INSIDE the service container, plus the
+  # pre-existing fetcher-side check. Direct outbound must be impossible even to the single
+  # allowlisted host.
+  egress:
+    if: ${{ inputs.checks == 'all' || inputs.checks == 'egress' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: egress-check-service (service container, 3.7-L S3)
+        run: docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check-service
+      - name: egress-check (fetcher side, 3.3-L A-7)
+        if: always()
+        run: docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check
+      - name: tear down
+        if: always()
+        run: docker compose -f infra/compose.ecb-egress.yaml down -v --remove-orphans
+
+  # 3.7-L S5. Drills R-1 to R-7 and the PostgreSQL-consistent backup and restore, re-run on
+  # the TLS configuration. Recorded limitation, unchanged: the drills drive the plaintext
+  # loopback port OF that TLS configuration, so this is recovery evidenced on the deployable
+  # configuration, not every step re-driven over TLS.
+  drills:
+    if: ${{ inputs.checks == 'all' || inputs.checks == 'drills' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: p3_drills.py --tls
+        run: python e2e/p3_drills.py --tls --out drills-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase3-hardening-drills-report
+          path: drills-report.json
+          if-no-files-found: ignore
+
+  # AD-8 §8.3.1. R-5's measured finding: pg_restore restores the tables and NONE of the
+  # grants, so recovery is three steps — restore, re-apply the unchanged db-roles.sql, then
+  # verify-db-roles.mjs green BEFORE restarting the services. This check asserts that, on a
+  # disposable stack carrying the existing unchanged db-roles.sql. It changes no privilege.
+  restore:
+    if: ${{ inputs.checks == 'all' || inputs.checks == 'restore' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: restore_privileges_check.py
+        run: python -I infra/scripts/restore_privileges_check.py

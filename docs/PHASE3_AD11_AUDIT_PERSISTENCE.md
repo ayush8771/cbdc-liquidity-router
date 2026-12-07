@@ -309,6 +309,18 @@ Builds on AD-10 §5.6, which defines the Phase 2 roles; this adds the Phase 3 fa
 | AD11-D6 | Retention values | §8 | **§8 provisional**; owner authority; Gate 3 bound | Gate 3, AD-2 | Owner | Retention test |
 | AD11-D7 | Security-event and session storage | §3 P-7, P-8 | **As AD-10 §6, §4** | AD-10 | Owner | §11 item 4 |
 | AD11-D8 | Audit `action`/`outcome` values | Keep provisional; finalize | **Finalize** with Phase 3 additions in one approved change | Phase 2 open item | Owner | Schema CHECK |
+
+> **D-F4 note, 8 December 2026 (documentation only).** **AD11-D8 is still
+> provisional and is not finalized here.** The seventeen `SecurityEvent`
+> `action` values that the enforced CHECK constraint
+> (`20261204200000_phase36s_review_security_events`) actually permits — including
+> the three AD-10 §6 case (a) mutations `review_approved`, `review_refused` and
+> `reviewer_enrolled` — are now catalogued in **`PHASE3_AD10_THREAT_MODEL.md`
+> §6.2**, together with the facts that **`auth_failure` is emitted by no path**
+> and that **`boundary` is the backend's own intake class, not an `action` and
+> not AD-5 §7.1's fault class**. This closes the descriptive half of 3.6-S
+> limitation **L-8**; finalizing AD11-D8 remains a separate owner change, and no
+> CHECK constraint, migration, privilege or event changed.
 | AD11-D9 | Reviewer and submitter separation | Required; required with a recorded single-person waiver; not required | **Required, waivable only by a recorded owner waiver** (provisional) | Team size; AD-12; **AD-10 §5.7** | Owner, Dev D | A self-review attempt is refused and logged as a P-7 event |
 | **AD11-D10** | **Atomic P-5/P-10 + P-7 mechanism** (§9.2) | (a) role switch; (b) direct grant; (c) definer function; (d) unresolved | **(c), provisional**; decided **jointly with AD10-D14** | AD-10 §5.6, §6 | Owner, Dev A, Dev D | §11 item 12 |
 | **AD11-D11** | **Observation writer role** (§9.1) | (a) shared `cbdc_app`; (b) distinct role; (c) distinct role, own pool and timeouts | **(c), provisional** | AD-3 H-6, H-7; AD-1 §4; AD11-D1 | Owner, Dev B, Dev D | §11 items 10, 11 |

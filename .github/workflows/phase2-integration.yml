@@ -21,6 +21,11 @@ on:
       - "services/backend/**"
       - ".nvmrc"
       - ".github/workflows/phase2-integration.yml"
+  # D-F1 (owner approval, 8 December 2026; docs/PHASE3_FINALIZATION_PLAN.md §3). A manual
+  # trigger only, so this workflow can be re-run on a release commit whose push event did
+  # not fire it. Nothing else changes: the push and pull_request path filters, branch list,
+  # jobs and requirements are untouched.
+  workflow_dispatch:
 
 permissions:
   contents: read
