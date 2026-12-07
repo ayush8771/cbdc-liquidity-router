@@ -88,7 +88,7 @@ def check_no_secrets(label: str, text: str, needles: list[str]) -> None:
     assert found == 0, f"{found} generated secret value(s) appear in {label}"
 
 
-def check_no_secrets_in_inspect(by_service: dict, needles: list[str], secrets_profile: bool = False) -> str:
+def check_no_secrets_in_inspect(by_service: dict, needles: list[str], env_allowed: "tuple[str, ...] | list[str]" = (), secrets_profile: bool = False) -> str:
     """AD10-D9 (D-27 R4, C3): no secret value in any container's configured environment.
 
     Under the `secrets` profile every value arrives as a file under /run/secrets, so the
@@ -98,14 +98,14 @@ def check_no_secrets_in_inspect(by_service: dict, needles: list[str], secrets_pr
     checked = []
     for name, c in sorted(by_service.items()):
         env = c.get("Config", {}).get("Env") or []
-        # Default (non-secrets) stack: compose.yaml passes the owner DATABASE_URL via backend.env by
-        # design, so the DB password legitimately lives inside the DATABASE_URL entry and only there.
-        # Scan every OTHER entry -- the password is still caught in logs, image history and any other
-        # variable, and the dev tokens everywhere. Under the secrets profile DATABASE_URL="" so this
-        # excludes nothing, and the strict "the environment carries only *_FILE paths" property holds.
-        scanned = env if secrets_profile else [e for e in env if not e.startswith("DATABASE_URL=")]
-        text = "\n".join(scanned)
-        check_no_secrets(f"the {name} container's environment", text, needles)
+        # Default (non-secrets) stack: the DB password is passed into container environments by
+        # design -- POSTGRES_PASSWORD on postgres, and the DATABASE_URL credential on backend,
+        # migrate and seed via compose.yaml's env files. `env_allowed` carries exactly that value,
+        # so it is tolerated in env HERE only; every token is still forbidden in env, and every
+        # secret -- the DB password included -- is still searched for in logs and image history.
+        # Under the secrets profile nothing is tolerated: the password must not be in env at all.
+        env_needles = list(needles) if secrets_profile else [n for n in needles if n not in env_allowed]
+        check_no_secrets(f"the {name} container's environment", "\n".join(env), env_needles)
         # The "*_FILE names an absolute path" rule is a secrets-profile property: there every
         # value is a file under /run/secrets. The default dev stack sets e.g.
         # DEV_TOKENS_FILE=./dev-tokens.json (a RELATIVE path, resolved against the backend
@@ -261,7 +261,13 @@ def main(argv=None) -> int:
     # AD10-D9 (D-27 R4, C3): the two places a secret would leak if it were passed as a value.
     # The count is printed so a run that searched for too few values is visible in the log.
     r.check(f"{len(needles)} secret values were collected to search for", lambda: f"{len(needles)} values")
-    r.check("no secret value in any container's environment", lambda: check_no_secrets_in_inspect(by_service, needles, secrets_profile=args.secrets_dir is not None))
+    # The DB password is in the default stack's container env by design (see check_no_secrets_in_inspect);
+    # tolerate ONLY that value in env when not under the secrets profile. Tokens stay forbidden in env.
+    db_password = []
+    _m = re.search(r"^POSTGRES_PASSWORD=(\S+)", Path(args.env_file).read_text(encoding="utf-8"), re.M)
+    if _m and len(_m.group(1)) >= 16:
+        db_password = [_m.group(1)]
+    r.check("no secret value in any container's environment", lambda: check_no_secrets_in_inspect(by_service, needles, env_allowed=db_password, secrets_profile=args.secrets_dir is not None))
     r.check("no secret value in any image's history", lambda: check_no_secrets_in_image_history(by_service, needles))
     for name, c in sorted(by_service.items()):
         def scan_logs(c=c, name=name):
