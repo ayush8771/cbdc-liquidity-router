@@ -36,8 +36,8 @@ def _docker_ready() -> bool:
 
 
 pytestmark = pytest.mark.skipif(
-    not _docker_ready() and os.environ.get("CBDC_REQUIRE_DOCKER") != "1",
-    reason="docker is not available",
+    (os.name == "nt" or not _docker_ready()) and os.environ.get("CBDC_REQUIRE_DOCKER") != "1",
+    reason="docker is not available, or the image under test is Linux-only and this is Windows",
 )
 
 
