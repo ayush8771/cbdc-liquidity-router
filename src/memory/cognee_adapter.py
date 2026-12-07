@@ -199,8 +199,16 @@ def fact_to_document(fact: Fact) -> str:
     eff_to = fact.effective_to.strftime("%Y-%m-%d") if fact.effective_to is not None else "unbounded"
     if fact.rule_type == "max_single_transfer_usd":
         rule = f"A single cross-border transfer must not exceed {fact.value:,.2f} USD."
-    else:
+    elif fact.rule_type == "restricted_corridor":
         rule = f"Transfers on the corridor {fact.sender} -> {fact.receiver} are restricted."
+    else:
+        # KP-2: carry the fact's first sentence, so two informational facts do not get
+        # the same `rule` line. This helps a READER and an explanation; it does NOT
+        # change lexical retrieval, because the document already carries the full
+        # `notes:` line and the index is a token set, so the summary's tokens are
+        # already present. An earlier version of this comment claimed otherwise.
+        summary = (fact.notes or fact.source).split(". ")[0].strip()
+        rule = f"Informational only, never affects routing feasibility: {summary}."
     return "\n".join([
         f"fact_id: {fact.fact_id}",
         f"rule_type: {fact.rule_type}",

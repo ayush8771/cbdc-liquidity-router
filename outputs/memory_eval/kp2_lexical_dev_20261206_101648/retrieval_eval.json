@@ -1,0 +1,242 @@
+{
+  "query_count": 18,
+  "answerable_count": 13,
+  "abstention_count": 5,
+  "precision_at_1": 0.7692,
+  "recall_at_3": 0.8462,
+  "citing_query_count": 12,
+  "groundedness": 1.0,
+  "abstention_accuracy": 0.8,
+  "per_query": [
+    {
+      "query": "how much may an Indian resident remit abroad in one year?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        4.828
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the Liberalised Remittance Scheme limit?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        6.438
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which rule applies to money sent out of India by an individual?",
+      "expected_fact_ids": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "top1": "rbi_lrs_annual_limit_usd_250000",
+      "top3": [
+        "rbi_lrs_annual_limit_usd_250000"
+      ],
+      "scores": [
+        3.219
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what records must a US financial institution keep for a funds transfer?",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "top1": "us_currency_transaction_report_usd_10000",
+      "top3": [
+        "us_currency_transaction_report_usd_10000",
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "scores": [
+        4.058,
+        4.058
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "funds transfer recordkeeping threshold in dollars",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which rule covers transmittor and recipient records?",
+      "expected_fact_ids": [
+        "us_funds_transfer_recordkeeping_usd_3000"
+      ],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "when must a currency transaction report be filed?",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "top1": "us_currency_transaction_report_usd_10000",
+      "top3": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "scores": [
+        3.73
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "are postage purchases excluded from currency reporting?",
+      "expected_fact_ids": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "top1": "us_currency_transaction_report_usd_10000",
+      "top3": [
+        "us_currency_transaction_report_usd_10000"
+      ],
+      "scores": [
+        7.354
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "when did Regulation (EU) 2023/1113 start to apply?",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "top1": "eu_tfr_2023_1113_application_date",
+      "top3": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "scores": [
+        6.438
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "transfer of funds regulation date of application",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "top1": "eu_tfr_2023_1113_application_date",
+      "top3": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "scores": [
+        3.037
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "CELEX 32023R1113 article 40",
+      "expected_fact_ids": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "top1": "eu_tfr_2023_1113_application_date",
+      "top3": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "scores": [
+        6.438
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the maximum size of a single cross-border transfer the simulator permits?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "top1": "global_max_single_transfer_usd",
+      "top3": [
+        "global_max_single_transfer_usd"
+      ],
+      "scores": [
+        3.73
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which fact is a project assumption rather than a real regulation?",
+      "expected_fact_ids": [
+        "global_max_single_transfer_usd"
+      ],
+      "top1": "global_max_single_transfer_usd",
+      "top3": [
+        "global_max_single_transfer_usd"
+      ],
+      "scores": [
+        2.526
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the bridge liquidity on the GBR to PHL corridor?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which venue has the lowest fee for AED to MXN?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "which TARGET days is the euro settlement system closed?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is the EUR 1000 payer information threshold?",
+      "expected_fact_ids": [],
+      "top1": "eu_tfr_2023_1113_application_date",
+      "top3": [
+        "eu_tfr_2023_1113_application_date"
+      ],
+      "scores": [
+        5.339
+      ],
+      "ungrounded_fact_ids": []
+    },
+    {
+      "query": "what is Mexico's reporting threshold for incoming transfers?",
+      "expected_fact_ids": [],
+      "top1": null,
+      "top3": [],
+      "scores": [],
+      "ungrounded_fact_ids": []
+    }
+  ],
+  "retriever": "lexical",
+  "split": "dev",
+  "knowledge_version": "2026-12-06.2",
+  "knowledge_sha256": "9295750bf43edcabb265aa54de72e2764feae4eeaefaa8f49df8683ce16df250",
+  "query_set_version": "2026-12-06.2",
+  "query_set_sha256": "722a9da6d45c8e34bbbcfc90276b110667d16eabf75386f131ae1c9a45459103",
+  "min_idf_score": 2.5,
+  "discriminative_max_df": 0.34,
+  "fact_count": 5,
+  "generated_at_utc": "2026-12-06T10:16:48+00:00"
+}

@@ -7,13 +7,20 @@ the same facts for retrieval/explanation and never replaces this file.
 Fact fields:
     fact_id         unique id
     rule_type       one of RULE_TYPES
-    value           rule value (number for max_single_transfer_usd, null for restricted_corridor)
+    value           rule value (number for max_single_transfer_usd, null for every other rule type)
     scope           {"sender": ISO3 | "*", "receiver": ISO3 | "*"}
     effective_from  "YYYY-MM-DD" or null (unbounded)
     effective_to    "YYYY-MM-DD" or null (unbounded), inclusive
     provenance_tag  one of PROVENANCE_TAGS
     verified        bool - true only when `source` is a checked real-world source
     source          non-empty citation / origin description
+    source_checked_on     "YYYY-MM-DD" or null - when a person last read the cited document
+    review_interval_days  int > 0 or null - how long that reading stays trusted (freshness policy)
+
+`source_checked_on` and `review_interval_days` are the freshness policy. They are
+OPTIONAL so no existing fact changes meaning; a fact without them is reported by
+scripts/check_knowledge_freshness.py as having no policy, which is a finding and
+not a pass. Nothing here affects feasibility: see RULE_TYPES below and P5.
 """
 from __future__ import annotations
 
@@ -28,7 +35,11 @@ import pandas as pd
 DEFAULT_KNOWLEDGE_PATH = Path(__file__).resolve().parents[2] / "data" / "knowledge" / "regulatory_facts.json"
 
 SCHEMA_VERSION = 1
-RULE_TYPES = {"max_single_transfer_usd", "restricted_corridor"}
+# Feasibility rule types are the two StaticMemoryProvider._decide reads. "informational" is
+# read by nobody there, which is how P5 ("a knowledge update never affects feasibility") is
+# enforced structurally rather than by care. See docs/PHASE1_KNOWLEDGE_POPULATION_PROPOSAL.md.
+FEASIBILITY_RULE_TYPES = {"max_single_transfer_usd", "restricted_corridor"}
+RULE_TYPES = FEASIBILITY_RULE_TYPES | {"informational"}
 PROVENANCE_TAGS = {"real_regulation", "real_operational", "project_assumption", "synthetic"}
 WILDCARD = "*"
 
@@ -50,6 +61,15 @@ class Fact:
     verified: bool
     source: str
     notes: str = ""
+    source_checked_on: Optional[pd.Timestamp] = None
+    review_interval_days: Optional[int] = None
+
+    def stale_on(self, today) -> Optional[bool]:
+        """True if the cited reading is past its review interval, None if there is
+        no policy to judge it by. Never raises: a missing policy is not a pass."""
+        if self.source_checked_on is None or self.review_interval_days is None:
+            return None
+        return pd.Timestamp(today) > self.source_checked_on + pd.Timedelta(days=self.review_interval_days)
 
     @property
     def is_global(self) -> bool:
@@ -84,6 +104,8 @@ class Fact:
             "effective_to": None if self.effective_to is None else self.effective_to.strftime("%Y-%m-%d"),
             "provenance_tag": self.provenance_tag, "verified": self.verified, "source": self.source,
             "notes": self.notes,
+            "source_checked_on": None if self.source_checked_on is None else self.source_checked_on.strftime("%Y-%m-%d"),
+            "review_interval_days": self.review_interval_days,
         }
 
 
@@ -143,9 +165,14 @@ def parse_fact(raw: dict) -> Fact:
     source = raw.get("source")
     if not isinstance(source, str) or not source.strip():
         raise KnowledgeValidationError(f"{fact_id}: source must be a non-empty string")
+    checked_on = _parse_date(raw.get("source_checked_on"), fact_id, "source_checked_on")
+    interval = raw.get("review_interval_days")
+    if interval is not None and (isinstance(interval, bool) or not isinstance(interval, int) or interval <= 0):
+        raise KnowledgeValidationError(f"{fact_id}: review_interval_days must be a positive integer or null")
     return Fact(fact_id=fact_id, rule_type=rule_type, value=value, sender=scope["sender"], receiver=scope["receiver"],
                 effective_from=eff_from, effective_to=eff_to, provenance_tag=tag, verified=verified,
-                source=source, notes=str(raw.get("notes", "")))
+                source=source, notes=str(raw.get("notes", "")),
+                source_checked_on=checked_on, review_interval_days=interval)
 
 
 def build_knowledge_base(payload: dict, source_path=None, sha256=None) -> KnowledgeBase:
