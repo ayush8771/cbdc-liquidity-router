@@ -557,7 +557,7 @@ AD-12's separate `[OPEN]` item — who may release a quarantined **FX** observat
 
 | Item | Rule |
 |---|---|
-| Events | Login success and failure; logout; session expiry and revocation; 401; 403 (`FORBIDDEN_POLICY` and others); CSRF or origin refusals; rate-limit hits; stream refusals (429 `STREAM_LIMIT`) |
+| Events | Login success and failure; logout; session expiry and revocation; 401; 403 (`FORBIDDEN_POLICY` and others); CSRF or origin refusals; rate-limit hits; stream refusals (429 `STREAM_LIMIT`); **and the case (a) privileged mutations below — see §6.2 for the catalogue of action names actually emitted and permitted** |
 | Fields | Time; event type; subject ID if known; session ID **hash**; request ID; client IP truncated to /24 (IPv4) `[#?]`; route; outcome |
 | **Never logged** | Tokens, cookies, session IDs in clear, OIDC codes, `state`, `nonce`, PKCE verifiers, passwords, `Authorization` headers, request or response bodies |
 | Transaction | **Default: outside** every other transaction: a security-log failure never fails, blocks or rolls back a request, a routing record or an `AuditLog` write. **One exception**, the database-backed privileged mutations under "Fail-closed decisions" below, whose **mechanism is §6.1** (unexecutable under v0.1's roles). Routing records and `AuditLog` are never in a transaction with a security event, so Q19 is unchanged |
@@ -585,6 +585,58 @@ AD-12's separate `[OPEN]` item — who may release a quarantined **FX** observat
 | (d) Leave the mechanism unresolved | The requirement only | — | §6 case (a) and AD10-D12 **cannot be accepted** until it is resolved |
 
 **Provisional preference: (c).** **Not decided:** **AD10-D14**, decided **jointly** with AD-11's **AD11-D10**. Nisarga's review allows either a feasible model or an explicitly unresolved mechanism; the owner's review of AD-11 asks for an executable one. Choosing between (c) and (d) is therefore the owner's, and this document does not choose. Ordinary security events are unaffected: they stay outside every other transaction and use `cbdc_security_log` directly.
+
+### 6.2 The emitted action catalogue (D-F4, documentation only, 8 December 2026)
+
+**Why this subsection exists.** §6's Events row described event *kinds* in prose
+and did not name the `action` values the shipped code writes. Milestone 3.6-S
+then added three case (a) mutations, and its exit recorded the mismatch as
+limitation **L-8**: *"AD-10's own catalogue gap stays open — §6's Events row and
+AD11-D8's action set still do not list the case (a) mutations §6 case (a)
+demands events for."* 3.7-L carried the same item forward. **D-F4 closes it by
+describing what exists.** No code, migration, CHECK constraint, event, field,
+rule or threshold changes, and **AD11-D8 stays provisional** — this is a
+description of the emitted set, not its finalization.
+
+**Authority.** The `SecurityEvent_action_check` CHECK constraint in migration
+`20261204200000_phase36s_review_security_events` is the enforced set. These
+seventeen values, and no others, can be stored:
+
+| Group | `action` values | Transaction rule |
+|---|---|---|
+| **Session lifecycle** (Phase 3.2, AD11-D8 under D-27) | `login`, `logout`, `session_expired`, `session_revoked` | Outside every other transaction — **fails open** |
+| **Authentication refusals** (Phase 3.2) | `login_refused_unmapped_subject`, `login_refused_state`, `login_refused_nonce`, `login_refused_pkce`, `login_refused_replay` | Outside — **fails open** |
+| **Authorization and request guards** (Phase 3.2) | `authz_refused`, `origin_refused`, `csrf_refused`, `rate_limited` | Outside — **fails open** |
+| **Case (a) privileged mutations** (Phase 3.6-S, owner decision **D-6 option (i)**) | `review_approved`, `review_refused`, `reviewer_enrolled` | **In the same Prisma transaction as the mutation**, by mechanism **(b)** of §6.1 (`cbdc_app`'s existing INSERT privilege). A logging failure **rolls the mutation back and returns 503** |
+
+**Three clarifications a reader needs, each recording a real divergence between
+this document and the code:**
+
+1. **`auth_failure` is not an action name in this system, and never was.** No code
+   path emits it and the CHECK constraint would reject it. Authentication and
+   authorization failures are recorded by the five `login_refused_*` values and
+   by `authz_refused`. Any document, alert or query naming `auth_failure` is
+   describing a value that does not exist. Recorded in 3.7-L as part of the same
+   limitation.
+2. **`boundary` is the backend's own reject class, not AD-5 §7.1's.** It is used
+   by `BOUNDARY_REJECT_REASONS` on the observation-intake path and drives the
+   **B-1** alert; it is **not** a `SecurityEvent` `action` and is not an AD-5
+   §7.1 fault class. The two vocabularies are separate and must not be joined in
+   a query or an alert rule. 3.7-L deliberately removed
+   `unsupported_event_type` from `BOUNDARY_REJECT_REASONS` so a legitimate
+   future event type could not page B-1.
+3. **§6.1's option (c), the `SECURITY DEFINER` function, is NOT implemented.**
+   **AD10-D14 / AD11-D10** preserved it as the approved future design; the
+   mechanism in effect is option **(b)**, the direct grant, authorized for
+   3.6-S by **D-6 option (i)**. Evidence items **E-5** and **E-12** stay open,
+   and the separation option (c) would keep is **weakened by design** today.
+
+**What is still open after this subsection**, and is not closed by it:
+**AD11-D8** remains provisional pending its own approved change; the 90-day
+retention figure in §6's Storage row is **unenforced** (owner decision **D-5**,
+`cbdc_retention` granted nothing); and the `security_log_degraded` gauge and its
+alert still **exist in no document but this one** — AD-8's metric catalogue and
+alert table have not adopted them.
 
 ## 7. Gate 4 prerequisites (aligned with AD-13)
 

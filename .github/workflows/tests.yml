@@ -9,6 +9,13 @@ on:
     # baseline comparison or existing branch trigger is touched.
     branches: [main, feature/phase2-platform, feature/phase3-platform, feature/phase3-target-b]
   pull_request:
+  # D-F1 (owner approval, 8 December 2026; docs/PHASE3_FINALIZATION_PLAN.md §3). A manual
+  # trigger only. Added because the merge commit 5e243ac carried no `tests` run at all —
+  # the push trigger did not fire and `phase2-stack` returned startup_failure — leaving the
+  # mandatory Phase 1 + Phase 2 suite with no recoverable path to a green record on `main`
+  # short of an empty commit. Nothing else changes: no job, step, test, requirement,
+  # threshold, path filter, branch list or baseline comparison is touched.
+  workflow_dispatch:
 
 permissions:
   contents: read
