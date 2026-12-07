@@ -710,7 +710,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      # fetch-depth 0: T-7 compares with the approved Phase 2 baseline commit (28da68f), which a shallow clone does not hold.
+      # fetch-depth 0: T-7 compares with the approved baseline commit (528878e, PR #44: Phase 2 + KP-1), which a shallow clone does not hold.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

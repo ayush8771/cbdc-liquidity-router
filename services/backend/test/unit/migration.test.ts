@@ -78,6 +78,14 @@ const SEVENTH_ADDITIONS = [/\n\n\/\/ ---- Phase 3\.6-S \(AD-12 Part B[\s\S]*$/];
 const SEVENTH_ENUM_ADDITION = [/\n  \/\/\/ Phase 3\.6-S, owner decision D-3\.[\s\S]*?\n  reviewer\n/];
 const SEVENTH_MANUAL_EDITS_START = "-- Manual edits. Prisma expresses neither a CHECK constraint";
 
+// What the eleventh migration added to schema.prisma (Phase 3.6-L A-1/A-2: the
+// KnowledgeUpdate ledger). It sits in the middle of the file, before the P-10
+// model, so it is stripped as its own group. Migrations 8, 9 and 10 are
+// view-only and added no model, so the schema as of the tenth migration is just
+// the current schema with this block removed.
+const ELEVENTH_ADDITIONS = [/\n\n\/\/\/ Phase 3\.6-L \(A-1\/A-2[\s\S]*?\nmodel KnowledgeUpdate \{[\s\S]*?\n\}/];
+const ELEVENTH_MANUAL_EDITS_START = "-- Manual edit (owner-approved, A-2): Prisma expresses no CHECK constraint";
+
 const migrationDirs = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name)
@@ -137,6 +145,15 @@ function sixthSchemaFile(): string {
   return schemaWithout("schema.sixth.prisma", SEVENTH_ENUM_ADDITION, SEVENTH_ADDITIONS);
 }
 
+/**
+ * The schema as it was after the tenth migration and before the eleventh.
+ * Migrations 8, 9 and 10 are view-only, so this is the current schema with the
+ * eleventh migration's KnowledgeUpdate model removed.
+ */
+function tenthSchemaFile(): string {
+  return schemaWithout("schema.tenth.prisma", ELEVENTH_ADDITIONS);
+}
+
 function migrateDiff(from: string[], to: string[]): string {
   const result = spawnSync(
     process.execPath,
@@ -154,8 +171,8 @@ function migrateDiff(from: string[], to: string[]): string {
 }
 
 describe("prisma migrations", () => {
-  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, the two Phase 3.6-S migrations, Phase 3.3-L's views, then Phase 3.6-L-partial's review views, in order", () => {
-    assert.equal(migrationDirs.length, 10);
+  it("has init, failureCode/feeCostUsd, the Phase 3.2 tables, Phase 3.4-S1, Phase 3.4-S4, Phase 3.5-S2, the two Phase 3.6-S migrations, Phase 3.3-L's views, Phase 3.6-L-partial's review views, then Phase 3.6-L's knowledge table, in order", () => {
+    assert.equal(migrationDirs.length, 11);
     assert.match(migrationDirs[0]!, /^\d{14}_init$/);
     assert.match(migrationDirs[1]!, /^\d{14}_failure_code_fee_cost_usd$/);
     assert.match(migrationDirs[2]!, /^\d{14}_phase32_session_security_event$/);
@@ -166,6 +183,39 @@ describe("prisma migrations", () => {
     assert.match(migrationDirs[7]!, /^\d{14}_phase36s_review_security_events$/);
     assert.match(migrationDirs[8]!, /^\d{14}_phase33l_provenance_views$/);
     assert.match(migrationDirs[9]!, /^\d{14}_phase36l_review_provenance_views$/);
+    assert.match(migrationDirs[10]!, /^\d{14}_phase36l_knowledge_update$/);
+  });
+
+  // ------------------------------- Phase 3.6-L (A-1/A-2): the knowledge ledger
+
+  it("the eleventh migration matches Prisma's generated SQL, followed by its one CHECK constraint", () => {
+    const committed = migrationSql(migrationDirs[10]!);
+    assert.ok(committed.startsWith("-- Phase 3.6-L (A-1/A-2), authorized"), "the authorization header is missing");
+    const start = committed.indexOf(ELEVENTH_MANUAL_EDITS_START);
+    assert.ok(start > 0, "the confidence CHECK constraint is missing");
+    const generated = migrateDiff(
+      ["--from-schema-datamodel", tenthSchemaFile()],
+      ["--to-schema-datamodel", "prisma/schema.prisma"],
+    );
+    const header = committed.indexOf("-- CreateTable");
+    assert.ok(header > 0, "the CreateTable is missing");
+    assert.equal(committed.slice(header, start).trimEnd(), generated.trimEnd());
+  });
+
+  it("the eleventh migration only adds KnowledgeUpdate and touches nothing else", () => {
+    const sql = migrationSql(migrationDirs[10]!)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    assert.doesNotMatch(sql, /(DROP|DELETE|TRUNCATE|RENAME|UPDATE\s+")/i);
+    assert.doesNotMatch(sql, /CREATE (ROLE|VIEW|FUNCTION|TRIGGER|SCHEMA)|\bGRANT\b|\bREVOKE\b/i);
+    assert.deepEqual(
+      [...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]),
+      ["KnowledgeUpdate"],
+    );
+    for (const table of new Set([...sql.matchAll(/ALTER TABLE "(\w+)"/g)].map((m) => m[1]))) {
+      assert.equal(table, "KnowledgeUpdate", `the eleventh migration alters ${table}`);
+    }
   });
 
   // ------------------- Phase 3.6-L-partial S2, owner approvals Z-3 and Z-4
@@ -470,9 +520,12 @@ describe("prisma migrations", () => {
     assert.ok(committed.startsWith("-- Phase 3.6-S (S2, S3), authorized in"), "the authorization header is missing");
     const start = committed.indexOf(SEVENTH_MANUAL_EDITS_START);
     assert.ok(start > 0, "the CHECK constraints and partial unique indexes are missing");
+    // To the schema as of the TENTH migration (view-only 8-10 added no model),
+    // not the current schema: the eleventh migration (KnowledgeUpdate) must not
+    // leak into the seventh migration's expected SQL.
     const generated = migrateDiff(
       ["--from-schema-datamodel", sixthSchemaFile()],
-      ["--to-schema-datamodel", "prisma/schema.prisma"],
+      ["--to-schema-datamodel", tenthSchemaFile()],
     );
     const header = committed.indexOf("-- AlterEnum");
     assert.ok(header > 0, "the enum value for owner decision D-3 is missing");
