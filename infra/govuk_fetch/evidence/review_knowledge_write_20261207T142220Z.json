@@ -1,0 +1,15 @@
+{
+  "milestone": "3.6-L Option B",
+  "description": "Genuine human-reviewed GOV.UK bank_holiday knowledge write, preserved from the disposable review stack (project cbdc-review-36l-observed) before teardown. No raw provider title is stored here; provider bytes are pinned by payloadHash.",
+  "preserved_at": "2026-12-07T14:25:33Z",
+  "source_evidence": {
+    "z6_metadata": "infra/govuk_fetch/evidence/govuk_single_fetch_20261206T145143Z.metadata.json",
+    "z6_file_sha256": "252acdb2a27e0eaa06ec6236458a4f86f2030691bce6398e222c6ce05bd58db8",
+    "z6_body_sha256": "d699abfad684b428392302cd9f3fd32f3550ff11ede9e6870954e5ea9046dd2c"
+  },
+  "client_reported_approve_digest": "b34ffd37b8d3e3d26ed78ec27179ae8aa51164d3967251a3b683bda46a93d553",
+  "knowledge_update": {"id":"80ff1d72-b18e-4107-9ef7-378130e889a6","quarantineEventId":"b3558ae7-b56e-58db-9a54-50c467518f6e","factId":"govuk.bank_holidays:bank_holiday.GBR.GB-EAW","payloadHash":"e88dbe7cb351f1851828004ed9718937b181e1b3bfa862485c12936e092368df","source":"govuk.bank_holidays; Contains public sector information licensed under the Open Government Licence v3.0.","sourceTimestamp":"2026-12-06T14:51:43.193+00:00","confidence":"reviewer_approved","validationStatus":"quarantined","createdAt":"2026-12-07T14:22:20.451+00:00"},
+  "review_record": {"id":"990a85e9-eed9-4ebb-8f24-2fa6b7975848","quarantineEventId":"b3558ae7-b56e-58db-9a54-50c467518f6e","evidenceDigest":"b34ffd37b8d3e3d26ed78ec27179ae8aa51164d3967251a3b683bda46a93d553","outcome":"approved","reviewerRef":"2ad4a40c-79e4-4fb8-ac5e-c8a165a7b99d","reason":"I reviewed the New Year's Day 2021 record, its provenance, source verification, and OGL attribution. The evidence supports approval.","supersedingEventId":"8f35bf22-34e4-49fc-a6ef-3f461e2e82f5","decidedAt":"2026-12-07T14:22:20.44+00:00"},
+  "quarantined_event": {"eventId":"b3558ae7-b56e-58db-9a54-50c467518f6e","provenanceClass":"real","payloadHash":"e88dbe7cb351f1851828004ed9718937b181e1b3bfa862485c12936e092368df","subject":"bank_holiday.GBR.GB-EAW"},
+  "ppo_isolation": { "ObservationEvent_rows": 0, "AuditLog_rows": 0, "KnowledgeUpdate_rows": 1 }
+}

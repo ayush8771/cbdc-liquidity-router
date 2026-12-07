@@ -55,6 +55,22 @@ if [ "$KNOWLEDGE_WRITER_MODE" = "1" ]; then
   export CBDC_KNOWLEDGE_WRITER_FLAG=on
   echo "== A-1: the KnowledgeUpdate writer ON, backend as cbdc_app"
 fi
+
+# Phase 3.6-L Option B (owner grant 7 December 2026): admit exactly ONE verified
+# genuine Z-6 record, then STOP before any decision, so the owner alone approves or
+# refuses it through the authenticated reviewer path. It skips every self-exercising
+# approval (sections 8a-8f) so the KnowledgeUpdate ledger stays EMPTY until the owner
+# acts; it keeps the stack up (CBDC_KEEP_STACK) so the DB persists until review is done.
+# No provider request is made and no decision is taken by this script.
+PAUSE_MODE="${CBDC_REVIEW_PAUSE:-0}"
+if [ "$PAUSE_MODE" = "1" ]; then
+  if [ "$KNOWLEDGE_WRITER_MODE" != "1" ] || [ -z "${GOVUK_EVIDENCE_FILE:-}" ]; then
+    echo "CBDC_REVIEW_PAUSE=1 requires CBDC_KNOWLEDGE_WRITER=1 and GOVUK_EVIDENCE_FILE set" >&2
+    exit 2
+  fi
+  export CBDC_KEEP_STACK=1
+  echo "== PAUSE: admit ONE genuine Z-6 record, then STOP before any decision (owner review)"
+fi
 if [ "$ALL_FEATURES" = "1" ]; then
   PROJECT="cbdc-allfeatures-37s"
   COMPOSE=(docker compose -p "$PROJECT"
@@ -331,6 +347,10 @@ appsql() { "${COMPOSE[@]}" exec -T -e PGPASSWORD="$APP_PW" postgres psql -h 127.
 rdrsql() { "${COMPOSE[@]}" exec -T -e PGPASSWORD="$REVIEW_READER_PW" postgres psql -h 127.0.0.1 -U cbdc_review_reader_observed -d cbdc -At -c "$1" 2>&1 || true; }
 denied() { node -e "console.log(/permission denied/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$1"; }
 
+# Pause mode skips every self-exercising section (8a-8f), including the fixture approval
+# that would otherwise write a KnowledgeUpdate row, so the owner's approval is the first.
+if [ "$PAUSE_MODE" != "1" ]; then
+
 # A FIXTURE, not a provider response: no request is made to www.gov.uk here, and none is
 # authorized (Z-6 and G-TS1 are both spent). The timestamps are Z-6's recorded fetch instant,
 # and the basis is `retrieved` -- the provider publishes none (F-2A-1 option (i)).
@@ -548,6 +568,8 @@ const carried = lines.filter(l => l).map(l => JSON.parse(l)).filter(e => e.paylo
 console.log(carried.length === 1 ? 'ok' : 'no: ' + carried.length);
 " "$WORK/bad.jsonl")"
 
+fi  # end of the 8a-8f self-exercising region (skipped in pause mode)
+
 # C-11: ONE GENUINE record from the Z-6 evidence, into this DISPOSABLE database only.
 # Owner authorization of 7 December 2026. Opt-in: without GOVUK_EVIDENCE_FILE naming the
 # evidence file in local secure storage OUTSIDE the repository, this block does not run.
@@ -594,6 +616,54 @@ check "its subject carries the subdivision" ok "$(sql "SELECT subject FROM \"Qua
 NAME_SHA="$(printf '%s' "$GENUINE_ENVELOPE" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(require('crypto').createHash('sha256').update(d.payload.name,'utf8').digest('hex'))")"
 check "the stored name hashes to the provider's own bytes" "$NAME_SHA" "$(sql "SELECT encode(sha256(convert_to(envelope->'payload'->>'name', 'UTF8')), 'hex') FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$GENUINE_ID'")"
 check "and it is stored as real" real "$(sql "SELECT \"provenanceClass\" FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$GENUINE_ID'")"
+
+if [ "$PAUSE_MODE" = "1" ]; then
+  check "the KnowledgeUpdate ledger is still EMPTY: no write has happened" 0 "$(sql 'SELECT count(*) FROM "KnowledgeUpdate"')"
+  check "exactly ONE genuine record is queued, nothing else" 1 "$(sql 'SELECT count(*) FROM "QuarantinedEvent"')"
+  COMPLETED=1
+  cat <<PAUSED
+
+======================================================================
+ PAUSED FOR OWNER REVIEW. One genuine GOV.UK bank_holiday record is
+ queued and UNDECIDED. The KnowledgeUpdate writer is ON: YOUR approval
+ appends exactly ONE real, append-only knowledge row. No decision has
+ been made, and this script makes none. The stack stays up (the DB
+ persists) until you tear it down.
+----------------------------------------------------------------------
+ Base URL      : $BASE
+ Reviewer token: $REVIEWER_TOKEN
+ event_id      : $GENUINE_ID
+ Source        : govuk.bank_holidays  https://www.gov.uk/bank-holidays.json
+ Licence       : Open Government Licence v3.0
+                 http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+----------------------------------------------------------------------
+ INSPECT (returns the payload WITH its OGL v3.0 licence block):
+   curl -s -H "Authorization: Bearer $REVIEWER_TOKEN" "$BASE/api/rt/v1/review/queue"
+
+ APPROVE (writes ONE real, append-only KnowledgeUpdate row, atomic):
+   curl -s -X POST -H "Authorization: Bearer $REVIEWER_TOKEN" \\
+     -H 'Content-Type: application/json' \\
+     -d '{"outcome":"approved","reason":"<your reason>"}' \\
+     "$BASE/api/rt/v1/review/items/$GENUINE_ID/decision"
+
+ REJECT (no knowledge write; the item stays quarantined):
+   curl -s -X POST -H "Authorization: Bearer $REVIEWER_TOKEN" \\
+     -H 'Content-Type: application/json' \\
+     -d '{"outcome":"refused","reason":"<your reason>"}' \\
+     "$BASE/api/rt/v1/review/items/$GENUINE_ID/decision"
+
+ TEAR DOWN when your review is complete (removes the DB and its volume):
+   CBDC_ENV_DIR="$WORK/env" CBDC_SECRETS_DIR="$WORK/secrets" \\
+   CBDC_DEV_TOKENS_FILE="$WORK/dev-tokens.json" \\
+   CBDC_APP_DATABASE_URL=x CBDC_REVIEW_READER_DATABASE_URL=x WEB_HOST_PORT=$PORT \\
+   docker compose -p $PROJECT -f infra/compose.yaml -f infra/compose.review-test.yaml \\
+     -f infra/compose.review-observed-test.yaml --profile full down -v --remove-orphans
+======================================================================
+PAUSED
+  echo "RESULT: PAUSED ($PASS checks passed, $FAIL failed; awaiting owner decision)"
+  exit 0
+fi
+
 r="$(req POST "/api/rt/v1/review/items/$GENUINE_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"approved","reason":"C-11: genuine record, disposable database only"}')"
 check "a decision on the genuine record is recorded" 201 "$(status "$r")"
 check "P-5 now holds three decisions" 3 "$(sql 'SELECT count(*) FROM "ReviewRecord"')"

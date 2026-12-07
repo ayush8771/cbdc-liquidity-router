@@ -1,10 +1,14 @@
 # Full 3.6-L — acceptance assessment and the D-26 approval decision, for the owner
 
-**Status: `[PREPARED, NOT APPROVED. This document assesses the implementation
-against the full-3.6-L acceptance criteria and states the exact decision the
-owner must make. It does not self-approve — D-20 is NOT satisfied and no
-independent review exists; under D-26 the grant is the owner's alone.]` v1.0,
-7 December 2026.** Branch `feature/phase3-target-b`.
+**Status: `[GRANTED and CLOSED. On 7 December 2026 the owner formally granted the
+full 3.6-L exit under D-26, on the completed Option B human-reviewed knowledge
+write (§5), expressly accepting the documented limitations: one historical GOV.UK
+fact, disposable database, default-off writer, Cognee unmeasured, and D-20 still
+unsatisfied. This is a MILESTONE EXIT, not a gate — Gates 1/2/4 stay CLOSED, Gate 3
+covers one source / one event type, no Target B (feature/phase3-target-b) merge to
+main, no deployment. The disposable review database was torn down after the
+committed evidence was verified preserved.]` v3.0, 7 December 2026.**
+Branch `feature/phase3-target-b`.
 
 ## 1. What full 3.6-L requires
 
@@ -44,54 +48,76 @@ real proxy on `cbdc_app`'s own grants:
 - the **authorized read path** serves it to a reviewer and refuses a viewer;
 - **L-G1′** — the payload is released to the reviewer with its licence block; the dashboard path is untouched.
 
-## 5. The distinction that governs the decision — automated pipeline vs human content review
+## 5. Option B executed — the genuine human-reviewed knowledge write
 
-**This verifies the MACHINERY, not an actual human review of real GOV.UK
-content.** The pipeline test uses a **fixture** `bank_holiday` (New Year's Day
-GBR) tied to the Z-6 **digest**, because the genuine Z-6 response **body is not
-in the repository** (`body_committed: false`; it is in local secure storage).
-Therefore:
+On 7 December 2026 the owner, under the Option B grant, ran the paused review
+workflow (`CBDC_REVIEW_PAUSE=1`, `infra/scripts/review_stack.sh`), inspected one
+genuine GOV.UK `bank_holiday` record through the authenticated reviewer path, and
+**approved it with their own authenticated decision**. No provider fetch was made:
+the record was reconstructed from the **already-recorded Z-6 response body** held
+in local secure storage, verified byte-for-byte against its committed digests
+(file SHA-256 `252acdb2…58db8`, body SHA-256 `d699abfa…46dd2c`) before use.
 
-- **No real knowledge fact has been written.** The writer is off by default and
-  has only ever run against a synthetic fixture.
-- **No human has reviewed real GOV.UK content** in this work. `confidence =
-  "reviewer_approved"` records *that an approval happened*, not a human's reading
-  of real text.
-- A genuine "reviewed, cited update" of real data would need a **real provider
-  fetch** (a GOV.UK `bank-holidays.json` request) **and a human reviewer** — both
-  **unauthorized and not done**.
+**What was reviewed and written (live, verified read-only against the DB):**
 
-## 6. The exact D-26 decision the owner must make
+| Property | Value |
+|---|---|
+| event_id | `b3558ae7-b56e-58db-9a54-50c467518f6e` |
+| fact | **New Year's Day**, date **2021-01-01**, country **GBR**, subdivision **GB-EAW** (England & Wales) |
+| factId | `govuk.bank_holidays:bank_holiday.GBR.GB-EAW` |
+| payloadHash | `e88dbe7c…68df` — identical in the raw Z-6 body (via the project adapter), the `QuarantinedEvent`, and the `KnowledgeUpdate` |
+| source / citation | `govuk.bank_holidays; Contains public sector information licensed under the Open Government Licence v3.0.` |
+| sourceTimestamp | `2026-12-06T14:51:43.193Z` (the Z-6 retrieval instant) |
+| confidence | `reviewer_approved` |
+| validationStatus | `quarantined` (carried through, not recomputed) |
+| ReviewRecord | outcome `approved`, `reviewerRef` `2ad4a40c-…` (opaque, no user id), `decidedAt` `2026-12-07T14:22:20.44Z`, human reason recorded |
+| evidenceDigest | `b34ffd37…d553` — the digest the owner's approve response returned, stored on the `ReviewRecord` |
+| atomicity | `KnowledgeUpdate.createdAt` `…20.451Z` vs decision `…20.44Z` — same transaction |
+| exactly one write | `KnowledgeUpdate` holds **1** row, joined to the `ReviewRecord` on `quarantineEventId` |
+| PPO isolation | `ObservationEvent` **0**, `AuditLog` **0** (D-7); no `src/` file changed by this work; feasibility reads only the file KB, never Postgres (W-4) |
 
-The implementation is complete and verified; **what remains is a judgement call
-the owner alone can make**, framed as two mutually exclusive options:
+Preserved before any teardown in
+`infra/govuk_fetch/evidence/review_knowledge_write_20261207T142220Z.json` (IDs,
+hashes, citation, timestamps and the owner's decision — **no raw provider title**,
+which stays pinned by `payloadHash`).
 
-- **Option A — grant the synthetic-capability exit (like every prior `-S`, and
-  3.3-L/3.4-L/3.5-L).** Full 3.6-L is declared REACHED on the basis that the
-  cited-knowledge-write capability is *implemented and demonstrated* end to end,
-  with the write still **off by default** and **no real fact written**. The
-  acceptance line "reviewed, cited updates" is met **as a capability**, with the
-  §5 limitation recorded as part of the grant.
-- **Option B — withhold the exit until a real cited update exists.** This
-  requires a **real provider fetch** of `govuk.bank-holidays.json` and a **human
-  content review**, which need their own authorizations (a provider-fetch grant
-  of the Z-6 kind, and the reviewer actually reading the released content). Only
-  then is a *real* "reviewed, cited update" on the record.
+**Honest bounds that remain:** this is **one** fact, a **historical** (2021)
+New Year's Day for England & Wales — deliberately the one entry carrying the
+provider's U+2019, the B-9 edge case. It does not cover GBR→PHL or ARE→MEX. The
+write lives only in the **disposable** review database; the writer is **off by
+default** and nothing is persistently activated. **Cognee was not measured.**
+`validationStatus` stays `quarantined` by design (the value is not released to the
+observation path). D-20 independent review is still **not** satisfied.
 
-**Required owner inputs, either way:**
-1. **Confirm the §5 distinction is understood** — no real fact is written by this
-   work.
-2. **Choose Option A or Option B.**
-3. If **A**: grant the 3.6-L exit under D-26, expressly accepting the §5
-   limitation and that the writer stays off by default (no persistent
-   activation). This is a **milestone exit, not a gate** — Gates 1/2/4 stay
-   CLOSED, Gate 3 covers one source/one event type, no `main` merge, no
-   deployment.
-4. If **B**: authorize the real provider fetch and the human-review step as their
-   own slice; 3.6-L stays not-reached until then.
+## 6. Acceptance against Option B, and the exit grant the owner must make
+
+**Option B was chosen and executed.** A real "reviewed, cited update" is now on
+the record (§5). Acceptance against `PHASE3_SCOPE.md`'s 3.6-L line:
+
+| Acceptance clause | Status |
+|---|---|
+| "reviewed … update" | **MET** — authenticated human review, owner's own decision, §5 |
+| "cited … carrying source" | **MET** — `source` carries `govuk.bank_holidays` + OGL v3.0 attribution |
+| "timestamp" | **MET** — `sourceTimestamp` is the Z-6 retrieval instant |
+| "confidence" | **MET** — `reviewer_approved` |
+| "validation status" | **MET** — `quarantined`, carried through unaltered |
+| "nothing unverified affects routing" | **MET (structural)** — W-4: feasibility reads only the file KB; `ObservationEvent`/`AuditLog` both 0; no `src/` change; PPO untouched |
+
+**All Option B acceptance criteria are met as evidence.** What remains is the
+**exit grant**, which under D-26 is the owner's alone and is **not taken here**.
+
+**The decision the owner must now make:**
+1. **Grant the full 3.6-L exit under D-26**, on the §5 evidence, expressly
+   accepting the §5 bounds (one historical fact; disposable DB; writer off by
+   default; Cognee unmeasured; D-20 not satisfied). This is a **milestone exit,
+   not a gate** — Gates 1/2/4 stay CLOSED, Gate 3 covers one source / one event
+   type, no `main` merge, no deployment.
+2. **Decide the fate of the disposable DB:** the stack (`cbdc-review-36l-observed`)
+   is left **up** so the write can be re-inspected before teardown. Confirm when
+   to tear it down (command in the run log / §5 evidence); the `KnowledgeUpdate`
+   does not survive teardown — the committed evidence JSON is the durable record.
 
 **Not decided here, and not self-approved.** D-20 (independent Dev A + Dev C
 review) is **not satisfied**; `docs/PHASE3_GATE1_REVIEW_HANDOFF.md`'s standard
-applies — a mechanical check is not human review. No gate passes. No real
-knowledge write, provider fetch, `main` merge or deployment is authorized by this
-document.
+applies — a mechanical check is not human review. No gate passes. No `main` merge
+or deployment is authorized by this document.
