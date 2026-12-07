@@ -238,6 +238,9 @@ const server = createApp({
   // S3: synthetic-only unless REVIEW_REAL_INTAKE=on (config refuses it
   // without REVIEW_QUEUE=on, so this cannot be true with no route mounted).
   reviewRealIntake: config.reviewRealIntake,
+  // A-1: off unless KNOWLEDGE_WRITER=on (config refuses it without
+  // REVIEW_REAL_INTAKE=on, so it cannot be true with no real item to approve).
+  knowledgeWriter: config.knowledgeWriter,
 }).listen(PORT, HOST);
 
 server.once("listening", () => {

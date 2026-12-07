@@ -21,6 +21,8 @@ import type { PrismaClient } from "@prisma/client";
 import {
   SecurityLogUnavailableError,
   type Decision,
+  type KnowledgeRecord,
+  type KnowledgeWrite,
   type QuarantineItem,
   type QuarantineReason,
   type QueueEntry,
@@ -301,7 +303,7 @@ export function createPrismaReviewStore(
       return rows.length === 0 ? undefined : toEntry(rows[0]!);
     },
 
-    async decide(decision: Decision, event: ReviewSecurityEvent): Promise<boolean> {
+    async decide(decision: Decision, event: ReviewSecurityEvent, knowledge?: KnowledgeWrite): Promise<boolean> {
       // AD-10 §6 case (a), owner decision D-6 option (i): the P-5 row and its
       // security event are written in ONE transaction, so both exist or
       // neither does. The mechanism is §6.1's option (b) — cbdc_app's
@@ -328,8 +330,46 @@ export function createPrismaReviewStore(
         // pairs an event with a CHANGE, and this transaction changed nothing.
         if (count !== 1) return false;
         await writeSecurityEvent(tx, event);
+        // Phase 3.6-L (A-1): append the knowledge record in the SAME
+        // transaction, so it exists iff the decision does. It runs only here,
+        // past count === 1, so a duplicate decision never double-writes; the
+        // unique index on quarantineEventId is the backstop. Any failure throws
+        // and rolls the whole decision back (atomic, fail-closed).
+        if (knowledge !== undefined) {
+          await tx.knowledgeUpdate.createMany({
+            data: {
+              id: randomUUID(),
+              quarantineEventId: knowledge.quarantineEventId,
+              factId: knowledge.factId,
+              payloadHash: knowledge.payloadHash,
+              source: knowledge.source,
+              sourceTimestamp: knowledge.sourceTimestamp,
+              confidence: knowledge.confidence,
+              validationStatus: knowledge.validationStatus,
+            },
+            skipDuplicates: true,
+          });
+        }
         return true;
       });
+    },
+
+    async knowledgeUpdates(limit: number): Promise<readonly KnowledgeRecord[]> {
+      const rows = await prisma.knowledgeUpdate.findMany({
+        orderBy: { createdAt: "desc" },
+        take: limit,
+      });
+      return rows.map((r) => ({
+        id: r.id,
+        quarantineEventId: r.quarantineEventId,
+        factId: r.factId,
+        payloadHash: r.payloadHash,
+        source: r.source,
+        sourceTimestamp: r.sourceTimestamp,
+        confidence: r.confidence,
+        validationStatus: r.validationStatus,
+        createdAt: r.createdAt,
+      }));
     },
 
     async reviewerIdentity(

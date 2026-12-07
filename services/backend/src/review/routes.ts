@@ -29,11 +29,14 @@
 //   7 item            -> 404   below
 //   8 one per item    -> 409   below, enforced by the P-5 unique index
 //
-// NOTHING HERE WRITES KNOWLEDGE. An approval produces a P-5 row and a
-// superseding event id and stops. A knowledge-layer write needs Gate 2, which
-// is CLOSED (D-4), and this module imports no knowledge, memory, routing,
-// mapper, inference-client or observation module, so there is no function it
-// could call to write one.
+// A-1 (Gate 2 APPROVED; owner-authorized under D-26): with the knowledge writer
+// ON, an APPROVAL of a real observed bank_holiday appends ONE KnowledgeUpdate
+// row, atomically with the decision. That ledger is NOT the feasibility
+// knowledge layer: this module imports no knowledge, memory, routing, mapper,
+// inference-client or observation module, and names none of the Python
+// feasibility files or the Stage 1E cap, so a row it writes can never reach a
+// PPO or routing-feasibility decision (W-4). With the writer OFF (the default)
+// an approval produces a P-5 row and a superseding event id and stops.
 
 import { randomUUID } from "node:crypto";
 import type { RequestHandler } from "express";
@@ -43,6 +46,8 @@ import {
   DEFAULT_QUEUE_LIMIT,
   MAX_QUEUE_LIMIT,
   SecurityLogUnavailableError,
+  type KnowledgeWrite,
+  type QueueEntry,
   type ReviewStore,
 } from "./port.js";
 import { evidenceDigest, validateDecision, validateIntake } from "./validate.js";
@@ -93,6 +98,11 @@ interface Options {
    * D-24 state and the behaviour before S3.
    */
   readonly allowRealSource?: boolean;
+  /**
+   * Phase 3.6-L (A-1). Absent or false means an approval writes no knowledge,
+   * exactly as before. Only an explicit `true` enables the writer.
+   */
+  readonly knowledgeWriter?: boolean;
 }
 
 interface Deps {
@@ -101,6 +111,13 @@ interface Deps {
   readonly securityLog: SecurityLog;
   /** S3: fail closed -- only an explicit `true` admits the one real source. */
   readonly allowRealSource: boolean;
+  /**
+   * Phase 3.6-L (A-1): the knowledge writer. OFF unless an explicit `true`.
+   * When off, an approval writes a P-5 row and NOTHING to the knowledge ledger,
+   * exactly as before. When on, an approval of a real observed bank_holiday
+   * also appends one KnowledgeUpdate row, atomically with the decision.
+   */
+  readonly knowledgeWriter: boolean;
 }
 
 /**
@@ -114,6 +131,7 @@ export function reviewDeps(options: Options): Deps {
     store: options.store,
     securityLog: neverThrows(options.securityLog),
     allowRealSource: options.allowRealSource === true,
+    knowledgeWriter: options.knowledgeWriter === true,
   };
 }
 
@@ -371,8 +389,23 @@ export function reviewDecision(deps: Deps): RequestHandler {
         // in this slice, and nothing displays it.
         const supersedingEventId = parsed.outcome === "approved" ? randomUUID() : null;
 
+        // Phase 3.6-L (A-1): an APPROVAL of a real observed bank_holiday writes
+        // one knowledge record, but ONLY with the writer enabled. Built from the
+        // item and its validated envelope -- citation (source id + OGL
+        // attribution), the value's timestamp, a fixed confidence and the
+        // carried validation status -- never the reviewer's prose. It is NOT the
+        // feasibility knowledge layer (W-4).
+        const knowledge =
+          deps.knowledgeWriter &&
+          parsed.outcome === "approved" &&
+          deps.store.family === "observed" &&
+          item.eventType === "bank_holiday"
+            ? knowledgeFromItem(item)
+            : undefined;
+
         // D-6 option (i): the P-5 row and this event are one transaction, so
-        // a decision can never exist without its durable security record.
+        // a decision can never exist without its durable security record. The
+        // knowledge record, when present, joins that same transaction.
         const stored = await deps.store.decide(
           {
             quarantineEventId: item.eventId,
@@ -390,6 +423,7 @@ export function reviewDecision(deps: Deps): RequestHandler {
             // reviewer's prose, an email or any payload field.
             detail: `review: ${parsed.outcome} item ${item.eventId}`,
           },
+          knowledge,
         );
         if (!stored) {
           next(new ApiError(409, "DECISION_EXISTS", "This item has already been decided."));
@@ -402,12 +436,88 @@ export function reviewDecision(deps: Deps): RequestHandler {
           evidence_digest: digest,
           superseding_event_id: supersedingEventId,
           // Said in the response so no caller can mistake what an approval is.
-          effect: "display_only; no knowledge-layer write (Gate 2 authorizes none)",
+          effect:
+            knowledge !== undefined
+              ? "knowledge_update appended (A-1); never affects routing feasibility (W-4)"
+              : "display_only; no knowledge-layer write",
         });
       } catch (error) {
         // Fail CLOSED (AD-10 §6 case (a)): the decision was rolled back, so it
         // is refused with 503 rather than reported as done.
         next(error instanceof SecurityLogUnavailableError ? securityLogUnavailable(deps, req, "the review decision") : error);
+      }
+    })();
+  };
+}
+
+/**
+ * Phase 3.6-L (A-1): build the knowledge record from an approved item and its
+ * validated envelope. No reviewer prose, no payload text -- only provenance
+ * markers and the binding OGL v3.0 attribution. The confidence of a
+ * human-reviewed fact is the fixed token `reviewer_approved` (a CHECK-bounded
+ * value), so the decision contract is unchanged.
+ */
+function knowledgeFromItem(item: QueueEntry): KnowledgeWrite {
+  const env = (item.envelope ?? {}) as Record<string, unknown>;
+  const timestamps = (env.timestamps ?? {}) as Record<string, unknown>;
+  const validation = (env.validation ?? {}) as Record<string, unknown>;
+  const ts = timestamps.source_timestamp;
+  const sourceTimestamp = typeof ts === "string" && !Number.isNaN(Date.parse(ts)) ? new Date(ts) : null;
+  const status = typeof validation.status === "string" ? validation.status : "unknown";
+  return {
+    quarantineEventId: item.eventId,
+    factId: `${item.sourceId}:${item.subject}`,
+    payloadHash: item.payloadHash,
+    source: `${item.sourceId}; ${OGL_ATTRIBUTION}`,
+    sourceTimestamp,
+    confidence: "reviewer_approved",
+    validationStatus: status,
+  };
+}
+
+/**
+ * GET /api/rt/v1/review/knowledge — the authorized knowledge-layer read path
+ * (A-1). Reviewer-authenticated, newest first, SELECT only. This serves the
+ * Phase-3 knowledge ledger; it is NOT the feasibility knowledge base and no
+ * routing or PPO code reads it (W-4).
+ */
+export function knowledgeLedger(deps: Deps): RequestHandler {
+  return (req, res, next) => {
+    try {
+      requireReviewer(deps, req, "GET /review/knowledge");
+    } catch (error) {
+      next(error);
+      return;
+    }
+    const raw = req.query.limit;
+    let limit = DEFAULT_QUEUE_LIMIT;
+    if (raw !== undefined) {
+      const n = typeof raw === "string" ? Number(raw) : NaN;
+      if (!Number.isSafeInteger(n) || n < 1 || n > MAX_QUEUE_LIMIT) {
+        next(new ApiError(422, "VALIDATION_ERROR", "Request failed validation.", {
+          errors: [`limit: an integer from 1 to ${MAX_QUEUE_LIMIT}`],
+        }));
+        return;
+      }
+      limit = n;
+    }
+    void (async () => {
+      try {
+        const items = await deps.store.knowledgeUpdates(limit);
+        res.status(200).json({
+          items: items.map((k) => ({
+            id: k.id,
+            fact_id: k.factId,
+            payload_sha256: k.payloadHash,
+            source: k.source,
+            source_timestamp: k.sourceTimestamp?.toISOString() ?? null,
+            confidence: k.confidence,
+            validation_status: k.validationStatus,
+            created_at: k.createdAt.toISOString(),
+          })),
+        });
+      } catch (error) {
+        next(error);
       }
     })();
   };

@@ -157,6 +157,13 @@ GRANT INSERT ON "QuarantinedEvent" TO cbdc_app;
 GRANT SELECT ON "QuarantinedEventSynthetic" TO cbdc_app;
 GRANT SELECT, INSERT ON "ReviewRecord", "ReviewerIdentity" TO cbdc_app;
 
+-- Phase 3.6-L (A-1/A-2): the append-only knowledge-update ledger. cbdc_app gets
+-- SELECT and INSERT and NOTHING else -- no UPDATE, no DELETE, no TRUNCATE -- so
+-- the table is append-only by privilege. cbdc_retention is granted nothing, so
+-- no role can erase a written knowledge record. This is NOT the feasibility
+-- knowledge layer (a file the Python provider reads); it cannot affect routing.
+GRANT SELECT, INSERT ON "KnowledgeUpdate" TO cbdc_app;
+
 -- The review queue's observed-family reader: SELECT on one view, and nothing
 -- else. No privilege of any kind on the base table, no DELETE, no TRUNCATE, no
 -- INSERT, no UPDATE, no sequence, and no other table or view. Unlike 3.4-L's

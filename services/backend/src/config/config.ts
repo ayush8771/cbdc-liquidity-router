@@ -114,6 +114,14 @@ export interface Config {
    */
   reviewRealIntake: boolean;
   /**
+   * Phase 3.6-L (A-1): the knowledge writer. Off by default. On, an APPROVAL of
+   * a real observed bank_holiday appends one KnowledgeUpdate row, atomically
+   * with the decision. Requires REVIEW_REAL_INTAKE=on (hence REVIEW_QUEUE and
+   * REVIEW_OBSERVED), because without real observed items there is nothing to
+   * approve into knowledge.
+   */
+  knowledgeWriter: boolean;
+  /**
    * Phase 3.6-L-partial S6: review the OBSERVED quarantine family instead of
    * the synthetic one. OFF by default, so 3.6-S's synthetic behaviour is
    * byte-for-byte unchanged in a default build.
@@ -429,6 +437,21 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     );
   }
 
+  // Phase 3.6-L (A-1): the knowledge writer, off by default. On requires
+  // REVIEW_REAL_INTAKE=on (and therefore REVIEW_QUEUE and REVIEW_OBSERVED):
+  // the writer only fires on an approval of a real observed item, so without
+  // the real-intake path there is nothing it could ever write.
+  const knowledgeWriterRaw = read("KNOWLEDGE_WRITER");
+  if (knowledgeWriterRaw !== undefined && !["on", "off"].includes(knowledgeWriterRaw)) {
+    problems.push('KNOWLEDGE_WRITER must be "on" or "off"');
+  }
+  const knowledgeWriter = knowledgeWriterRaw === "on";
+  if (knowledgeWriter && !reviewRealIntake) {
+    problems.push(
+      "KNOWLEDGE_WRITER=on requires REVIEW_REAL_INTAKE=on: the writer fires only on an approval of a real observed item",
+    );
+  }
+
   // Phase 3.7-S: the metrics surface, off by default. It needs nothing else:
   // no database, no feed and no stream, because it only reads counters that
   // already exist. With OBSERVATIONS_URL unset its gauges have no source and
@@ -542,6 +565,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     contextClaims,
     reviewQueue,
     reviewRealIntake,
+    knowledgeWriter,
     reviewObserved,
     observability: observabilityRaw === "on" ? { port: observabilityPort, token: observabilityToken } : undefined,
   });

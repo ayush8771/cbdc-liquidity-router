@@ -439,6 +439,43 @@ model ReviewRecord {
   @@index([decidedAt])
 }
 
+/// Phase 3.6-L (A-1/A-2, owner-approved under D-26): the append-only
+/// knowledge-update ledger. A content-review APPROVAL of a real observed item
+/// writes ONE row here, in the SAME transaction as the P-5 decision (atomic),
+/// carrying the scope's four fields: `source` (the citation, including the OGL
+/// v3.0 attribution), `sourceTimestamp`, `confidence` and `validationStatus`.
+/// Append-only by PRIVILEGE (cbdc_app: SELECT, INSERT; no UPDATE/DELETE).
+///
+/// This is NOT the feasibility knowledge layer. The Python StaticMemoryProvider
+/// reads data/knowledge/regulatory_facts.json and NEVER queries this table, so
+/// a row here can never reach a PPO or routing-feasibility decision (W-4). One
+/// row per approved item: @@unique([quarantineEventId]) makes the write
+/// idempotent and rides on the decision's own one-per-item guarantee.
+model KnowledgeUpdate {
+  id                String    @id @default(uuid()) @db.Uuid
+  /// The approved P-4 item this fact came from. No foreign key, same reason as
+  /// ReviewRecord: a knowledge record must outlive its evidence.
+  quarantineEventId String    @db.Uuid
+  /// The reviewed fact's stable id, e.g. "govuk.bank_holidays:GBR".
+  factId            String
+  /// A non-payload digest, as P-5 keeps, so the record is verifiable without
+  /// copying the provider's text.
+  payloadHash       String
+  /// The citation: the source id plus the binding OGL v3.0 attribution.
+  source            String
+  /// The value's own timestamp from the validated envelope.
+  sourceTimestamp   DateTime? @db.Timestamptz(3)
+  /// The confidence, a bounded token held by a CHECK constraint in the
+  /// migration. A human review is recorded as "reviewer_approved".
+  confidence        String
+  /// The envelope's validation status, carried through, never recomputed.
+  validationStatus  String
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([quarantineEventId])
+  @@index([createdAt])
+}
+
 /// AD-11 P-10: reviewer identities — the append-only mapping from an
 /// authenticated (issuer, subject) to the opaque reference P-5 stores (AD11-D3,
 /// AD-4 §2: an opaque internal ID, never a name or email).

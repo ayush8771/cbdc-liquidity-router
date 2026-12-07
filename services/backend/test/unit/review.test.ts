@@ -13,6 +13,8 @@ import {
   REVIEW_SECURITY_ACTIONS,
   SecurityLogUnavailableError,
   type Decision,
+  type KnowledgeRecord,
+  type KnowledgeWrite,
   type QuarantineItem,
   type QueueEntry,
   type ReviewSecurityEvent,
@@ -106,6 +108,8 @@ interface Fake extends ReviewStore {
   readonly enrolments: string[];
   /** Case (a) events, in order, as the store would have written them. */
   readonly events: ReviewSecurityEvent[];
+  /** A-1: knowledge writes the store received, in order. */
+  readonly knowledgeWrites: KnowledgeWrite[];
 }
 
 /**
@@ -128,6 +132,8 @@ function fakeStore(
   const decisions: Decision[] = [];
   const enrolments: string[] = [];
   const events: ReviewSecurityEvent[] = [];
+  const knowledgeWrites: KnowledgeWrite[] = [];
+  const updates: KnowledgeRecord[] = [];
   const refs = new Map<string, string>();
 
   const entryOf = (item: QuarantineItem): QueueEntry => ({
@@ -147,6 +153,7 @@ function fakeStore(
     decisions,
     enrolments,
     events,
+    knowledgeWrites,
     async quarantine(item) {
       if (options.throws === true) throw new Error("storage is down");
       if (options.conflict === true) return false;
@@ -164,14 +171,23 @@ function fakeStore(
       const item = quarantined.find((i) => i.eventId === eventId);
       return item === undefined ? undefined : entryOf(item);
     },
-    async decide(decision, event) {
+    async decide(decision, event, knowledge) {
       if (decisions.some((d) => d.quarantineEventId === decision.quarantineEventId)) return false;
       // Models the real store's ONE transaction: if the event cannot be
       // written, the decision is rolled back and nothing partial remains.
       if (options.logUnavailable === "decide") throw new SecurityLogUnavailableError(new Error("log down"));
       decisions.push(decision);
       events.push(event);
+      // The knowledge row joins the same transaction, past the one-per-item
+      // guard, so a duplicate decision never double-writes (A-1).
+      if (knowledge !== undefined) {
+        knowledgeWrites.push(knowledge);
+        updates.push({ ...knowledge, id: `k-${updates.length + 1}`, createdAt: new Date("2026-12-07T00:00:00.000Z") });
+      }
       return true;
+    },
+    async knowledgeUpdates(limit) {
+      return updates.slice().reverse().slice(0, limit);
     },
     async reviewerIdentity(issuer, subject, _userId, event): Promise<ReviewerIdentity> {
       const key = `${issuer}|${subject}`;
@@ -574,8 +590,9 @@ describe("Phase 3.6-S decisions (AD-4 §6, AD11-D4, AD11-D12)", () => {
       assert.match(String(res.body!.superseding_event_id), /^[0-9a-f-]{36}$/);
       assert.notEqual(res.body!.superseding_event_id, EVENT, "a new event, not the reviewed one");
       // The response states what an approval is, so no caller can mistake it.
+      // The writer is OFF by default, so a synthetic approval writes no fact.
       assert.match(String(res.body!.effect), /display_only/);
-      assert.match(String(res.body!.effect), /Gate 2/);
+      assert.match(String(res.body!.effect), /no knowledge-layer write/);
       // The original quarantined item is untouched: nothing is edited.
       assert.equal(store.quarantined.length, 1);
       assert.equal(store.quarantined[0]!.eventId, EVENT);
@@ -780,7 +797,7 @@ describe("Phase 3.6-S queue (AD-4 §6: a quarantined item is never served as a v
 
 // ------------------------------------------------- A-8: knowledge-write isolation
 
-describe("A-8: the review module cannot write knowledge (Gate 2 authorizes none)", () => {
+describe("A-8/W-4: the review module writes only the Phase-3 ledger, never the feasibility knowledge layer", () => {
   const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
 
   function importsOf(source: string): string[] {
@@ -1129,7 +1146,8 @@ describe("a review decision writes NO AuditLog row (AD-10 §6 case (a), contract
       quarantine: async (i) => (seen.push("quarantine"), store.quarantine(i)),
       queue: async (l) => (seen.push("queue"), store.queue(l)),
       findItem: async (e) => (seen.push("findItem"), store.findItem(e)),
-      decide: async (d, e) => (seen.push("decide"), store.decide(d, e)),
+      decide: async (d, e, k) => (seen.push("decide"), store.decide(d, e, k)),
+      knowledgeUpdates: async (l) => (seen.push("knowledgeUpdates"), store.knowledgeUpdates(l)),
       reviewerIdentity: async (i, s, u, e) => (seen.push("reviewerIdentity"), store.reviewerIdentity(i, s, u, e)),
     };
     await withStack(traced, async (base) => {
@@ -1221,5 +1239,146 @@ describe("critical finding 3: the S2 isolation probe, named so no control is sli
     assert.match(server, /if \(config\.reviewRealIntake && prisma !== undefined\)/);
     assert.match(server, /assertObservedIsolation\(/);
     assert.match(server, /process\.exit\(1\)/);
+  });
+});
+
+// ------------- Phase 3.6-L (A-1): the append-only knowledge writer
+
+describe("A-1: the knowledge writer fires only on an approved real observed bank_holiday", () => {
+  const KNOWLEDGE = "/api/rt/v1/review/knowledge";
+
+  function bankHoliday(store: Fake): void {
+    store.quarantined.push({
+      eventId: EVENT,
+      eventType: "bank_holiday",
+      subject: "bank_holiday.GBR",
+      sourceId: "govuk.bank_holidays",
+      reason: "REVIEW_REQUIRED",
+      payloadHash: "b".repeat(64),
+      sourceTimestamp: new Date("2026-12-25T00:00:00.000Z"),
+      envelope: envelope({ event_type: "bank_holiday" }),
+      provenanceClass: "real",
+      submittedBy: SUBMITTER,
+    });
+  }
+
+  async function withWriter(
+    store: Fake,
+    run: (base: string) => Promise<void>,
+    opts: { writer?: boolean } = {},
+  ): Promise<void> {
+    const app = createApp({
+      logger: silentLogger,
+      users,
+      review: store,
+      ...(opts.writer === false ? {} : { knowledgeWriter: true }),
+    });
+    const server = await new Promise<http.Server>((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try { await run(base); } finally { await new Promise<void>((r) => void server.close(() => r())); }
+  }
+
+  const approve = (base: string) =>
+    call(base + decisionPath(EVENT), { token: reviewerToken, body: { outcome: "approved", reason: "SYNTHETIC: reviewed the GBR bank holiday" } });
+
+  it("OFF by default: an approval writes no knowledge and says so", async () => {
+    const store = fakeStore({ family: "observed" });
+    bankHoliday(store);
+    await withWriter(store, async (base) => {
+      const res = await approve(base);
+      assert.equal(res.status, 201);
+      assert.match(String(res.body!.effect), /no knowledge-layer write/);
+      assert.equal(store.knowledgeWrites.length, 0);
+    }, { writer: false });
+  });
+
+  it("ON: an approval appends exactly one record with the citation, timestamp, confidence and validation status", async () => {
+    const store = fakeStore({ family: "observed" });
+    bankHoliday(store);
+    await withWriter(store, async (base) => {
+      const res = await approve(base);
+      assert.equal(res.status, 201);
+      assert.match(String(res.body!.effect), /knowledge_update appended/);
+      assert.match(String(res.body!.effect), /W-4/);
+      assert.equal(store.knowledgeWrites.length, 1);
+      const k = store.knowledgeWrites[0]!;
+      assert.equal(k.quarantineEventId, EVENT);
+      assert.equal(k.factId, "govuk.bank_holidays:bank_holiday.GBR");
+      assert.equal(k.payloadHash, "b".repeat(64));
+      assert.equal(k.source, `govuk.bank_holidays; ${OGL_ATTRIBUTION}`);
+      assert.equal(k.confidence, "reviewer_approved");
+      assert.equal(k.validationStatus, "quarantined");
+      assert.deepEqual(k.sourceTimestamp, new Date("2026-12-04T09:00:00.000Z"));
+    });
+  });
+
+  it("does NOT fire on a refusal", async () => {
+    const store = fakeStore({ family: "observed" });
+    bankHoliday(store);
+    await withWriter(store, async (base) => {
+      const res = await call(base + decisionPath(EVENT), { token: reviewerToken, body: { outcome: "refused", reason: "SYNTHETIC: not citable" } });
+      assert.equal(res.status, 201);
+      assert.equal(store.knowledgeWrites.length, 0);
+    });
+  });
+
+  it("does NOT fire on the synthetic family, even for a bank_holiday", async () => {
+    const store = fakeStore({ family: "synthetic" });
+    bankHoliday(store);
+    await withWriter(store, async (base) => {
+      assert.equal((await approve(base)).status, 201);
+      assert.equal(store.knowledgeWrites.length, 0);
+    });
+  });
+
+  it("does NOT fire on a non-bank_holiday observed item", async () => {
+    const store = fakeStore({ family: "observed" });
+    store.quarantined.push({
+      eventId: EVENT, eventType: "announcement", subject: "announcement.GBR", sourceId: "govuk.bank_holidays",
+      reason: "REVIEW_REQUIRED", payloadHash: "c".repeat(64), sourceTimestamp: null,
+      envelope: envelope(), provenanceClass: "real", submittedBy: SUBMITTER,
+    });
+    await withWriter(store, async (base) => {
+      assert.equal((await approve(base)).status, 201);
+      assert.equal(store.knowledgeWrites.length, 0);
+    });
+  });
+
+  it("is idempotent: a duplicate decision is a 409 and writes no second record", async () => {
+    const store = fakeStore({ family: "observed" });
+    bankHoliday(store);
+    await withWriter(store, async (base) => {
+      assert.equal((await approve(base)).status, 201);
+      assert.equal((await approve(base)).status, 409);
+      assert.equal(store.knowledgeWrites.length, 1);
+    });
+  });
+
+  it("fails closed: if the decision's log is unwritable, the whole thing rolls back and no knowledge is written", async () => {
+    const store = fakeStore({ family: "observed", logUnavailable: "decide" });
+    bankHoliday(store);
+    await withWriter(store, async (base) => {
+      const res = await approve(base);
+      assert.equal(res.status, 503);
+      assert.equal(store.knowledgeWrites.length, 0);
+      assert.equal(store.decisions.length, 0, "the decision rolled back too");
+    });
+  });
+
+  it("the authorized read path serves the written record to the reviewer, and refuses an unauthenticated caller", async () => {
+    const store = fakeStore({ family: "observed" });
+    bankHoliday(store);
+    await withWriter(store, async (base) => {
+      await approve(base);
+      const unauth = await call(base + KNOWLEDGE, { method: "GET" });
+      assert.ok(unauth.status === 401 || unauth.status === 403, `unauthenticated read must be refused, got ${unauth.status}`);
+      const res = await call(base + KNOWLEDGE, { method: "GET", token: reviewerToken });
+      assert.equal(res.status, 200);
+      const items = res.body!.items as Array<Record<string, unknown>>;
+      assert.equal(items.length, 1);
+      assert.equal(items[0]!.fact_id, "govuk.bank_holidays:bank_holiday.GBR");
+      assert.match(String(items[0]!.source), /Open Government Licence v3\.0/);
+      assert.equal(items[0]!.confidence, "reviewer_approved");
+    });
   });
 });

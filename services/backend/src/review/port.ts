@@ -84,6 +84,30 @@ export interface Decision {
 }
 
 /**
+ * Phase 3.6-L (A-1): the one knowledge-update an APPROVAL may append, in the
+ * SAME transaction as the decision (atomic; fail-closed — if it cannot be
+ * written the whole decision rolls back). Built entirely from the reviewed
+ * item and its validated envelope; carries no reviewer prose. This is the
+ * Phase-3 ledger only, never the feasibility knowledge layer (W-4).
+ */
+export interface KnowledgeWrite {
+  readonly quarantineEventId: string;
+  readonly factId: string;
+  readonly payloadHash: string;
+  /** The citation: source id plus the binding OGL v3.0 attribution. */
+  readonly source: string;
+  readonly sourceTimestamp: Date | null;
+  readonly confidence: string;
+  readonly validationStatus: string;
+}
+
+/** One knowledge-update row, as the authorized read path serves it. */
+export interface KnowledgeRecord extends KnowledgeWrite {
+  readonly id: string;
+  readonly createdAt: Date;
+}
+
+/**
  * The security events a review mutation writes, IN ITS OWN TRANSACTION
  * (AD-10 §6 case (a); owner decision D-6, option (i), 4 December 2026).
  *
@@ -155,8 +179,19 @@ export interface ReviewStore {
    * The P-5 row and `event` are written in ONE transaction (D-6 option (i)).
    * Throws SecurityLogUnavailableError if the event cannot be written, having
    * rolled the decision back.
+   *
+   * Phase 3.6-L (A-1): when `knowledge` is given (an APPROVAL of a real observed
+   * item, with the writer enabled), one KnowledgeUpdate row is appended in the
+   * SAME transaction. If that insert fails, the decision rolls back too
+   * (atomic, fail-closed). It is written only when the decision is genuinely
+   * new (count === 1), so it is idempotent on the one-decision-per-item index.
    */
-  decide(decision: Decision, event: ReviewSecurityEvent): Promise<boolean>;
+  decide(decision: Decision, event: ReviewSecurityEvent, knowledge?: KnowledgeWrite): Promise<boolean>;
+  /**
+   * Phase 3.6-L: the authorized knowledge-layer read path. Newest first,
+   * bounded by `limit`. Reviewer-authenticated at the route. SELECT only.
+   */
+  knowledgeUpdates(limit: number): Promise<readonly KnowledgeRecord[]>;
   /**
    * The caller's P-10 identity, enrolling it on first use. `active` is false
    * once a deactivation row names the enrolment, and such a caller is refused.

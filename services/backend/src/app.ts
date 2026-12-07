@@ -33,7 +33,7 @@ import { observationStream } from "./observations/route.js";
 import { routeStatusProducer } from "./routeStatus/producer.js";
 import { createContextClaim } from "./contextClaims/route.js";
 import { CLAIM_RATE_LIMIT, CLAIM_RATE_WINDOW_MS, MAX_BODY_BYTES, type ContextClaimStore } from "./contextClaims/port.js";
-import { quarantineIntake, reviewDecision, reviewDeps, reviewQueue } from "./review/routes.js";
+import { knowledgeLedger, quarantineIntake, reviewDecision, reviewDeps, reviewQueue } from "./review/routes.js";
 import {
   MAX_BODY_BYTES as REVIEW_MAX_BODY_BYTES,
   REVIEW_RATE_LIMIT,
@@ -99,6 +99,12 @@ export interface AppOptions {
    * default; the server passes `true` only for REVIEW_REAL_INTAKE=on.
    */
   reviewRealIntake?: boolean;
+  /**
+   * Phase 3.6-L (A-1): the knowledge writer. Off by default; the server passes
+   * `true` only for KNOWLEDGE_WRITER=on. When on, an approval of a real
+   * observed bank_holiday appends one KnowledgeUpdate row, atomically.
+   */
+  knowledgeWriter?: boolean;
   /**
    * Phase 3.2 cookie sessions (contract v0.5). Without it the app keeps the
    * v0.4 development bearer check, unchanged, on every protected route.
@@ -319,9 +325,10 @@ export function createApp(options: AppOptions = {}): Express {
   // This module is a THIRD side, like context claims. It reaches the database
   // and nothing else: it imports no routing, mapper, inference-client,
   // observation, memory or knowledge module, so AD-6 B-3's graph gains no path
-  // and there is no function here that could write a fact. A knowledge-layer
-  // write needs an authorization Gate 2 does not give: Gate 2 is APPROVED and
-  // authorizes NO knowledge write (its O-2).
+  // to the feasibility knowledge layer. A-1 (owner-authorized under D-26) lets
+  // an approval append one KnowledgeUpdate row through the review store's own
+  // transaction when KNOWLEDGE_WRITER=on; that Phase-3 ledger never affects
+  // routing feasibility (W-4), and the writer is OFF by default.
   if (options.review !== undefined) {
     const reviewLimit: RequestHandler = oidc
       ? rateLimit({ limit: REVIEW_RATE_LIMIT, windowMs: REVIEW_RATE_WINDOW_MS, securityLog: options.securityLog })
@@ -332,6 +339,7 @@ export function createApp(options: AppOptions = {}): Express {
       store: options.review,
       securityLog: options.securityLog,
       allowRealSource: options.reviewRealIntake === true,
+      knowledgeWriter: options.knowledgeWriter === true,
     });
     // Intake refuses the reviewer role, which is how D-2's reviewer-is-never-
     // the-submitter rule is enforced: structurally, with no waiver path.
@@ -350,6 +358,10 @@ export function createApp(options: AppOptions = {}): Express {
       jsonBody(`${REVIEW_MAX_BODY_BYTES}b`),
       reviewDecision(deps),
     );
+    // A-1: the authorized knowledge-layer read path, reviewer-authenticated,
+    // SELECT only. Mounted whenever the queue is; it returns an empty list
+    // until an approval with the writer on has appended a row.
+    app.get("/api/rt/v1/review/knowledge", authenticated, knowledgeLedger(deps));
   }
 
   // A registered path with an unregistered method: 405 with Allow (§4).

@@ -107,6 +107,17 @@ a second Gate 3 source and ScrapeGraphAI are **excluded** (A-6/A-7).
 
 ## 2.1 Finalized A-1/A-2/A-4 — storage and minimum privileges
 
+> **Status update, 7 December 2026 — IMPLEMENTED (default-off), owner-authorized
+> under D-26.** The `KnowledgeUpdate` table (additive migration
+> `20261207120000_phase36l_knowledge_update`), the `GRANT SELECT, INSERT` in
+> `infra/scripts/db-roles.sql`, the in-transaction writer in
+> `services/backend/src/review/{store,routes}.ts` behind `KNOWLEDGE_WRITER=on`,
+> and the reviewer-authenticated read path `GET /api/rt/v1/review/knowledge` are
+> all implemented. Backend typecheck clean; review + config suites green
+> (66 + 160). The flag is **off by default**; migration apply, privilege and
+> integration are CI/live-verified (no Postgres locally). The design below is
+> what was built.
+
 **A-2 storage — an append-only table, not a file edit, and not the feasibility KB.**
 - The deterministic feasibility base `data/knowledge/regulatory_facts.json` stays a
   **read-only file** that `StaticMemoryProvider` loads; the Phase-3 writer **never**
