@@ -14,6 +14,12 @@
 #   4. optional, explicit: seed the development users (the User rows that creating a transaction needs):
 #        CBDC_ENV_DIR=<that directory> docker compose -f infra/compose.yaml --profile full --profile seed run --rm seed
 #
+# Phase 3.2 (approved under docs/PHASE3_D27_AD10_32_AUTHORIZATION.md) adds cookie sessions, an
+# identity provider and Compose secrets. They live in the OVERLAY infra/compose.oidc.yaml, so this
+# file and the stack it describes stay exactly as Phase 2 approved them:
+#   docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full up --build
+# Without that second -f, nothing below changes and the backend stays on AUTH_MODE=dev.
+#
 # Build paths are relative to this file, so they resolve the same from any directory.
 # No credential is stored here: passwords and DATABASE_URL come from the external env files.
 name: cbdc-router

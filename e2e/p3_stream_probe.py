@@ -29,6 +29,7 @@ import argparse
 import calendar
 import json
 import math
+import socket
 import statistics
 import subprocess
 import sys
@@ -43,6 +44,9 @@ sys.path.insert(0, str(REPO / "infra" / "testing" / "fault_ingestion"))
 sys.path.insert(0, str(REPO / "services" / "ingestion"))
 
 import check_event_contracts as cec  # noqa: E402
+
+sys.path.insert(0, str(REPO / "e2e"))
+import p3_load  # noqa: E402  - exec_node/surface/parse_exposition/counter, so one implementation serves both drivers
 import p3_stack as p3  # noqa: E402
 import scenarios  # noqa: E402
 from sse_probe import Response  # noqa: E402
@@ -55,7 +59,16 @@ P95_BUDGET_MS = 1000                            # AD-1 section 3 (AD-8): display
 RECONNECT_BUDGET_MS = 5000                      # AD-1 section 3 (AD-9): reconnect p95 <= 5 s through Nginx
 SHUTDOWN_GRACE_MS = 10000                       # lifecycle.ts SHUTDOWN_TIMEOUT_MS
 PER_USER, TOTAL = 3, 20                         # AD-1 section 3.5
-PHASES = ("auth", "soak", "quiet", "limits", "faults", "restart", "sigterm")
+PHASES = ("auth", "soak", "quiet", "limits", "storm", "slowclient", "alerts", "faults", "restart", "sigterm")
+DRAIN_TIMEOUT_MS = 10000                       # streamHub.ts DRAIN_TIMEOUT_MS: no drain within this and the stream is destroyed
+# How long a non-reading client is given to fill the buffers between Express, Nginx and
+# itself. It is a FILL TIME, not a timeout, and it is arithmetic: both containers report
+# `net.ipv4.tcp_wmem` max 4194304, so the two hops auto-tune to about 8 MB of send buffer
+# before Express's own write can fail. The fake provider changes a pair every 2 s, so it
+# produces about 3 KB/s and would need some 45 minutes; the real generator on a load mode
+# fills the display path's full 8 frames a second, about 12 KB/s, and needs about 11
+# minutes. Hence --load-mode for this phase, and this budget.
+SLOW_CLIENT_BUDGET_S = 900
 
 
 # --- pure helpers (unit-tested) ---------------------------------------------------------------------------------
@@ -217,6 +230,15 @@ class Ctx:
 
     def fault(self, scenario: str) -> None:
         p3.set_fault(self.state, scenario)
+
+    def normal(self) -> None:
+        """Back to the ordinary case, on a stack that HAS a steerable provider.
+
+        The storm and slow-client phases need volume, not faults, so they also run
+        against the real generator on a load mode, where there is nothing to steer.
+        """
+        if self.state.get("fault"):
+            p3.set_fault(self.state, "normal")
 
     def skew_ms(self) -> float:
         """VM clock minus host clock, from the median of three `Date.now()` samples taken inside the backend container."""
@@ -412,6 +434,427 @@ def phase_limits(ctx: Ctx) -> None:
         held += opened
     for s in ctx.streams:
         s.close()
+
+
+# --- A-4 and A-2: the metrics surface, a storm, a slow client, and the alert rules -------------------------------
+
+def metrics(ctx: Ctx) -> list:
+    """The parsed loopback-only metrics exposition, or [] when OBSERVABILITY is off on this stack."""
+    try:
+        return p3_load.parse_exposition(p3_load.surface(ctx.state, "/metrics"))
+    except Exception:  # noqa: BLE001 - an absent surface is a SKIP for the caller, never a crash
+        return []
+
+
+def counter(samples: list, name: str, **match) -> float:
+    return p3_load.counter(samples, name, **match)
+
+
+class SlowClient:
+    """A client that opens a stream and then never reads it (AD-8 §6.3, AD-9 §3.2).
+
+    The receive buffer is set to its minimum BEFORE connecting, so the window the
+    server sees is a few KiB rather than the host's default few hundred. Without
+    that the display path's own 8 frames a second would take many minutes to fill
+    the buffers between Express and the socket, and the test would measure the
+    host's memory, not the server's backpressure behaviour. The rate is the
+    system's own; only this client's appetite is small, which is what a slow
+    client IS.
+    """
+
+    def __init__(self, ctx: Ctx, who: str, rcvbuf: int = 2048):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+        self.sock.settimeout(10)
+        self.sock.connect((HOST, ctx.port))
+        request = (f"GET {PATH} HTTP/1.1\r\nHost: {HOST}:{ctx.port}\r\nAccept: text/event-stream\r\n"
+                   f"Authorization: Bearer {ctx.tokens[who]}\r\nConnection: close\r\n\r\n")
+        self.sock.sendall(request.encode())
+        # Exactly the response headers, and not one byte of the body: from here on
+        # the socket is never read again.
+        self.head = b""
+        while b"\r\n\r\n" not in self.head:
+            chunk = self.sock.recv(1)
+            if chunk == b"":
+                break
+            self.head += chunk
+        self.status = int(self.head.split(b" ")[1]) if self.head.startswith(b"HTTP/") else 0
+
+    def closed_by_server(self, timeout: float = 120.0) -> bool:
+        """True once this connection has reached EOF, draining the backlog first.
+
+        A destroyed connection does NOT show up as an immediate EOF here: the
+        point of the test is that megabytes are sitting in the buffers between
+        Express, Nginx and this socket, and EOF is the last thing behind them. So
+        the backlog is drained as fast as it comes and EOF is what is waited for.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self.sock.settimeout(1.0)
+            try:
+                if self.sock.recv(1 << 20) == b"":
+                    return True
+            except socket.timeout:
+                continue
+            except OSError:
+                return True
+        return False
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def phase_storm(ctx: Ctx) -> None:
+    """A-4 / N-7: §6.3's limits under a CONCURRENT storm, with no eviction and no leak."""
+    ctx.normal()
+    time.sleep(2)
+    before = metrics(ctx)
+    if not before:
+        ctx.skip("storm: the metrics surface", "this stack was started without OBSERVABILITY=on")
+    base_connections = counter(before, "stream_connections")
+    base_rejections = counter(before, "stream_rejections_total", code="STREAM_LIMIT")
+
+    # Three incumbents, open and streaming before the storm starts.
+    incumbents = [ctx.open("analyst", "storm-incumbent") for _ in range(PER_USER)]
+    for i, st in enumerate(incumbents):
+        ctx.check(st.status == 200, f"storm: incumbent stream {i + 1} opens before the storm", f"status {st.status}")
+    for st in incumbents:
+        st.wait_frames(lambda f: f["event"] == "snapshot", 10)
+    marks = [len(st.snapshot_frames()) for st in incumbents]
+
+    users = sorted(k for k in ctx.tokens if k.startswith("load")) + ["viewer"]
+    if len(users) < 8:
+        ctx.skip("storm: the concurrent storm", f"needs 7 load users (this stack has {len(users) - 1}); start it with --load-users 7")
+        for st in incumbents:
+            st.close()
+        return
+
+    # 40 attempts at once, well past the 20-stream ceiling: every one is a real
+    # authenticated request through Nginx, started from its own thread.
+    results, lock = [], threading.Lock()
+
+    def attempt(who: str, n: int) -> None:
+        try:
+            st = Stream(ctx, who, f"storm-{who}-{n}")
+            with lock:
+                results.append(st)
+        except Exception as e:  # noqa: BLE001 - a refused connection is a result, not a crash
+            with lock:
+                results.append(e)
+
+    threads = [threading.Thread(target=attempt, args=(users[i % len(users)], i), daemon=True) for i in range(40)]
+    t0 = time.time()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    ctx.info(f"40 concurrent stream attempts settled in {(time.time() - t0) * 1000:.0f} ms")
+
+    accepted = [r for r in results if isinstance(r, Stream) and r.status == 200]
+    refused = [r for r in results if isinstance(r, Stream) and r.status != 200]
+    errored = [r for r in results if not isinstance(r, Stream)]
+    ctx.check(not errored, "storm: every attempt got an HTTP answer", "; ".join(f"{type(e).__name__}: {e}" for e in errored[:3]))
+    ctx.check(len(accepted) + len(incumbents) <= TOTAL,
+              f"storm: the {TOTAL}-stream ceiling held under 40 concurrent attempts",
+              f"{len(accepted)} accepted plus {len(incumbents)} incumbents")
+    codes = {r.status for r in refused}
+    ctx.check(bool(refused) and codes == {429},
+              "storm: every refusal is a 429, never a 5xx or a dropped connection", f"statuses {sorted(codes)}")
+    # A storm crosses TWO limiters, and they answer differently. The application's
+    # §6.3 stream limit sends its JSON envelope with `Retry-After: 5`; Nginx's own
+    # `limit_req zone=cbdc_api burst=40 nodelay` (nginx.conf.template, with
+    # limit_req_status 429) refuses anything past the burst AT THE EDGE, before the
+    # backend sees it, and sends no Retry-After. 40 concurrent attempts plus the
+    # incumbents exceed that burst, so some refusals are the proxy's. Both are
+    # correct; conflating them hid which limiter had answered.
+    app_refused = [r for r in refused if r.headers.get("retry-after") == "5"]
+    edge_refused = [r for r in refused if r.headers.get("retry-after") != "5"]
+    ctx.info(f"storm: {len(app_refused)} refusal(s) from the application's stream limit, "
+             f"{len(edge_refused)} from Nginx's own rate limiter at the edge")
+    ctx.check(bool(app_refused),
+              "storm: the application's own stream limit refused with Retry-After: 5",
+              f"{len(app_refused)} of {len(refused)} refusals")
+    ctx.check(all(r.status == 429 for r in edge_refused),
+              "storm: the edge limiter also refuses with 429, never a 5xx (it sends no Retry-After, by its own design)",
+              f"{len(edge_refused)} edge refusal(s)")
+
+    # N-7's first half: NO EVICTION. The incumbents are the streams that were
+    # already there, and a storm must not cost them their slot or their sequence.
+    for i, st in enumerate(incumbents):
+        ctx.check(st.is_open(), f"storm: incumbent {i + 1} was not evicted by the storm",
+                  "closed" if not st.is_open() else "open")
+    for i, (st, mark) in enumerate(zip(incumbents, marks)):
+        got = st.wait_frames(lambda f, m=mark: True, 1) is not None
+        ctx.check(len(st.snapshot_frames()) >= mark and got,
+                  f"storm: incumbent {i + 1} still holds its frames", f"{len(st.snapshot_frames())} frames (was {mark})")
+    fresh = [st.wait_frames(lambda f, m=mark: f["event"] in ("update", "heartbeat"), 20) for st, mark in zip(incumbents, marks)]
+    ctx.check(all(f is not None for f in fresh), "storm: every incumbent is still receiving frames after the storm",
+              f"{sum(1 for f in fresh if f is not None)} of {len(incumbents)}")
+
+    during = metrics(ctx)
+    if during:
+        ctx.check(counter(during, "stream_rejections_total", code="STREAM_LIMIT") > base_rejections,
+                  "storm: the refusals are counted as stream_rejections_total{code=STREAM_LIMIT}",
+                  f"{counter(during, 'stream_rejections_total', code='STREAM_LIMIT') - base_rejections:.0f} new")
+        ctx.check(counter(during, "stream_connections") <= TOTAL,
+                  "storm: stream_connections never exceeded the ceiling", f"{counter(during, 'stream_connections'):.0f}")
+
+    # N-7's second half: NO LEAK. Every slot comes back.
+    for st in accepted + incumbents + refused:
+        st.close()
+    settled, t0 = None, time.time()
+    while time.time() - t0 < 30:
+        now = metrics(ctx)
+        if not now:
+            break
+        if counter(now, "stream_connections") <= base_connections:
+            settled = time.time() - t0
+            break
+        time.sleep(1)
+    if during:
+        ctx.check(settled is not None, "storm: every slot is released after the storm (no leak)",
+                  f"{settled:.1f} s" if settled is not None else f"stream_connections still {counter(metrics(ctx), 'stream_connections'):.0f} after 30 s")
+        s, err = try_open(ctx, "analyst", "storm-after")
+        ctx.check(err is None, "storm: a new stream opens again afterwards", f"status {s.status}")
+        s.close()
+
+
+def phase_slowclient(ctx: Ctx) -> None:
+    """A-4 / N-7: a client that does not drain loses its own stream, and only its own."""
+    ctx.normal()
+    time.sleep(2)
+    before = metrics(ctx)
+    if not before:
+        ctx.skip("slowclient: the whole phase", "it needs the metrics surface; start the stack with OBSERVABILITY=on")
+        return
+    base_destroyed = counter(before, "stream_destroyed_no_drain_total")
+    base_backpressure = counter(before, "stream_backpressure_events_total")
+    base_connections = counter(before, "stream_connections")
+
+    # A healthy neighbour, to prove the slow client's fate is its own.
+    neighbour = ctx.open("analyst", "slow-neighbour")
+    ctx.check(neighbour.status == 200, "slowclient: the neighbour stream opens", f"status {neighbour.status}")
+    neighbour.wait_frames(lambda f: f["event"] == "snapshot", 10)
+
+    before_raw = {"atMs": int(time.time() * 1000), "text": p3_load.surface(ctx.state, "/metrics")}
+    slow = SlowClient(ctx, "viewer")
+    ctx.check(slow.status == 200, "slowclient: the slow client's stream opens", f"status {slow.status}")
+    # It must be destroyed, and after -- never before -- the drain timeout.
+    t0 = time.time()
+    destroyed_at = None
+    # The display path writes about 8 frames a second (Express polls at 500 ms and
+    # /v1/latest carries at most one event per pair), so roughly 12 KB/s. Linux
+    # auto-tunes the send buffers between Express, Nginx and the socket into the
+    # megabytes, so filling them at that rate takes minutes: a 180 s window
+    # measured nothing and reported it. This is the fill time, not a timeout.
+    while time.time() - t0 < SLOW_CLIENT_BUDGET_S:
+        now = metrics(ctx)
+        if counter(now, "stream_destroyed_no_drain_total") > base_destroyed:
+            destroyed_at = time.time() - t0
+            break
+        time.sleep(1)
+    backpressure = counter(metrics(ctx), "stream_backpressure_events_total") - base_backpressure
+    if destroyed_at is None:
+        ctx.check(False, "slowclient: a client that never drains is destroyed",
+                  f"stream_destroyed_no_drain_total still {base_destroyed:.0f} after {SLOW_CLIENT_BUDGET_S} s "
+                  f"({backpressure:.0f} backpressure events); the display path's own data rate may be too low to fill the buffers")
+    else:
+        ctx.check(True, "slowclient: a client that never drains is destroyed (AD-9 §3.2)", f"after {destroyed_at:.1f} s")
+        ctx.check(backpressure > 0, "slowclient: the write that could not complete is counted as backpressure",
+                  f"{backpressure:.0f} events")
+        ctx.check(destroyed_at * 1000 >= DRAIN_TIMEOUT_MS * 0.9,
+                  f"slowclient: it was not destroyed before the {DRAIN_TIMEOUT_MS} ms drain timeout", f"{destroyed_at * 1000:.0f} ms")
+        ctx.check(slow.closed_by_server(), "slowclient: the server closed the slow client's connection",
+                  "EOF not reached within 120 s of draining the backlog")
+        # A-2 / N-9 for C-2, which only a real no-drain destruction can drive: the two
+        # snapshots span the rise, which is what the rule's `rising` predicate reads.
+        fired = evaluate_alerts(ctx, [before_raw, {"atMs": int(time.time() * 1000), "text": p3_load.surface(ctx.state, "/metrics")}])
+        ctx.check("C-2" in fired["fires"], "slowclient: alert C-2 backpressure FIRES on the destruction (A-2, N-9)",
+                  f"fired {fired['fires']}")
+        for rid in NEVER_ALERTS:
+            ctx.check(rid not in fired["fires"], f"slowclient: {rid} did not fire while a stream was destroyed")
+
+    # Only its own: the neighbour kept streaming throughout.
+    ctx.check(neighbour.is_open(), "slowclient: the healthy neighbour was not affected",
+              "closed" if not neighbour.is_open() else "open")
+    ctx.check(neighbour.wait_frames(lambda f: f["event"] in ("update", "heartbeat"), 20) is not None,
+              "slowclient: the healthy neighbour is still receiving frames")
+    slow.close()
+    neighbour.close()
+    settled, t0 = None, time.time()
+    while time.time() - t0 < 30:
+        if counter(metrics(ctx), "stream_connections") <= base_connections:
+            settled = time.time() - t0
+            break
+        time.sleep(1)
+    ctx.check(settled is not None, "slowclient: the destroyed stream's slot was released (no leak)",
+              f"{settled:.1f} s" if settled is not None else "stream_connections did not return to its baseline")
+
+
+def evaluate_alerts(ctx: Ctx, snapshots: list) -> dict:
+    """AD-8 §7.3's own rule set, run INSIDE the backend container over live snapshots.
+
+    The rules are not reimplemented here: `dist/metrics/alerts.js` is the module the
+    product ships, so this measures the shipped rules, not a copy of them. The
+    snapshots are COPIED IN as a file rather than passed as an argument: a few
+    expositions are tens of kilobytes and Windows refuses the command line
+    (WinError 206), which is a harness defect, not a finding.
+    """
+    local = Path(ctx.state["work"]) / "alert-snapshots.json"
+    local.write_text(json.dumps(snapshots), encoding="utf-8")
+    out = ctx.compose("cp", str(local), "backend:/tmp/alert-snapshots.json", timeout=120)
+    if out.returncode != 0:
+        raise RuntimeError(f"could not copy the snapshots into the backend container: {out.stdout.strip()[:200]}")
+    script = (
+        "const fs=require('node:fs');"
+        "const s=JSON.parse(fs.readFileSync('/tmp/alert-snapshots.json','utf8'));"
+        "import('/app/dist/metrics/alerts.js').then(m=>{"
+        "const snaps=s.map(x=>({atMs:x.atMs,samples:m.parseExposition(x.text)}));"
+        "const out={fires:m.evaluate(snaps).map(f=>f.id),holds:{},rules:m.RULES.map(r=>r.id)};"
+        "const last=snaps[snaps.length-1],prev=snaps[snaps.length-2];"
+        "for(const r of m.RULES) out.holds[r.id]=r.holds(last,prev);"
+        "process.stdout.write(JSON.stringify(out));"
+        "},e=>{console.error(String(e));process.exit(3)});"
+    )
+    return json.loads(p3_load.exec_node(ctx.state, script, timeout=120))
+
+
+def sample_metrics(ctx: Ctx, seconds: int, every: float = 5.0) -> list:
+    """Raw expositions with their wall-clock times, for the alert windows."""
+    out, t0 = [], time.time()
+    while True:
+        out.append({"atMs": int(time.time() * 1000), "text": p3_load.surface(ctx.state, "/metrics")})
+        if time.time() - t0 >= seconds:
+            return out
+        time.sleep(every)
+
+
+# Rules whose metric cannot move in 3.7-S, with the reason (progress §1.2). They must
+# never fire, and that is an assertion, not an absence of evidence.
+UNREACHABLE_ALERTS = {
+    "S-2": "observation_source_status{status=down} needs the adapter path, which is off",
+    "S-3": "observation_adapter_faults_total needs the adapter path",
+    "B-1": "observation_adapter_faults_total{class=boundary} needs the adapter path",
+    "Q-2": "an event-id conflict: the fake provider has no conflict scenario, so the condition cannot be driven here",
+    "Q-1": "a quarantine RATE: `quarantined` needs an envelope whose own validation.status is quarantined, and no fx "
+           "scenario emits one -- a wrong hash is counted `rejected`, which Q-1 deliberately does not count",
+}
+# Defect counters: a firing here is a bug, in every phase of every run (N-13, N-14).
+NEVER_ALERTS = ("G-1", "G-2")
+
+
+def phase_alerts(ctx: Ctx) -> None:
+    """A-2 / N-9: the §7.3 rules against a LIVE stack, on their conditions and on the excluded states.
+
+    Every fault is one of the fake provider's named scenarios, so the condition is
+    driven by the system's own behaviour rather than by a hand-written metric.
+    Where a rule's window is longer than any test may run -- Q-1's 15 minutes,
+    F-1's 24 hours, L-1's and L-2's 5 minutes -- the CONDITION is asserted on live
+    snapshots and the window semantics stay where they are already covered, in
+    `metricsAlerts.test.ts`. That distinction is stated in each check's own name.
+    """
+    if not metrics(ctx):
+        ctx.skip("alerts: the whole phase", "it needs the metrics surface; start the stack with OBSERVABILITY=on")
+        return
+    ctx.fault("normal")
+    time.sleep(5)
+    stream = ctx.open("analyst", "alerts")
+    stream.wait_frames(lambda f: f["event"] == "update", 15)
+    seen_firing = []
+
+    def phase(label: str, seconds: int) -> dict:
+        got = evaluate_alerts(ctx, sample_metrics(ctx, seconds))
+        seen_firing.append((label, got))
+        ctx.info(f"alerts [{label}]: firing {got['fires'] or 'none'}; "
+                 f"holding {[k for k, v in got['holds'].items() if v] or 'none'}")
+        return got
+
+    # 1. Healthy: the excluded state. Nothing may fire on a working stack.
+    healthy = phase("healthy", 20)
+    ctx.check(not healthy["fires"], "alerts: nothing fires on a healthy stack (the excluded state)", f"fired {healthy['fires']}")
+    ctx.check(len(healthy["rules"]) == 13, "alerts: all thirteen §7.3 rules were evaluated", f"{len(healthy['rules'])} rules")
+
+    # 2. S-1 on a real source outage, over the rule's OWN 60 s window, and F-1's condition with it.
+    ctx.fault("http:503")
+    outage = phase("outage", 75)
+    ctx.check("S-1" in outage["fires"], "alerts: S-1 source outage FIRES on a real outage, over its own 60 s window",
+              f"fired {outage['fires']}")
+    ctx.check(outage["holds"].get("F-1") is True,
+              "alerts: F-1's freshness condition holds while no value is fresh (its 24 h window is not coverable by a test)",
+              f"holds {outage['holds'].get('F-1')}")
+
+    # 3. Recovery clears it: an alert that never clears is as useless as one that never fires.
+    ctx.fault("normal")
+    time.sleep(12)
+    recovered = phase("recovered", 20)
+    ctx.check(recovered["holds"].get("S-1") is not True, "alerts: S-1's condition clears when the source recovers",
+              f"holds {recovered['holds'].get('S-1')}")
+    ctx.check(not recovered["fires"], "alerts: nothing is left firing after recovery", f"fired {recovered['fires']}")
+
+    # 4. L-1 and L-2 on events that really are old: `stale` serves events aged 10 s, so
+    #    delivery latency (T1 to the wire) is about 10 s against the 1 s and 5 s thresholds.
+    #    The histogram is cumulative over the process's life, so L-1 -- a p95 -- only moves
+    #    once more than 5% of ALL samples are slow. That is a property of the rule, not of
+    #    the injection, so the window is long enough to cross it and the ratio is reported.
+    before_slow = counter(metrics(ctx), "observation_delivery_latency_ms_count")
+    ctx.fault("stale")
+    slow = phase("stale", 150)
+    after = metrics(ctx)
+    total = counter(after, "observation_delivery_latency_ms_count")
+    ctx.info(f"alerts: {total - before_slow:.0f} slow samples of {total:.0f} in the lifetime histogram "
+             f"({(total - before_slow) / total * 100 if total else 0:.1f}%; L-1's p95 needs more than 5%)")
+    ctx.check(slow["holds"].get("L-1") is True,
+              "alerts: L-1's delivery-latency condition holds on 10 s-old events (its 5 min window is not coverable by a test)",
+              f"holds {slow['holds'].get('L-1')}")
+    ctx.check(slow["holds"].get("L-2") is True,
+              "alerts: L-2's severe-latency condition holds on 10 s-old events (its 5 min window is not coverable by a test)",
+              f"holds {slow['holds'].get('L-2')}")
+    ctx.fault("normal")
+    time.sleep(12)
+
+    # 5. The refusal path really does count, even though Q-1's own label cannot be driven
+    #    here: a wrong hash is `rejected`, and Q-1 counts `quarantined` only (see
+    #    UNREACHABLE_ALERTS). Asserting the counter that DOES move keeps the gap honest.
+    before_rejected = counter(metrics(ctx), "observation_events_total", outcome="rejected")
+    ctx.fault("malformed_hash")
+    time.sleep(20)
+    rejected = counter(metrics(ctx), "observation_events_total", outcome="rejected") - before_rejected
+    quarantined = counter(metrics(ctx), "observation_events_total", outcome="quarantined")
+    ctx.check(rejected > 0, "alerts: a wrong-hash event is counted as observation_events_total{outcome=rejected}",
+              f"{rejected:.0f} new")
+    ctx.check(quarantined == 0,
+              "alerts: and it is NOT counted as quarantined, which is why Q-1's own condition cannot be driven here",
+              f"{quarantined:.0f} quarantined")
+    ctx.fault("normal")
+    time.sleep(5)
+
+    # 6. C-1 on a real refusal: one stream past a user's own limit of three.
+    held = [ctx.open("analyst", "alerts-cap") for _ in range(PER_USER)]
+    before_raw = [{"atMs": int(time.time() * 1000), "text": p3_load.surface(ctx.state, "/metrics")}]
+    extra, err = try_open(ctx, "analyst", "alerts-cap-extra")
+    ctx.check(err is not None and err[0] == 429, "alerts: the 4th stream of one user is refused, as C-1 expects", f"status {extra.status}")
+    time.sleep(2)
+    capacity = evaluate_alerts(ctx, before_raw + [{"atMs": int(time.time() * 1000), "text": p3_load.surface(ctx.state, "/metrics")}])
+    seen_firing.append(("capacity", capacity))
+    ctx.check("C-1" in capacity["fires"], "alerts: C-1 stream capacity FIRES when a STREAM_LIMIT refusal is counted",
+              f"fired {capacity['fires']}")
+    for st in held:
+        st.close()
+
+    # 7. The defect counters never fired, in any phase, and neither did a rule whose
+    #    metric cannot move in this milestone.
+    for rid in NEVER_ALERTS:
+        bad_phases = [label for label, got in seen_firing if rid in got["fires"] or got["holds"].get(rid) is True]
+        ctx.check(not bad_phases, f"alerts: {rid} never fired in any phase (it is a defect counter: N-13, N-14)",
+                  f"fired in {bad_phases}")
+    unreachable_fired = [(label, rid) for label, got in seen_firing for rid in UNREACHABLE_ALERTS if rid in got["fires"]]
+    ctx.check(not unreachable_fired, "alerts: no alert fired whose metric cannot move in 3.7-S",
+              f"fired {unreachable_fired}" if unreachable_fired
+              else ", ".join(f"{k} ({v})" for k, v in UNREACHABLE_ALERTS.items()))
+    stream.close()
 
 
 def wait_status(st: Stream, want: str, timeout: float, since: float):
@@ -630,7 +1073,8 @@ def frame_problems_by_connection(ctx: Ctx, frames) -> list:
 
 def run_phases(ctx: Ctx, only, soak: int, quiet: int) -> int:
     runners = {"auth": lambda: phase_auth(ctx), "soak": lambda: phase_soak(ctx, soak), "quiet": lambda: phase_quiet(ctx, quiet),
-               "limits": lambda: phase_limits(ctx), "faults": lambda: phase_faults(ctx), "restart": lambda: phase_restart(ctx),
+               "limits": lambda: phase_limits(ctx), "storm": lambda: phase_storm(ctx), "slowclient": lambda: phase_slowclient(ctx),
+               "alerts": lambda: phase_alerts(ctx), "faults": lambda: phase_faults(ctx), "restart": lambda: phase_restart(ctx),
                "sigterm": lambda: phase_sigterm(ctx)}
     for name in PHASES:
         if name in only:
@@ -660,13 +1104,33 @@ def main(argv=None) -> int:
     ap.add_argument("--soak-seconds", type=int, default=300)
     ap.add_argument("--quiet-seconds", type=int, default=75)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--load-mode", choices=("off", "sustained", "peak_a"), default="off",
+                    help="build the stack with the REAL generator at a Phase 3.7-S load mode instead of the fake "
+                         "provider. Only the storm and slow-client phases may be run on it: they need the display "
+                         "path's own byte rate, not fault injection")
     args = ap.parse_args(argv)
     only = [x for x in args.only.split(",") if x]
+    if args.load_mode != "off" and set(only) - {"storm", "slowclient"}:
+        print("--load-mode builds a stack with no fake provider: --only takes storm and/or slowclient there", file=sys.stderr)
+        return 2
     if bool(args.project) == bool(args.up) or any(x not in PHASES for x in only) or args.soak_seconds < 5 or args.quiet_seconds < 5:
         print("choose exactly one of --project/--up; --only takes a subset of " + ",".join(PHASES), file=sys.stderr)
         return 2
     try:
-        state = p3.up(args.root, None, True, 7) if args.up else p3.load_state(args.root, args.project)
+        # OBSERVABILITY=on: the storm, slow-client and alert phases read the loopback-only
+        # metrics surface. It is a pass-through that changes no approved default (S1), and the
+        # earlier phases do not look at it.
+        if not args.up:
+            state = p3.load_state(args.root, args.project)
+        elif args.load_mode != "off":
+            # The real D-24 generator at an authorized synthetic rate (Q-2), with the
+            # handoff carrying it, so the display path writes at its own full rate.
+            state = p3.up(args.root, None, False, 7, True, None,
+                          {"OBSERVABILITY": "on", "CBDC_INGESTION_LOAD_MODE": args.load_mode,
+                           "CBDC_INGESTION_SPOOL_DIR": "/var/lib/cbdc-ingestion/spool",
+                           "OBSERVATIONS_HANDOFF": "on"})
+        else:
+            state = p3.up(args.root, None, True, 7, True, None, {"OBSERVABILITY": "on"})
     except p3.HarnessError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

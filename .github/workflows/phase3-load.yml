@@ -1,0 +1,237 @@
+name: phase3-load
+
+# Phase 3.7-S slices S2 and S4: the synthetic load and soak run, the T1-to-T6 render measurement
+# under load, (AD-8 §6.2, §9 N-1, N-2, N-3,
+# N-13; official exit criterion 9) and AD-8 §8.3's recovery drills R-1 to R-7 (N-10).
+#
+# Owner decisions of 4 December 2026:
+#   Q-2  the synthetic 20 events/s sustained and 100 events/s burst load modes are authorized for
+#        Phase 3.7-S only. `peak_b` (200/s) is NOT authorized and the ingestion process refuses it
+#        by name.
+#   Q-5  the backup and restore drill R-5 uses a PostgreSQL-consistent dump and restore, not a
+#        live volume copy, run as the superuser the database container already has. It creates no
+#        role and changes no privilege: AD-11 Part A is untouched.
+#   Q-8  this is its OWN, MANUALLY TRIGGERED workflow, not part of `tests`, so a 300-second soak
+#        and a database-destroying drill can never slow or break the ordinary suite — and it is
+#        REQUIRED BEFORE A 3.7-S EXIT.
+#
+# `workflow_dispatch` only, with NO inputs: the windows are the ones AD-8 names — a 300 s
+# sustained soak (N-1's minimum) and a 10 s burst (§6.2's "for up to 10 s") — so a run cannot
+# quietly produce a figure for some other envelope. A different window is a local run of
+# e2e/p3_load.py, which takes the arguments. There is no push or pull_request trigger
+# deliberately: a soak on every push would cost ten minutes a commit and still not be the
+# recorded evidence, which has to name its window, rate, host and commit (AD-8 §9's reporting
+# rules). E-11 — the other workflows' push restrictions — is untouched by this file.
+#
+# Disposable and loopback only, like every other Phase 3 harness: the drivers build each stack
+# under a fresh project name with generated secrets outside the checkout, publish only the web
+# port on 127.0.0.1, and remove the stack and its volumes afterwards. Nothing is pushed,
+# deployed, cached or published, no gate is touched, and no GitHub secret is used.
+#
+# Every figure is from a SINGLE HOST WITH NO COMPETING LOAD and is not a production number, and
+# every input is synthetic: "streaming pipeline exercised with synthetic events only; no live
+# source integrated" (scope §6, D-17, N-12).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase3-load
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tool versions
+        run: |
+          docker version --format 'docker engine {{.Server.Version}}'
+          docker compose version
+          python3 --version
+
+      # The load modes themselves, before any stack is built: the rate arithmetic, the refusal of
+      # the unauthorized peak_b mode, and that a load mode is never a default.
+      - name: Load-mode unit tests (ingestion)
+        run: |
+          set -euo pipefail
+          cd services/ingestion
+          python3 -m pip install --quiet --upgrade pip
+          python3 -m pip install --quiet pytest
+          python3 -m pytest tests/test_load_mode.py -q --junitxml="$RUNNER_TEMP/load-mode.xml"
+
+      - name: No mandatory load-mode test was skipped
+        run: python3 infra/scripts/assert_junit_no_skips.py "$RUNNER_TEMP/load-mode.xml"
+
+      # The default stack must still be the D-24 default: both new variables are pass-throughs
+      # and both are empty unless a harness sets them.
+      - name: The load mode and the metrics surface are off by default
+        run: |
+          set -euo pipefail
+          cd infra/scripts
+          CBDC_REQUIRE_DOCKER=1 python3 -m pytest tests/test_compose_observations.py -q
+
+      - name: Sustained soak, 20 events/s over 300 s (N-1, N-2, N-13)
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_load.py --mode sustained --seconds 300 --streams 3 \
+            --root "$RUNNER_TEMP/cbdc-load" \
+            --out "$RUNNER_TEMP/cbdc-load/report-sustained.json"
+
+      # It may fail here and still be worth running: the first local run reached 77 of AD-8's 100
+      # events/s, which is a producer capacity finding (docs/PHASE3_37S_PROGRESS.md §2.2a). The
+      # step is not allowed to be skipped or ignored, so the finding stays visible.
+      - name: Burst, 100 events/s for 10 s (N-3)
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_load.py --mode peak_a --seconds 10 --streams 3 \
+            --root "$RUNNER_TEMP/cbdc-load" \
+            --out "$RUNNER_TEMP/cbdc-load/report-peak-a.json"
+
+      - name: Reports
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP/cbdc-load"/report-*.json; do
+            [ -f "$f" ] || continue
+            echo "::group::$(basename "$f")"
+            cat "$f"
+            echo "::endgroup::"
+          done
+
+      - name: Upload the reports as evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-load-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cbdc-load/report-*.json
+          if-no-files-found: warn
+
+      - name: Tear down any stack left behind
+        if: always()
+        run: |
+          projects="$(docker compose ls --all --format json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(e["Name"] for e in json.load(sys.stdin) if e["Name"].startswith("cbdc-p3s-")))' || true)"
+          for p in $projects; do
+            docker compose -p "$p" down --volumes --remove-orphans || true
+          done
+          rm -rf "$RUNNER_TEMP/cbdc-load" || true
+
+  # AD-8 §3.1's T1-to-T6 figure, measured UNDER the authorized load modes rather than at the
+  # D-24 2 events/s. 3.5-S measured T1 to T6 on an idle stack; a render budget that only holds
+  # when nothing is happening is not evidence for criterion 9, so the same browser probe is run
+  # against a sustained stack and against a burst stack. The 500-sample minimum is a SUSTAINED
+  # criterion and the spec records which minimum it asserted (`min_samples_asserted`).
+  t6-under-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tool versions
+        run: |
+          docker version --format 'docker engine {{.Server.Version}}'
+          docker compose version
+          python3 --version
+          node --version
+
+      - name: Install the Playwright browser
+        run: |
+          set -euo pipefail
+          cd e2e
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: T1-to-T6 under the sustained load mode, 300 s
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_t6_latency.py --only soak --load-mode sustained --soak-seconds 300             --root "$RUNNER_TEMP/cbdc-t6-sustained"
+
+      - name: T1-to-T6 under the 100 events/s burst, 10 s
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_t6_latency.py --only soak --load-mode peak_a --soak-seconds 10             --root "$RUNNER_TEMP/cbdc-t6-burst"
+
+      - name: Upload the T6 reports as evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-t6-under-load-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cbdc-t6-*/t6-reports/*.json
+          if-no-files-found: warn
+
+      - name: Tear down any stack left behind
+        if: always()
+        run: |
+          projects="$(docker compose ls --all --format json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(e["Name"] for e in json.load(sys.stdin) if e["Name"].startswith("cbdc-p3s-")))' || true)"
+          for p in $projects; do
+            docker compose -p "$p" down --volumes --remove-orphans || true
+          done
+          rm -rf "$RUNNER_TEMP"/cbdc-t6-* || true
+
+  # AD-8 §8.3's recovery drills. No drill had ever been run in this project before 4 December
+  # 2026; they are here rather than in `tests` for the same reason as the soak, and because R-5
+  # destroys and restores a database.
+  drills:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tool versions
+        run: |
+          docker version --format 'docker engine {{.Server.Version}}'
+          docker compose version
+          python3 --version
+
+      - name: Harness self-checks (no stack)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --upgrade pip
+          python3 -m pip install --quiet -r infra/scripts/requirements.txt
+          cd infra/scripts
+          python3 -m pytest tests/test_db_backup.py tests/test_p3_drills.py tests/test_p3_stack.py -q
+
+      - name: Run the drills, R-1 to R-6 with R-7 after each
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          python3 e2e/p3_drills.py \
+            --root "$RUNNER_TEMP/cbdc-drills" \
+            --out "$RUNNER_TEMP/cbdc-drills/report-drills.json"
+
+      - name: Drill report
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/cbdc-drills/report-drills.json"
+          if [ -f "$f" ]; then cat "$f"; else echo "no drill report was written"; fi
+
+      - name: Upload the drill report as evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-drill-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cbdc-drills/report-drills.json
+          if-no-files-found: warn
+
+      - name: Tear down any stack left behind
+        if: always()
+        run: |
+          projects="$(docker compose ls --all --format json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(e["Name"] for e in json.load(sys.stdin) if e["Name"].startswith("cbdc-p3s-")))' || true)"
+          for p in $projects; do
+            docker compose -p "$p" down --volumes --remove-orphans || true
+          done
+          rm -rf "$RUNNER_TEMP/cbdc-drills" || true

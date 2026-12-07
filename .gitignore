@@ -49,3 +49,6 @@ data/raw/.cache/
 # Local AI and code-analysis tool files
 .claude/
 graphify-out/
+
+# Scratch mount for infra/ecb_fetch/ledger_docker_check.py
+.ledger-check/

@@ -48,11 +48,11 @@
       "maxLength": 200
     },
     "event_types": {
-      "description": "The AD-4 types this source may emit. A source emitting an unlisted type is rejected.",
+      "description": "The AD-4 types this source may emit. A source emitting an unlisted type is rejected. Phase 3.6-L-partial S1 adds 'bank_holiday' for the Gate 3-approved govuk.bank_holidays record; the envelope contract event-envelope.v1.schema.json is UNCHANGED and still fx_rate-only, so declaring the type on a record admits no envelope.",
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": {"type": "string", "enum": ["fx_rate"]}
+      "items": {"type": "string", "enum": ["fx_rate", "bank_holiday"]}
     },
     "subjects": {
       "description": "The AD-5 §6.3 subject allowlist, or the string 'open'. A subject is an ordered tuple of components; for fx_rate it is [base, quote, rate_type].",
@@ -178,9 +178,9 @@
       "maxLength": 200
     },
     "timestamp_basis": {
-      "description": "Must equal what the adapter emits (AD-4 §5); checked against describe() at startup.",
+      "description": "Must equal what the adapter emits (AD-4 §5); checked against describe() at startup. `retrieved` means the timestamp is the instant of our own successful fetch because the provider publishes none; it is permitted for the single source_id govuk.bank_holidays (F-2A-1 option (i), 6 December 2026), which registry.py enforces against a literal. The event-envelope schema is deliberately NOT widened for it.",
       "type": "string",
-      "enum": ["observed", "published", "none"]
+      "enum": ["observed", "published", "none", "retrieved"]
     },
     "retention_policy_ref": {
       "description": "The storage and retention terms permitted for this source (AD-11; a Gate 3 input).",

@@ -1,0 +1,16 @@
+{
+  "measured": "browser displayed-context capture against a cbdc_app-backed server (3.5-S2 §9.3 reqs 6, 8; 409 for req 7)",
+  "accepted_status": 204,
+  "claims_sent": 1,
+  "claim_statuses": [
+    204
+  ],
+  "duplicate_status": 409,
+  "items_in_first_claim": 4,
+  "routing_identical_with_claim_failing": true,
+  "first_record_id": "4803ca92-aa53-4d01-8de5-418033c4468e",
+  "second_record_id": "02cae694-d3a4-4774-ae3e-f946565e7b32",
+  "posted_paths": [
+    "/api/rt/v1/context-claims"
+  ]
+}

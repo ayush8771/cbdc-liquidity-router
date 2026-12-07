@@ -1,0 +1,21 @@
+{
+  "description": "Signing out: the session is revoked and the cookie cleared. The request carries the CSRF header, without which it is refused with 403 (D-27 test G-2).",
+  "source": "illustrative",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/auth/logout",
+    "headers": {
+      "X-Request-Id": "fixture-204_logout",
+      "X-Requested-With": "XMLHttpRequest",
+      "Origin": "http://localhost:8080",
+      "Cookie": "cbdc_session=fixture-session-id-000000000000000000000"
+    }
+  },
+  "response": {
+    "status": 204,
+    "headers": {
+      "X-Request-Id": "fixture-204_logout",
+      "Set-Cookie": "cbdc_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+    }
+  }
+}

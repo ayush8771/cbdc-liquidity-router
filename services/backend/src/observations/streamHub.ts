@@ -3,17 +3,20 @@ import {
   DRAIN_TIMEOUT_MS,
   HEARTBEAT_INTERVAL_MS,
   MAX_MESSAGE_BYTES,
+  MAX_PENDING_ROUTE_STATUS,
   MAX_STREAMS_PER_USER,
   MAX_STREAMS_TOTAL,
   PAIR_KEYS,
   PROFILE,
   PROTOCOL_VERSION,
+  PROTOCOL_VERSION_MINOR,
   SHUTDOWN_DESTROY_AFTER_MS,
   SOURCE_ID,
   type SourceProfile,
   type SourceStatus,
 } from "./constants.js";
-import type { FxEnvelope } from "./envelope.js";
+import { timestampMs, type FxEnvelope } from "./envelope.js";
+import { NO_INSTRUMENTS, type ObservationInstruments } from "../metrics/port.js";
 import { assertServableProfile, evaluateAll, evaluateValue, formatServerTime } from "./freshness.js";
 import { systemClock, type Clock } from "./poller.js";
 
@@ -43,6 +46,15 @@ export interface StreamSink {
 
 export interface Slot {
   readonly userId: string;
+  /**
+   * The session this stream belongs to, under AUTH_MODE=oidc: the SHA-256 of
+   * its id. undefined under AUTH_MODE=dev, where there is no session and a
+   * stream is therefore never revoked.
+   *
+   * Revocation is keyed on THIS, not on the user (D-27 correction C1), so
+   * ending one session leaves the same user's other sessions untouched.
+   */
+  readonly sessionIdSha256: string | undefined;
   /** Idempotent; true only on the call that actually released it. */
   release(): boolean;
 }
@@ -50,11 +62,23 @@ export interface Slot {
 export type ReserveResult = { ok: true; slot: Slot } | { ok: false; reason: "limit" | "shutting_down" };
 
 export interface StreamHub {
-  reserve(userId: string): ReserveResult;
+  reserve(userId: string, sessionIdSha256?: string): ReserveResult;
+  /**
+   * Closes every stream of ONE session and returns how many were closed
+   * (AD10-D13). Streams of other sessions, including the same user's, are
+   * untouched. Called on logout and on expiry, from app.ts.
+   */
+  closeSession(sessionIdSha256: string): number;
   /** Writes the snapshot and keeps the stream open. The slot belongs to the stream from here. */
-  open(slot: Slot, sink: StreamSink, meta?: { requestId?: string }): void;
+  open(slot: Slot, sink: StreamSink, meta?: { requestId?: string; acceptsMinor?: boolean }): void;
   /** One `update` to every stream, for the pair's current event. */
   publishUpdate(base: string, quote: string): void;
+  /**
+   * One `route_status` (AD-7 §5) to the streams of the submitting user ONLY,
+   * and only to those whose client accepted protocol 1.1 (AD7-D7(a)). Returns
+   * how many streams it was addressed to. Never created by an observation.
+   */
+  publishRouteStatus(status: RouteStatusMessage): number;
   /** One immediate `heartbeat` to every stream (source status change). */
   publishHeartbeat(): void;
   /** First shutdown step (§3.5): refuse new streams (503) from now on. Idempotent. */
@@ -63,6 +87,8 @@ export interface StreamHub {
   shutdown(): Promise<void>;
   isShuttingDown(): boolean;
   stats(): { total: number; byUser: Record<string, number>; reserved: number };
+  /** Route statuses dropped by the §7 pending bound, counted since start. */
+  routeStatusDrops(): number;
 }
 
 export interface StreamHubOptions {
@@ -72,10 +98,34 @@ export interface StreamHubOptions {
   clock?: Clock;
   profile?: SourceProfile;
   limits?: { perUser?: number; total?: number };
+  /**
+   * The session backstop (AD10-D13): asked at each heartbeat whether a
+   * stream's session is still live. A false answer closes that stream.
+   *
+   * It arrives as a plain function from app.ts, the only module allowed to
+   * compose both sides (AD-6 B-3), so this directory gains no import.
+   */
+  verifySession?: (sessionIdSha256: string) => Promise<boolean>;
   timings?: { heartbeatMs?: number; drainTimeoutMs?: number; shutdownDestroyMs?: number };
+  /** Phase 3.7-S: AD-8 §7.1 instruments. Absent records nothing. */
+  instruments?: ObservationInstruments;
 }
 
-type MessageType = "snapshot" | "update" | "heartbeat";
+type MessageType = "snapshot" | "update" | "heartbeat" | "route_status";
+
+/**
+ * A terminal route status, as the hub receives it from the neutral port
+ * (AD-7 §5.1 option (a)). `recordId` is the persisted v0.4 record id and the
+ * correlation key; it is never X-Request-Id. No amount, corridor, allocation,
+ * policy or engine field exists here.
+ */
+export interface RouteStatusMessage {
+  readonly userId: string;
+  readonly kind: "transaction" | "comparison";
+  readonly recordId: string;
+  readonly status: "completed" | "failed";
+  readonly code?: string;
+}
 
 /**
  * One SSE frame, or undefined when its `data:` JSON exceeds the §3.2 limit
@@ -93,6 +143,8 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
   // Express refuses to serve a stream whose profile has no positive
   // withdrawal threshold (§3.2): fail at construction, before any stream.
   assertServableProfile(profile);
+  const verifySession = options.verifySession;
+  const instruments = options.instruments ?? NO_INSTRUMENTS;
   const perUser = options.limits?.perUser ?? MAX_STREAMS_PER_USER;
   const total = options.limits?.total ?? MAX_STREAMS_TOTAL;
   const heartbeatMs = options.timings?.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
@@ -106,11 +158,19 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
   let shuttingDown = false;
   let ended = false;
   let nextConnectionId = 1;
+  /** Counted, never logged with content: statuses dropped by the §7 bound. */
+  let droppedStatuses = 0;
 
-  function reserve(userId: string): ReserveResult {
-    if (shuttingDown) return { ok: false, reason: "shutting_down" };
+  function reserve(userId: string, sessionIdSha256?: string): ReserveResult {
+    if (shuttingDown) {
+      instruments.streamRejected("SHUTTING_DOWN");
+      return { ok: false, reason: "shutting_down" };
+    }
     const mine = reservedByUser.get(userId) ?? 0;
-    if (reservedTotal >= total || mine >= perUser) return { ok: false, reason: "limit" };
+    if (reservedTotal >= total || mine >= perUser) {
+      instruments.streamRejected("STREAM_LIMIT");
+      return { ok: false, reason: "limit" };
+    }
     reservedByUser.set(userId, mine + 1);
     reservedTotal += 1;
     let released = false;
@@ -118,6 +178,7 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
       ok: true,
       slot: {
         userId,
+        sessionIdSha256,
         release() {
           if (released) return false;
           released = true;
@@ -131,10 +192,11 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
     };
   }
 
-  function buildMessage(type: MessageType, seq: number, pair?: string): string | undefined {
+  function buildMessage(type: MessageType, seq: number, pair?: string, status?: RouteStatusMessage): string | undefined {
     const now = clock.now();
     const message: Record<string, unknown> = {
-      protocol_version: PROTOCOL_VERSION,
+      // 1.1 only for the message type that needs it; 1.0 messages are byte-for-byte unchanged.
+      protocol_version: type === "route_status" ? PROTOCOL_VERSION_MINOR : PROTOCOL_VERSION,
       type,
       stream_seq: seq,
       server_time: formatServerTime(now),
@@ -147,16 +209,36 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
     } else if (type === "update" && pair !== undefined) {
       const [base, quote] = pair.split("/") as [string, string];
       message.value = evaluateValue(base, quote, lookup(base, quote), now, profile);
+    } else if (type === "route_status" && status !== undefined) {
+      // AD-7 §5 "Content": the correlation key, kind, status, server time and,
+      // on a persisted failure, the v0.4 error code. Under §5.1(a) the record
+      // id IS the correlation key, so it appears once, as `record_id`.
+      message.request_kind = status.kind;
+      message.record_id = status.recordId;
+      message.status = status.status;
+      message.at = formatServerTime(now);
+      if (status.code !== undefined) message.code = status.code;
     }
     return encodeFrame(type, JSON.stringify(message));
   }
 
   class Connection {
     readonly id = nextConnectionId++;
+    /** The stream's user, for addressing a route status (AD-7 §5). */
+    get userId(): string {
+      return this.slot.userId;
+    }
+    /** The session this stream belongs to, for session-specific revocation. */
+    get sessionIdSha256(): string | undefined {
+      return this.slot.sessionIdSha256;
+    }
+
     private seq = 0;
     private closed = false;
     private blocked = false;
     private readonly pendingPairs = new Set<string>();
+    /** Newest status per correlation key (AD-7 §5 "Coalescing", §7). */
+    private readonly pendingStatuses = new Map<string, RouteStatusMessage>();
     private pendingHeartbeat = false;
     private heartbeatTimer: unknown;
     private drainTimer: unknown;
@@ -168,6 +250,8 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
       private readonly slot: Slot,
       private readonly sink: StreamSink,
       private readonly requestId: string | undefined,
+      /** AD7-D7(a): true only when the client stated it accepts 1.1. */
+      readonly acceptsMinor: boolean,
     ) {
       this.done = new Promise((resolve) => (this.resolveDoneOnce = resolve));
       this.onDrain = this.onDrain.bind(this);
@@ -179,6 +263,7 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
     }
 
     start(): void {
+      instruments.streamOpened("client_connect");
       logger.info("observation stream opened", {
         connection: this.id,
         userId: this.slot.userId,
@@ -188,19 +273,45 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
       this.armHeartbeat();
     }
 
-    send(type: MessageType, pair?: string): void {
+    send(type: MessageType, pair?: string, status?: RouteStatusMessage): void {
       if (this.closed) return;
       if (this.blocked) {
-        if (type === "update" && pair !== undefined) this.pendingPairs.add(pair);
+        if (type === "update" && pair !== undefined) {
+          // A pair already pending means the value queued a moment ago is
+          // superseded by this one and will never be transmitted: that is the
+          // G-2 coalescing §6.3 describes, counted rather than assumed. The
+          // newest value is always the one sent, because an update is rebuilt
+          // from the pair's CURRENT event at write time, so nothing here can
+          // drop a value that was not superseded (`newestDropped` stays zero).
+          if (this.pendingPairs.has(pair)) instruments.coalesced();
+          this.pendingPairs.add(pair);
+        }
         else if (type === "heartbeat") this.pendingHeartbeat = true;
+        else if (type === "route_status" && status !== undefined) this.queueStatus(status);
         return;
       }
-      this.writeNow(type, pair);
+      this.writeNow(type, pair, status);
     }
 
-    private writeNow(type: MessageType, pair?: string): void {
+    /**
+     * AD-7 §5 "Coalescing" and §7: newest status per correlation key, at most
+     * 20 pending. Every status is terminal under §5.1(a), so the bound drops
+     * the OLDEST terminal entry — insertion order, which Map preserves.
+     */
+    private queueStatus(status: RouteStatusMessage): void {
+      this.pendingStatuses.delete(status.recordId);
+      this.pendingStatuses.set(status.recordId, status);
+      while (this.pendingStatuses.size > MAX_PENDING_ROUTE_STATUS) {
+        const oldest = this.pendingStatuses.keys().next();
+        if (oldest.done === true) break;
+        this.pendingStatuses.delete(oldest.value);
+        droppedStatuses += 1;
+      }
+    }
+
+    private writeNow(type: MessageType, pair?: string, status?: RouteStatusMessage): void {
       this.seq += 1;
-      const text = buildMessage(type, this.seq, pair);
+      const text = buildMessage(type, this.seq, pair, status);
       if (text === undefined) {
         // Cannot happen with validated envelopes; never send an oversized event.
         this.close("message_too_large", true);
@@ -213,13 +324,41 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
         this.close("write_error", true);
         return;
       }
+      if (ok) this.recordDelivery(type, pair);
       if (!ok && !this.closed) {
+        instruments.backpressure();
         this.blocked = true;
         this.drainTimer = clock.setTimeout(() => {
           this.drainTimer = undefined;
+          instruments.destroyedNoDrain();
           this.close("drain_timeout", true);
         }, drainTimeoutMs);
       }
+    }
+
+    /**
+     * AD-8 §3.1 as far as this process can see it: `retrieved_at` (T1) to the
+     * moment the frame was handed to the socket (T5), on one clock. T5 to T6
+     * is the browser's and is measured by the harness-only T6 probe; the two
+     * are never added together, and this figure is never reported as an
+     * end-to-end T1-to-T6 number.
+     */
+    private recordDelivery(type: MessageType, pair?: string): void {
+      if (type !== "update" || pair === undefined) return;
+      const [base, quote] = pair.split("/") as [string, string];
+      const event = lookup(base, quote);
+      // Phase 3.5-L: only THIS pipeline's own events. Since the lookup can now
+      // return an observed value (a published rate whose `retrieved_at` is
+      // hours or days old), measuring it here would put that age into the
+      // §3.1 delivery histogram — which is exit criterion 9's evidence — and
+      // hold alerts L-1 and L-2 permanently true. An externally published
+      // timestamp is not a T1 for this process, so the sample is skipped.
+      if (event !== undefined && event.source.source_id !== SOURCE_ID) return;
+      const retrieved = event?.timestamps.retrieved_at;
+      if (retrieved === undefined) return;
+      const t1 = timestampMs(retrieved);
+      if (t1 === undefined) return;
+      instruments.delivery(Math.max(0, clock.now() - t1), "fx_rate");
     }
 
     private onDrain(): void {
@@ -231,6 +370,11 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
         if (this.blocked || this.closed) return;
         if (!this.pendingPairs.delete(pair)) continue;
         this.writeNow("update", pair);
+      }
+      for (const [key, status] of [...this.pendingStatuses]) {
+        if (this.blocked || this.closed) return;
+        this.pendingStatuses.delete(key);
+        this.writeNow("route_status", undefined, status);
       }
       if (!this.blocked && !this.closed && this.pendingHeartbeat) {
         this.pendingHeartbeat = false;
@@ -244,6 +388,24 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
         if (this.closed) return;
         this.send("heartbeat");
         this.armHeartbeat();
+        // The backstop (AD10-D13): a session that has disappeared from the
+        // store — expired, revoked elsewhere, removed by retention — closes
+        // the stream within one heartbeat. Immediate revocation goes through
+        // closeSession(); this catches everything that did not.
+        const session = this.slot.sessionIdSha256;
+        if (verifySession === undefined || session === undefined) return;
+        void verifySession(session).then(
+          (live) => {
+            if (!live && !this.closed) this.close("session_ended", true);
+          },
+          () => {
+            // A rejected check is also a check that cannot confirm the session,
+            // so it closes the stream too (AD-10 §4.3 item 9). createSessionAuth
+            // already answers false rather than rejecting; this covers any other
+            // implementation of the hook.
+            if (!this.closed) this.close("session_ended", true);
+          },
+        );
       }, heartbeatMs);
     }
 
@@ -308,13 +470,22 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
 
   return {
     reserve,
+    closeSession(sessionIdSha256) {
+      let closed = 0;
+      for (const c of [...connections]) {
+        if (c.sessionIdSha256 !== sessionIdSha256) continue;
+        c.close("session_ended", true);
+        closed += 1;
+      }
+      return closed;
+    },
     open(slot, sink, meta = {}) {
       if (shuttingDown) {
         slot.release();
         sink.destroy();
         return;
       }
-      const connection = new Connection(slot, sink, meta.requestId);
+      const connection = new Connection(slot, sink, meta.requestId, meta.acceptsMinor === true);
       connections.add(connection);
       connection.start();
     },
@@ -322,6 +493,18 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
       const key = `${base}/${quote}`;
       if (!PAIR_KEYS.includes(key)) return;
       for (const c of [...connections]) c.send("update", key);
+    },
+    publishRouteStatus(status) {
+      let addressed = 0;
+      for (const c of [...connections]) {
+        // The submitting user's own streams only (AD-7 §5 "Recipients"), and
+        // only those that negotiated 1.1. Checked at every send against the
+        // stream's in-memory state; no database read.
+        if (c.userId !== status.userId || !c.acceptsMinor) continue;
+        c.send("route_status", undefined, status);
+        addressed += 1;
+      }
+      return addressed;
     },
     publishHeartbeat() {
       for (const c of [...connections]) c.send("heartbeat");
@@ -349,6 +532,7 @@ export function createStreamHub(options: StreamHubOptions): StreamHub {
       clock.clearTimeout(timer);
     },
     isShuttingDown: () => shuttingDown,
+    routeStatusDrops: () => droppedStatuses,
     stats() {
       const byUser: Record<string, number> = {};
       for (const [user, n] of reservedByUser) byUser[user] = n;

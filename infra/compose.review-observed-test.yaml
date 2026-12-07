@@ -1,0 +1,31 @@
+# TEST-ONLY override for the Phase 3.6-L-partial S6 observed-family review flow.
+# NEVER part of the default stack, and never of the 3.6-S synthetic run: it is a
+# THIRD -f, passed only by `infra/scripts/review_stack.sh` with
+# CBDC_REVIEW_OBSERVED=1, so compose.review-test.yaml stays byte-for-byte what
+# 3.6-S verified.
+#
+#   docker compose -f infra/compose.yaml -f infra/compose.review-test.yaml \
+#                  -f infra/compose.review-observed-test.yaml --profile full ...
+#
+# What it changes, and nothing else:
+#   1. REVIEW_OBSERVED=on, so the queue reads the OBSERVED quarantine view on
+#      `cbdc_review_reader_observed`'s own connection (AD11-D5). The decision,
+#      its security event and the P-10 enrolment keep being written on
+#      `cbdc_app`'s EXISTING privileges: no new grant, role or schema change.
+#   2. REVIEW_READER_DATABASE_URL, that role's read-only connection.
+#   3. REVIEW_REAL_INTAKE=on, FOR THIS VERIFICATION RUN ONLY, so one
+#      Gate 3-approved real envelope can be admitted end to end. It stays OFF in
+#      every default and every other stack.
+#
+# No provider request is made by this stack: the envelope is a fixture built by
+# the driver script. No display path exists for the result (L-G1, D-1, L-G8),
+# and no knowledge is written: Gate 2 is APPROVED and authorizes NONE (its O-2).
+services:
+  backend:
+    environment:
+      REVIEW_OBSERVED: "on"
+      REVIEW_READER_DATABASE_URL: ${CBDC_REVIEW_READER_DATABASE_URL:?set CBDC_REVIEW_READER_DATABASE_URL to the cbdc_review_reader_observed connection string}
+      REVIEW_REAL_INTAKE: "on"
+      # Phase 3.6-L (A-1): the knowledge writer. OFF unless the driver sets
+      # CBDC_KNOWLEDGE_WRITER_FLAG=on, so the default observed run is unchanged.
+      KNOWLEDGE_WRITER: ${CBDC_KNOWLEDGE_WRITER_FLAG:-off}

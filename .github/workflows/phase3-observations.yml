@@ -48,7 +48,10 @@ name: phase3-observations
 # name, title, file names) is placed in a shell command; only the default GITHUB_* run variables are used.
 on:
   push:
-    branches: [main, feature/phase3-platform]
+    # feature/phase3-target-b is listed so the mandatory phase34-handoff-e2e job
+    # actually runs on the branch the Phase 3.4 work lives on: without it the
+    # workflow would only run on a pull request, and none is opened.
+    branches: [main, feature/phase3-platform, feature/phase3-target-b]
     paths:
       - ".github/workflows/phase3-observations.yml"
       - "services/ingestion/**"
@@ -128,6 +131,47 @@ defaults:
     shell: bash
 
 jobs:
+  # Phase 3.3-L CI optimization R-4 (docs/PHASE3_CI_OBSERVATIONS_ANALYSIS.md): the two
+  # real-stack jobs are 24 of a run's 37 job-minutes and can affect nothing when a push
+  # changes documents alone. This job decides that, and ONLY that.
+  #
+  # The rule has **one implementation**, `infra/scripts/phase3_acceptance_gate.py`'s
+  # `doc_only`, which the required acceptance gate also uses — from the BASE commit, so a
+  # pull request cannot loosen it to excuse itself. It fails closed: an unreadable diff, a
+  # new branch, a manual run or an empty change list all print `false`, and everything then
+  # runs. **The guards never skip**: T-7 reads protected paths and T-8 reads the status
+  # documents, which is exactly what a documentation change touches.
+  changes:
+    name: what changed (documentation only, or code)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10.11"
+
+      - name: Install PyYAML
+        run: python -m pip install PyYAML==6.0.2
+
+      - name: Decide
+        id: decide
+        run: |
+          set -euo pipefail
+          docs="$(python infra/scripts/phase3_acceptance_gate.py --repo "$GITHUB_REPOSITORY" --event-name "$GITHUB_EVENT_NAME" --event-path "$GITHUB_EVENT_PATH" --sha "$GITHUB_SHA" --print-doc-only)"
+          case "$docs" in
+            true|false) ;;
+            *) echo "::error::the doc-only rule printed $docs"; exit 1 ;;
+          esac
+          echo "documentation only: $docs"
+          echo "docs_only=$docs" >> "$GITHUB_OUTPUT"
+
   contracts:
     name: contracts, hash vectors and import rules
     runs-on: ubuntu-24.04
@@ -287,6 +331,91 @@ jobs:
           (cd services/backend && node --import tsx ../../infra/testing/observations/dump_frames.ts "$RUNNER_TEMP/frames.json")
           python infra/scripts/check_event_contracts.py --frames "$RUNNER_TEMP/frames.json"
 
+  phase34-handoff-e2e:
+    name: Phase 3.4 durable handoff end to end (ingestion -> backend -> replay -> subscriber)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # MANDATORY, never skipped: CBDC_REQUIRE_E2E=1 makes a missing DATABASE_URL or a
+    # missing Python ingestion component FAIL the suites instead of skipping them
+    # (services/backend/test/helpers/e2eGate.ts), and the JUnit no-skip check runs too.
+    services:
+      postgres:
+        image: postgres:18.6-bookworm
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test
+      CBDC_REQUIRE_E2E: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: services/backend/package-lock.json
+
+      # The ingestion component is standard library only; pytest and the shared
+      # checker's dependencies are needed for the volume-recovery step.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10.11"
+          cache: pip
+          cache-dependency-path: infra/scripts/requirements.txt
+
+      - name: Install (lockfiles only)
+        run: |
+          (cd services/backend && npm ci)
+          python -m pip install -r infra/scripts/requirements.txt
+          python -m pip check
+
+      - name: The ingestion component must be importable (no skip)
+        working-directory: services/ingestion
+        run: python -c "import cbdc_ingestion; print(cbdc_ingestion.SOURCE_ID)"
+
+      - name: Type check
+        working-directory: services/backend
+        run: npm run typecheck
+
+      - name: Apply migrations
+        working-directory: services/backend
+        run: npx prisma migrate deploy
+
+      # The schema and the database must agree: a migration that drifts fails here.
+      - name: No schema drift
+        working-directory: services/backend
+        run: npx prisma migrate diff --from-schema-datamodel prisma/schema.prisma --to-url "$DATABASE_URL" --exit-code
+
+      # Serially, because these files share one database (scripts/run-tests.mjs does the same).
+      - name: Durable handoff, replay, publication and cursor suites
+        working-directory: services/backend
+        env:
+          PYTHON: python
+        run: |
+          node --import tsx --test --test-concurrency=1             --test-reporter=spec --test-reporter-destination=stdout             --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/p34-e2e.xml"             test/integration/observationReplay.test.ts             test/integration/observationPublication.test.ts             test/integration/observationCursor.test.ts             test/integration/observationHandoff.test.ts
+
+      - name: No skipped test
+        run: python infra/scripts/assert_junit_no_skips.py "$RUNNER_TEMP/p34-e2e.xml"
+
+      - name: The spool volume survives the container being replaced (real Docker)
+        env:
+          CBDC_REQUIRE_DOCKER: "1"
+        run: |
+          python -m pytest -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/p34-volume.xml"             infra/scripts/tests/test_spool_volume_recovery.py
+
+      - name: No skipped test (volume recovery)
+        run: python infra/scripts/assert_junit_no_skips.py "$RUNNER_TEMP/p34-volume.xml"
+
   web-observations:
     name: web observation panel (lint, types, tests, build)
     runs-on: ubuntu-24.04
@@ -430,8 +559,19 @@ jobs:
           i '{{json .HostConfig.SecurityOpt}}' | grep -q 'no-new-privileges' || fail "no-new-privileges is required"
           pb="$(i '{{json .HostConfig.PortBindings}}')"
           { [ "$pb" = "{}" ] || [ "$pb" = "null" ]; } || fail "ingestion must publish no port, got: $pb"
-          mounts="$(i '{{json .Mounts}}')"
-          { [ "$mounts" = "[]" ] || [ "$mounts" = "null" ]; } || fail "ingestion must have no volume or bind mount, got: $mounts"
+          # Phase 3.4-S narrows this, it does not drop it: EXACTLY ONE named volume
+          # at the spool path (the AD-1 §3.6 [P-6] amendment), never a bind mount
+          # and never a second destination.
+          types="$(i '{{range .Mounts}}{{.Type}} {{end}}')"
+          names="$(i '{{range .Mounts}}{{.Name}} {{end}}')"
+          dests="$(i '{{range .Mounts}}{{.Destination}} {{end}}')"
+          count="$(i '{{len .Mounts}}')"
+          [ "$count" -le 1 ] || fail "ingestion may have at most one mount, got: $(i '{{json .Mounts}}')"
+          if [ "$count" = "1" ]; then
+            [ "$types" = "volume " ] || fail "the one mount must be a named volume, not a bind mount: $types"
+            [ "$dests" = "/var/lib/cbdc-ingestion/spool " ] || fail "the only writable path is the spool: $dests"
+            case "$names" in *ingestion-spool*) ;; *) fail "the volume must be ingestion-spool, got: $names";; esac
+          fi
           [ "$(i '{{.HostConfig.Privileged}}')" = "false" ] || fail "ingestion must not be privileged"
           nets="$(i '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}')"
           [ "$nets" = "${P3_PROJECT}_observations " ] || fail "ingestion must be on the observations network only, got: $nets"
@@ -606,7 +746,8 @@ jobs:
             infra/scripts/tests/test_p3_noninterference.py \
             infra/scripts/tests/test_p3_stream_probe.py \
             infra/scripts/tests/test_p3_stack.py \
-            infra/scripts/tests/test_fault_ingestion.py
+            infra/scripts/tests/test_fault_ingestion.py \
+            infra/scripts/tests/test_wait_for_workflows.py
 
       - name: No skipped test
         run: python infra/scripts/assert_junit_no_skips.py "$RUNNER_TEMP/p3-guards.xml"
@@ -644,7 +785,11 @@ jobs:
 
   acceptance-stack:
     name: AD-6 T-1, T-2, T-6 and real SSE, limits, faults and shutdown (real stacks)
-    needs: [contracts, backend-observations, web-observations]
+    needs: [changes, contracts, backend-observations, web-observations]
+    # R-4: skipped only when every changed file is documentation. A skipped run
+    # is reported as skipped and is NEVER read as a pass: the required
+    # acceptance gate accepts it only under the same rule, from the base commit.
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -657,6 +802,12 @@ jobs:
           python-version: "3.10.11"
           cache: pip
           cache-dependency-path: infra/scripts/requirements.txt
+
+      - name: Set up Buildx with the shared layer cache
+        uses: docker/setup-buildx-action@v3
+
+      - name: Use the shared layer cache for the stack images
+        run: echo "P3_BUILD_CACHE=gha" >> "$GITHUB_ENV"
 
       - name: Install tooling and name this job's directories
         run: |
@@ -748,7 +899,8 @@ jobs:
 
   acceptance-browser:
     name: Browser acceptance, panel on, off and preview (real stacks)
-    needs: [contracts, web-observations]
+    needs: [changes, contracts, web-observations]
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -767,6 +919,21 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: e2e/package-lock.json
+
+      # R-3: the Playwright browsers, keyed on the lockfile so a cache hit can
+      # only ever restore the Chromium that lockfile names.
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+          restore-keys: playwright-${{ runner.os }}-
+
+      - name: Set up Buildx with the shared layer cache
+        uses: docker/setup-buildx-action@v3
+
+      - name: Use the shared layer cache for the stack images
+        run: echo "P3_BUILD_CACHE=gha" >> "$GITHUB_ENV"
 
       - name: Install tooling and Chromium
         run: |

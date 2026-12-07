@@ -1,0 +1,11 @@
+{
+  "description": "A method other than GET.",
+  "valid": true,
+  "instance": {
+    "error": {
+      "code": "METHOD_NOT_ALLOWED",
+      "message": "Only GET is allowed."
+    }
+  },
+  "status": 405
+}

@@ -1,0 +1,23 @@
+{
+  "measured": "AD-8 §3.4: backend reachable through the edge proxy -> the paint that showed the snapshot",
+  "cause": "a real backend restart; no excluded case (no permanent stop, 429, Retry-After or hidden tab)",
+  "restarts_requested": 8,
+  "discarded": [],
+  "connection_attempts": 12,
+  "reconnect_to_render": {
+    "budget_p95_ms": 5000,
+    "samples": 8,
+    "p50_ms": 154.199951171875,
+    "p95_ms": 1031.10009765625,
+    "p99_ms": 1031.10009765625,
+    "max_ms": 1031.10009765625
+  },
+  "first_snapshot_to_arrival": {
+    "budget_p95_ms": 500,
+    "samples": 9,
+    "p50_ms": 11.299999952316284,
+    "p95_ms": 53.40000009536743,
+    "p99_ms": 53.40000009536743,
+    "max_ms": 53.40000009536743
+  }
+}

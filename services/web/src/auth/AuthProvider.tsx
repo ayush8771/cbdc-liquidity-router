@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ApiError, createApiClient, INVALID_RESPONSE, type ApiClient } from "../api/client";
+import { API_BASE_PATH, ApiError, createApiClient, INVALID_RESPONSE, type ApiClient } from "../api/client";
 import { isMeResponse, type MeResponse } from "../api/types";
 import { AuthContext, type AuthContextValue, type AuthStatus, type SessionNotice, type SignInResult } from "./AuthContext";
+import { authModeFromEnv, CSRF_HEADER, CSRF_HEADER_VALUE, LOGIN_PATH, type AuthMode } from "./authMode";
 import { tokenStore, type TokenStore } from "./tokenStore";
 
 type AuthProviderProps = {
@@ -10,6 +11,10 @@ type AuthProviderProps = {
   store?: TokenStore;
   /** For tests. Defaults to the global `fetch`. */
   fetchImpl?: typeof fetch;
+  /** Contract v0.5 §1. Defaults to the build's VITE_AUTH_MODE, i.e. `dev`. */
+  authMode?: AuthMode;
+  /** For tests. Defaults to a top-level navigation to the backend's login endpoint. */
+  navigate?: (url: string) => void;
 };
 
 /** Numbers the session changes, so an answer that arrives after a newer change can be ignored. */
@@ -55,12 +60,18 @@ class ObservationAttempts {
 /** The observation stream's path: the only place it appears (AD-1 v0.5 §3.3.4). */
 const OBSERVATION_STREAM_PATH = "/api/rt/v1/observations/stream";
 
-function observationStreamUrl(): string {
+/** The context-claim path (Phase 3.5-S2; AD-7 §8). The only place it appears. */
+const CONTEXT_CLAIM_PATH = "/api/rt/v1/context-claims";
+
+function ownOriginUrl(path: string): string {
   // As in the API client: resolve against the page's own origin where `fetch` can't take a relative URL.
   return typeof globalThis.location !== "undefined" && globalThis.location.origin !== "null"
-    ? new URL(OBSERVATION_STREAM_PATH, globalThis.location.origin).href
-    : OBSERVATION_STREAM_PATH;
+    ? new URL(path, globalThis.location.origin).href
+    : path;
 }
+
+const observationStreamUrl = () => ownOriginUrl(OBSERVATION_STREAM_PATH);
+const contextClaimUrl = () => ownOriginUrl(CONTEXT_CLAIM_PATH);
 
 type Session = { status: AuthStatus; user: MeResponse | null; notice: SessionNotice | null };
 
@@ -78,9 +89,14 @@ async function fetchMe(client: ApiClient): Promise<MeResponse> {
  * it is kept, held in memory and mirrored to sessionStorage, and cleared on
  * sign-out and on any 401 from the API client.
  */
-export function AuthProvider({ children, store = tokenStore, fetchImpl }: AuthProviderProps) {
+export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode, navigate }: AuthProviderProps) {
+  const mode = authMode ?? authModeFromEnv(import.meta.env.VITE_AUTH_MODE);
+  const cookieSession = mode === "oidc";
   const [session, setSession] = useState<Session>(() => ({
-    status: store.get() ? "restoring" : "signedOut",
+    // With a cookie session there is nothing to look for locally: the browser
+    // either still holds the HttpOnly cookie or it does not, and only
+    // GET /auth/me can say which. So the app always starts by asking.
+    status: cookieSession || store.get() ? "restoring" : "signedOut",
     user: null,
     notice: null,
   }));
@@ -99,11 +115,12 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl }: AuthPr
   }, [store, attempts, endSessionEpoch]);
 
   const api = useMemo(
-    () => createApiClient({ getToken: () => store.get(), onUnauthorized: expire, fetchImpl }),
-    [store, expire, fetchImpl],
+    () => createApiClient({ getToken: () => store.get(), authMode: mode, onUnauthorized: expire, fetchImpl }),
+    [store, expire, fetchImpl, mode],
   );
 
-  // A token saved by an earlier page load: check it once, then decide.
+  // A token saved by an earlier page load, or the cookie the browser may still
+  // hold: check once, then decide.
   useEffect(() => {
     if (session.status !== "restoring") return;
     const attempt = attempts.next();
@@ -148,7 +165,29 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl }: AuthPr
     attempts.supersede();
     store.clear();
     setSession({ status: "signedOut", user: null, notice: null });
-  }, [store, attempts, endSessionEpoch]);
+    // The server-side session must end too (contract v0.5 §3). The local state
+    // is cleared first and whatever the request does: a failed sign-out must
+    // still sign the user out of this tab, and the session expires on its own.
+    if (cookieSession) {
+      // A direct fetch, not the API client: logout answers 204 with no body,
+      // which the client would reject as an invalid response.
+      void (fetchImpl ?? ((input, init) => globalThis.fetch(input, init)))(`${API_BASE_PATH}/auth/logout`, {
+        method: "POST",
+        headers: { [CSRF_HEADER]: CSRF_HEADER_VALUE },
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+      }).catch(() => {});
+    }
+  }, [store, attempts, endSessionEpoch, cookieSession, fetchImpl]);
+
+  // Contract v0.5 §3: a plain top-level navigation, never a form submit, so
+  // CSP form-action 'self' needs no identity-provider origin.
+  const startSignIn = useCallback(() => {
+    if (!cookieSession) return;
+    if (navigate) navigate(LOGIN_PATH);
+    else globalThis.location.assign(LOGIN_PATH);
+  }, [cookieSession, navigate]);
 
   const openObservationStream = useCallback(
     async (signal: AbortSignal): Promise<Response> => {
@@ -160,13 +199,20 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl }: AuthPr
       else signal.addEventListener("abort", forward, { once: true });
       attempt.signal.addEventListener("abort", () => signal.removeEventListener("abort", forward), { once: true });
 
-      const headers: Record<string, string> = { Accept: "text/event-stream" };
-      if (token) headers.Authorization = `Bearer ${token}`;
-      // No cookies, no redirects (the token must not follow one), no cache, and never a Last-Event-ID: no replay.
+      // AD7-D7(a) explicit negotiation: this client reads 1.0 and 1.1. A
+      // server that sends 1.1 types without this header would be a fault.
+      const headers: Record<string, string> = {
+        Accept: "text/event-stream",
+        "X-Observations-Protocol-Accept": "1.0, 1.1",
+      };
+      if (token && !cookieSession) headers.Authorization = `Bearer ${token}`;
+      // No redirects (a credential must not follow one), no cache, and never a Last-Event-ID: no replay.
+      // In dev mode no cookie is sent at all; in oidc mode the session cookie is the credential and goes
+      // same-origin only (contract v0.5 §7).
       const response = await (fetchImpl ?? ((input, init) => globalThis.fetch(input, init)))(observationStreamUrl(), {
         method: "GET",
         headers,
-        credentials: "omit",
+        credentials: cookieSession ? "same-origin" : "omit",
         redirect: "error",
         cache: "no-store",
         signal: attempt.signal,
@@ -176,15 +222,61 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl }: AuthPr
         void response.body?.cancel().catch(() => {});
         throw new DOMException("The session ended.", "AbortError");
       }
-      if (response.status === 401 && token) expire();
+      // R7: the epoch check above already proved this answer belongs to the
+      // CURRENT session, so a 401 here always means that session has ended.
+      // Keying this on token presence would have been dead code under a cookie
+      // session, where no token exists, and the session would never expire.
+      if (response.status === 401) expire();
       return response;
     },
-    [store, fetchImpl, expire, streams],
+    [store, fetchImpl, expire, streams, cookieSession],
+  );
+
+  const postContextClaim = useCallback(
+    async (body: unknown): Promise<void> => {
+      const token = store.get();
+      // AD-10 v0.2 §5.1: own origin only, plus the required CSRF header. The
+      // guards run server-side before the body is read (AD-7 §8.1).
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      };
+      if (token && !cookieSession) headers.Authorization = `Bearer ${token}`;
+      try {
+        const response = await (fetchImpl ?? ((input, init) => globalThis.fetch(input, init)))(contextClaimUrl(), {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          credentials: cookieSession ? "same-origin" : "omit",
+          redirect: "error",
+          cache: "no-store",
+        });
+        // A 401 ends the session exactly as any other request's does; every
+        // other status, 409 included, is simply dropped.
+        if (response.status === 401) expire();
+        void response.body?.cancel().catch(() => {});
+      } catch {
+        // A claim is advisory (AD-7 §8): a transport failure is a gap in the
+        // record, never an error anything else can see.
+      }
+    },
+    [store, fetchImpl, expire, cookieSession],
   );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status: session.status, user: session.user, sessionNotice: session.notice, signIn, signOut, api, openObservationStream }),
-    [session, signIn, signOut, api, openObservationStream],
+    () => ({
+      status: session.status,
+      user: session.user,
+      sessionNotice: session.notice,
+      authMode: mode,
+      signIn,
+      startSignIn,
+      signOut,
+      api,
+      openObservationStream,
+      postContextClaim,
+    }),
+    [session, mode, signIn, startSignIn, signOut, api, openObservationStream, postContextClaim],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

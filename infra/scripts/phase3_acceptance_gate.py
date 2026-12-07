@@ -6,7 +6,9 @@ reported blocks the merge forever. This gate runs on every pull request into the
 
   not required   no changed file matches the trusted path list: pass at once (an unrelated pull request is never blocked).
   required       a changed file matches, or anything is uncertain (fail closed): the phase3-observations run of the SAME commit must have
-                 concluded success, and each of the four acceptance jobs must have ended `success` (not skipped, not missing).
+                 concluded success, and each of the four acceptance jobs must have ended `success` (not skipped, not missing) --
+                 with ONE narrow exception, added 5 December 2026: when every changed file is documentation (`doc_only`), the two
+                 real-stack jobs may be `skipped`, because they could not have covered anything. The two guard jobs are never excused.
 
 Trust. The workflow runs this file from the BASE commit of the pull request (it falls back to the head copy only when the base has none, the
 bootstrap case), and the path list is read from the base commit's phase3-observations.yml. A pull request therefore cannot shrink the filter or
@@ -41,6 +43,33 @@ REQUIRED_JOBS = (
     "AD-6 T-1, T-2, T-6 and real SSE, limits, faults and shutdown (real stacks)",
     "Browser acceptance, panel on, off and preview (real stacks)",
 )
+# --- the one shared rule for "documentation only" ---------------------------------------------------------------------
+#
+# Phase 3.3-L CI optimization (docs/PHASE3_CI_OBSERVATIONS_ANALYSIS.md R-4): the
+# two real-stack jobs cost 24 of a run's 37 job-minutes and can affect nothing
+# when a push changes documents alone, so the workflow skips them then.
+#
+# **This module is the single source of truth for that rule**, used by both
+# sides: `phase3-observations.yml` calls it to decide whether to run the stack
+# jobs, and this gate calls it to decide whether a `skipped` stack job is
+# acceptable. The gate reads its copy from the **base** commit, so a pull
+# request cannot loosen the rule to excuse itself — the same protection the path
+# filter already has.
+#
+# The rule is deliberately narrow: documentation is `docs/**`, a top-level
+# `*.md`, or `LICENSE`. Everything else — code, a workflow, a contract, a
+# fixture, a harness, Compose, a lockfile — is not documentation, so anything
+# outside that set makes the stacks run. An empty change list is **not**
+# doc-only: with nothing to judge, the stacks run.
+DOC_PATTERNS = ("docs/**", "*.md", "LICENSE")
+# The acceptance jobs the doc-only rule may excuse, and only by `skipped`. The
+# two guard jobs are NEVER excused: T-7 reads protected paths and T-8 reads the
+# status documents, which is exactly what a documentation change touches.
+SKIPPABLE_JOBS = (
+    "AD-6 T-1, T-2, T-6 and real SSE, limits, faults and shutdown (real stacks)",
+    "Browser acceptance, panel on, off and preview (real stacks)",
+)
+
 PENDING_STATES = {"queued", "in_progress", "waiting", "pending", "requested"}
 ZERO_SHA = "0" * 40
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -96,6 +125,16 @@ def matches(path: str, patterns) -> bool:
     return any(pattern_regex(p).match(path) for p in patterns)
 
 
+def doc_only(changed) -> bool:
+    """Whether every changed file is documentation (and there is at least one).
+
+    Fails closed in both directions it can: an empty list is not doc-only, and
+    one non-documentation file anywhere makes the whole change not doc-only.
+    """
+    files = [f for f in changed if f]
+    return bool(files) and all(matches(f, DOC_PATTERNS) for f in files)
+
+
 def decide(event_name: str, base: str, base_workflow: str | None, head_workflow: str | None, changed) -> tuple:
     """(required, reason). `base_workflow` and `head_workflow` are the texts of phase3-observations.yml at the base and head commits; None if unreadable."""
     if event_name == "workflow_dispatch":
@@ -126,7 +165,7 @@ def decide(event_name: str, base: str, base_workflow: str | None, head_workflow:
 
 # --- is this commit's acceptance green --------------------------------------------------------------------------------
 
-def evaluate(runs: list, jobs_of, head: str) -> tuple:
+def evaluate(runs: list, jobs_of, head: str, docs_only: bool = False) -> tuple:
     """(state, messages), state in pass | fail | pending. `runs` are workflow runs; `jobs_of(run)` returns that run's jobs.
     Only runs named phase3-observations with exactly this head SHA count; the newest of them decides."""
     mine = [r for r in runs if r.get("name") == WORKFLOW_NAME and r.get("head_sha") == head]
@@ -134,13 +173,18 @@ def evaluate(runs: list, jobs_of, head: str) -> tuple:
         return "pending", [f"no {WORKFLOW_NAME} run for {head[:7]} yet"]
     run = max(mine, key=lambda r: (r.get("created_at", ""), r.get("run_attempt", 1), r.get("id", 0)))
     jobs = {j["name"]: j for j in jobs_of(run)}
-    failures, pending = [], []
+    failures, pending, pending_note = [], [], []
     for name in REQUIRED_JOBS:
         j = jobs.get(name)
         if j is None:
             (pending if run["status"] != "completed" else failures).append(f"job missing: {name}")
         elif j.get("status") != "completed":
             pending.append(f"{name}: {j.get('status')}")
+        elif j.get("conclusion") == "skipped" and docs_only and name in SKIPPABLE_JOBS:
+            # The ONLY case in which a job that did not run is acceptable: the
+            # change is documentation alone, so this job could not have covered
+            # anything. Recorded as skipped in the output, never as a pass.
+            pending_note.append(f"{name}: skipped, and the change is documentation only")
         elif j.get("conclusion") != "success":
             failures.append(f"{name}: {j.get('conclusion')}")  # skipped, failure, cancelled, timed_out ...
     if run["status"] == "completed" and run.get("conclusion") != "success":
@@ -149,13 +193,16 @@ def evaluate(runs: list, jobs_of, head: str) -> tuple:
         return "fail", failures
     if run["status"] != "completed" or pending:
         return "pending", pending or [f"the {WORKFLOW_NAME} run is {run['status']}"]
-    return "pass", [f"{WORKFLOW_NAME} run {run['id']} succeeded with all {len(REQUIRED_JOBS)} acceptance jobs"]
+    passed = len(REQUIRED_JOBS) - len(pending_note)
+    return "pass", [f"{WORKFLOW_NAME} run {run['id']} succeeded with {passed} of {len(REQUIRED_JOBS)} acceptance jobs",
+                    *pending_note]
 
 
-def wait(get_runs, jobs_of, head: str, timeout: float, poll: float, grace: float, clock=time.monotonic, sleep=time.sleep) -> int:
+def wait(get_runs, jobs_of, head: str, timeout: float, poll: float, grace: float, clock=time.monotonic, sleep=time.sleep,
+         docs_only: bool = False) -> int:
     start = clock()
     while True:
-        state, msgs = evaluate(get_runs(), jobs_of, head)
+        state, msgs = evaluate(get_runs(), jobs_of, head, docs_only=docs_only)
         if state != "pending":
             for m in msgs:
                 print(m if state == "pass" else f"::error::{m}")
@@ -216,6 +263,10 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout", type=float, default=7500)  # the longest needs-chain of phase3-observations.yml is 125 minutes (a test pins it)
     ap.add_argument("--poll", type=float, default=30)
     ap.add_argument("--grace", type=float, default=900)
+    # The workflow's own use: print `true` or `false` for the doc-only rule and
+    # exit, so the rule has exactly one implementation (DOC_PATTERNS above).
+    ap.add_argument("--print-doc-only", action="store_true",
+                    help="print whether the change is documentation only, then exit 0")
     args = ap.parse_args(argv)
     token = os.environ.get("GITHUB_TOKEN", "")
     try:
@@ -223,7 +274,10 @@ def main(argv=None) -> int:
     except (OSError, ValueError):
         payload = {}
     head, base = resolve(args.event_name, payload, args.sha)
-    if not token or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo) or not SHA.fullmatch(head):
+    # `--print-doc-only` answers from the local git history and calls no API, so
+    # it needs no token: the job that uses it is given none (least privilege).
+    needs_api = not args.print_doc_only
+    if (needs_api and not token) or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo) or not SHA.fullmatch(head):
         print("::error::the gate needs GITHUB_TOKEN, --repo OWNER/NAME and a 40-character head commit")
         return 1
     try:
@@ -231,6 +285,11 @@ def main(argv=None) -> int:
         diff_error = ""
     except GateError as e:
         changed, diff_error = [], str(e)
+    docs = doc_only(changed) and not diff_error
+    if args.print_doc_only:
+        # Fail closed: an unreadable diff prints `false`, so the stacks run.
+        print("true" if docs else "false")
+        return 0
     required, reason = decide(args.event_name, base if not diff_error else "", show(base, WORKFLOW) if base else None, show(head, WORKFLOW), changed)
     if diff_error:
         required, reason = True, f"fail closed: the changed files could not be listed ({diff_error})"
@@ -239,7 +298,7 @@ def main(argv=None) -> int:
         return 0
     return wait(lambda: api(f"https://api.github.com/repos/{args.repo}/actions/runs?head_sha={head}&per_page=100", token)["workflow_runs"],
                 lambda run: api(f"https://api.github.com/repos/{args.repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=latest", token)["jobs"],
-                head, args.timeout, args.poll, args.grace)
+                head, args.timeout, args.poll, args.grace, docs_only=docs)
 
 
 if __name__ == "__main__":

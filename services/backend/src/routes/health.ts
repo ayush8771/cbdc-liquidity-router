@@ -21,7 +21,13 @@ export function readiness(
   return { httpStatus: 200, status: "degraded" };
 }
 
-export function healthCheck(database: DatabaseProbe, inference: InferenceHealthProbe): RequestHandler {
+export function healthCheck(
+  database: DatabaseProbe,
+  inference: InferenceHealthProbe,
+  // The active mode (contract v0.5 §9, D-28). "dev" under every Phase 2 and
+  // D-24 stack, where v0.4's literal is what it was.
+  authMode: "dev" | "oidc",
+): RequestHandler {
   // Public (§3.0). Both checks run in parallel and never reject; the request
   // ID is forwarded to inference.
   return async (req, res) => {
@@ -31,7 +37,7 @@ export function healthCheck(database: DatabaseProbe, inference: InferenceHealthP
       status,
       database: databaseStatus,
       inference: inferenceStatus,
-      authMode: "dev",
+      authMode,
       time: new Date().toISOString(),
     });
   };

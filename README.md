@@ -327,7 +327,7 @@ Valid reference dates run from 2011-01-01 to 2025-09-30, excluding the gap buffe
 
 - **Tokens and roles.** Every endpoint except the two health checks needs `Authorization: Bearer <token>`. The backend stores only SHA-256 hashes of locally generated tokens, in the git-ignored `services/backend/dev-tokens.json`. Each hash maps to a user with the role `viewer` or `analyst`.
 - **No login service.** There is no login or logout endpoint. The frontend keeps the token in memory, mirrored to `sessionStorage`.
-- **Startup checks.** The backend refuses to start with `NODE_ENV=production`, or unless `AUTH_MODE=dev`.
+- **Startup checks.** The backend refuses to start with `NODE_ENV=production` under `AUTH_MODE=dev`, unless `AUTH_MODE` is `dev` or `oidc`, or with `AUTH_MODE=dev` and no `ALLOW_DEV_AUTH=true` opt-in (D-28).
 - **Local use only.** This scheme must not be exposed beyond a developer's machine or a private Compose network. Replacing it with a real identity provider is Phase 3 work.
 
 ### Integration sign-off and verified evidence

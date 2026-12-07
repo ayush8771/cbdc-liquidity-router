@@ -323,8 +323,14 @@ def test_merged_fault_stack_keeps_every_isolation_setting_and_publishes_only_web
     assert "no-new-privileges:true" in ing["security_opt"] and ing["pids_limit"] == 64
     assert set(ing["networks"]) == {"observations"} and "ports" not in ing
     assert all(str(x) == "8300" for x in ing.get("expose", [])), "only the data port may be exposed, never the control port"
-    (vol,) = ing["volumes"]
-    assert Path(vol["source"]) == REPO / "infra" / "testing" / "fault_ingestion" and vol["target"] == "/fault" and vol["read_only"]
+    # Two mounts since Phase 3.4-S3: the read-only /fault bind, and the private
+    # named spool volume the overlay adds. Nothing else, and no other host path.
+    mounts = {v["target"]: v for v in ing["volumes"]}
+    assert set(mounts) == {"/fault", "/var/lib/cbdc-ingestion/spool"}, ing["volumes"]
+    vol = mounts["/fault"]
+    assert Path(vol["source"]) == REPO / "infra" / "testing" / "fault_ingestion" and vol["read_only"]
+    spool = mounts["/var/lib/cbdc-ingestion/spool"]
+    assert spool["type"] == "volume" and spool["source"] == "ingestion-spool" and not spool.get("read_only")
     assert ing["image"] == p3.image_tag("ingestion", state["suffix"])
     assert [n for n, s in cfg["services"].items() if s.get("ports")] == ["web"]
     assert cfg["networks"]["observations"]["internal"] is True

@@ -18,19 +18,27 @@ import { ApiError } from "./errors.js";
 export const JSON_BODY_LIMIT = "100kb";
 
 const NOT_JSON = "The request body is not valid JSON.";
-const MESSAGES: Readonly<Record<string, string>> = {
-  "entity.parse.failed": NOT_JSON,
-  "entity.verify.failed": NOT_JSON, // the empty-body check below
-  "entity.too.large": `The request body is larger than ${JSON_BODY_LIMIT}.`,
-  "charset.unsupported": "The request body must be UTF-8 JSON.",
-  "encoding.unsupported": "The request body uses an unsupported content encoding.",
-  "request.aborted": "The request body was not received completely.",
-  "request.size.invalid": "The request body was not received completely.",
-};
+function messages(limit: string): Readonly<Record<string, string>> {
+  return {
+    "entity.parse.failed": NOT_JSON,
+    "entity.verify.failed": NOT_JSON, // the empty-body check below
+    "entity.too.large": `The request body is larger than ${limit}.`,
+    "charset.unsupported": "The request body must be UTF-8 JSON.",
+    "encoding.unsupported": "The request body uses an unsupported content encoding.",
+    "request.aborted": "The request body was not received completely.",
+    "request.size.invalid": "The request body was not received completely.",
+  };
+}
 
-export function jsonBody(): RequestHandler {
+/**
+ * `limit` defaults to JSON_BODY_LIMIT, so every existing caller keeps its
+ * behaviour byte for byte. AD-7 §8 bounds the context-claims body at 8 KiB,
+ * which is the only caller that passes one.
+ */
+export function jsonBody(limit: string = JSON_BODY_LIMIT): RequestHandler {
+  const MESSAGES = messages(limit);
   const parse = express.json({
-    limit: JSON_BODY_LIMIT,
+    limit,
     strict: true,
     type: "application/json",
     // Runs on the raw bytes before parsing; throwing becomes entity.verify.failed.

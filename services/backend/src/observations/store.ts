@@ -1,6 +1,7 @@
 import type { Logger } from "../logger.js";
 import { FUTURE_TOLERANCE_MS, PAIR_KEYS, pairKey } from "./constants.js";
-import { timestampMs, validateEnvelope, type FxEnvelope } from "./envelope.js";
+import { NO_INSTRUMENTS, type ObservationInstruments } from "../metrics/port.js";
+import { BOUNDARY_REJECT_REASONS, timestampMs, validateEnvelope, type FxEnvelope } from "./envelope.js";
 
 // The latest-observation state (AD-1 v0.5 §3.4): at most one current event
 // per allowlisted pair, so at most 4 events in memory. Nothing is persisted,
@@ -65,8 +66,14 @@ function stableStringify(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export function createObservationStore(options: { logger: Logger; now?: () => number }): ObservationStore {
+export function createObservationStore(options: {
+  logger: Logger;
+  now?: () => number;
+  /** Phase 3.7-S: AD-8 §7.1 instruments. Absent records nothing. */
+  instruments?: ObservationInstruments;
+}): ObservationStore {
   const now = options.now ?? Date.now;
+  const instruments = options.instruments ?? NO_INSTRUMENTS;
   const log = createRateLimitedLog(options.logger, now);
   const currents = new Map<string, { event: FxEnvelope; sourceMs: number; content: string }>();
   const counts = new Map<string, number>();
@@ -83,6 +90,13 @@ export function createObservationStore(options: { logger: Logger; now?: () => nu
   function ingest(raw: unknown, receivedAtMs: number): ApplyResult {
     const validated = validateEnvelope(raw);
     if (!validated.ok) {
+      instruments.event("rejected");
+      // Phase 3.7-L S4: a refusal that is the TRUST BOUNDARY'S, not a schema
+      // slip — an unapproved source, an event type this boundary never admits,
+      // or real data offered where only synthetic is allowed. AD-8 §7.3's B-1
+      // calls it a safety property, not a performance one, and until now the
+      // counter it reads was never written by anything.
+      if (BOUNDARY_REJECT_REASONS.includes(validated.reason)) instruments.adapterFault("boundary");
       refuse("rejected", validated.reason, validated.eventId);
       return { kind: "rejected", reason: validated.reason };
     }
@@ -90,7 +104,11 @@ export function createObservationStore(options: { logger: Logger; now?: () => nu
     const pair = pairKey(event.payload.base_currency, event.payload.quote_currency);
 
     if (event.validation.status !== "validated") {
-      for (const reason of event.validation.reasons) count(`quarantined.${reason}`);
+      instruments.event("quarantined");
+      for (const reason of event.validation.reasons) {
+        count(`quarantined.${reason}`);
+        instruments.quarantined(reason);
+      }
       log(`quarantined:${event.validation.reasons.join(",")}`, "observation event quarantined", {
         reasons: event.validation.reasons,
         eventId: event.event_id,
@@ -100,6 +118,7 @@ export function createObservationStore(options: { logger: Logger; now?: () => nu
 
     const sourceTimestamp = event.timestamps.source_timestamp;
     if (sourceTimestamp === null) {
+      instruments.event("rejected");
       refuse("rejected", "null_source_timestamp", event.event_id);
       return { kind: "rejected", reason: "null_source_timestamp" };
     }
@@ -112,6 +131,9 @@ export function createObservationStore(options: { logger: Logger; now?: () => nu
     const stamps = [sourceMs, timestampMs(event.timestamps.retrieved_at), timestampMs(event.timestamps.emitted_at)];
     if (review !== null && typeof review.reviewed_at === "string") stamps.push(timestampMs(review.reviewed_at));
     if (stamps.some((ms) => (ms as number) > limit)) {
+      // Withheld, not an outcome of §6.1's closed set: counted as `rejected`
+      // for the accounting identity, because the event never becomes current.
+      instruments.event("rejected");
       refuse("withheld", "future", event.event_id);
       return { kind: "future", pair };
     }
@@ -121,8 +143,10 @@ export function createObservationStore(options: { logger: Logger; now?: () => nu
       if (held.event.event_id !== event.event_id) continue;
       if (key === pair && held.content === content) {
         count("duplicate");
+        instruments.event("duplicate");
         return { kind: "duplicate", pair };
       }
+      instruments.event("conflict");
       refuse("conflict", "event_id", event.event_id);
       return { kind: "conflict", pair };
     }
@@ -131,9 +155,11 @@ export function createObservationStore(options: { logger: Logger; now?: () => nu
     if (held !== undefined) {
       if (sourceMs < held.sourceMs) {
         count("late");
+        instruments.event("late");
         return { kind: "late", pair };
       }
       if (sourceMs === held.sourceMs) {
+        instruments.event("conflict");
         refuse("conflict", "tie", event.event_id);
         return { kind: "tie_conflict", pair };
       }
@@ -142,6 +168,19 @@ export function createObservationStore(options: { logger: Logger; now?: () => nu
     if (!PAIR_KEYS.includes(pair)) throw new Error("unreachable: pair outside the allowlist");
     currents.set(pair, { event, sourceMs, content });
     count("accepted");
+    instruments.event("validated");
+    // AD-8 §3.2 and §3.3, all on ONE clock each: T0-T1 and T1-T2 are the
+    // producer's own stamps, T2-T4 is measured from `emitted_at` to Express's
+    // receive time on the single host of F-6 (§10: never a cross-machine
+    // subtraction). A clock-skew artefact shows as a negative figure, which is
+    // clamped to 0 rather than recorded as a negative latency.
+    const retrievedMs = timestampMs(event.timestamps.retrieved_at);
+    const emittedMs = timestampMs(event.timestamps.emitted_at);
+    if (retrievedMs !== undefined) instruments.sourceDelay(Math.max(0, retrievedMs - sourceMs));
+    if (retrievedMs !== undefined && emittedMs !== undefined) {
+      instruments.segment("T1-T2", Math.max(0, emittedMs - retrievedMs));
+    }
+    if (emittedMs !== undefined) instruments.segment("T3-T4", Math.max(0, receivedAtMs - emittedMs));
     return { kind: "update", pair, event };
   }
 

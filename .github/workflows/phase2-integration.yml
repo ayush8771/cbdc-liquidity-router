@@ -125,6 +125,30 @@ jobs:
       - name: Apply the migrations
         run: npx prisma migrate deploy
 
+      # Provision the Phase 3 roles so the role-gated integration suites (observed storage,
+      # provenance isolation) RUN here instead of describe-skipping. This strengthens coverage;
+      # the no-skip guard below is unchanged. db-roles.sql grants on schema public (no database
+      # name is hardcoded), and the role passwords are generated into files that apply-db-roles.mjs
+      # reads. Under the service's `trust` auth the password is ignored at connect, so it is the
+      # GRANTs that the isolation suites exercise.
+      - name: Provision the Phase 3 database roles
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/db-secrets"; mkdir -p "$d"
+          for f in app retention seed obs_reader review_reader; do openssl rand -hex 16 > "$d/$f"; done
+          DB_APP_PASSWORD_FILE="$d/app" \
+          DB_RETENTION_PASSWORD_FILE="$d/retention" \
+          DB_SEED_PASSWORD_FILE="$d/seed" \
+          DB_OBS_READER_PASSWORD_FILE="$d/obs_reader" \
+          DB_REVIEW_READER_PASSWORD_FILE="$d/review_reader" \
+          npm run db:roles
+          # Passwordless URLs: trust auth needs no password, and none is written to the log or env file.
+          {
+            echo "CBDC_APP_DATABASE_URL=postgresql://cbdc_app@127.0.0.1:5432/cbdc_router_test"
+            echo "CBDC_OBS_READER_DATABASE_URL=postgresql://cbdc_obs_reader_observed@127.0.0.1:5432/cbdc_router_test"
+            echo "CBDC_REVIEW_READER_DATABASE_URL=postgresql://cbdc_review_reader_observed@127.0.0.1:5432/cbdc_router_test"
+          } >> "$GITHUB_ENV"
+
       - name: Backend tests (unit and PostgreSQL integration)
         run: |
           set -euo pipefail

@@ -1,0 +1,47 @@
+# TEST-ONLY override for the Phase 3.7-S acceptance item A-10: ONE Compose run with every
+# 3.4-S, 3.5-S and 3.6-S feature on at once, which 3.4-S limitation L-7 records as never done.
+# NEVER part of the default stack.
+#
+# It is passed explicitly, after infra/compose.yaml, infra/compose.observations.yaml and
+# infra/compose.review-test.yaml, by `CBDC_ALL_FEATURES=1 bash infra/scripts/review_stack.sh`:
+#
+#   docker compose -f infra/compose.yaml -f infra/compose.observations.yaml \
+#                  -f infra/compose.review-test.yaml -f infra/compose.allfeatures-test.yaml \
+#                  --profile full --profile observations ...
+#
+# Without those extra files nothing here applies, so a stack started any other way is the
+# approved D-24 default: the generator and GET /v1/latest are the service default, and
+# CONTEXT_CLAIMS, OBSERVATIONS_ROUTE_STATUS, REVIEW_QUEUE, OBSERVATIONS_HANDOFF and
+# OBSERVABILITY are all off. Each being off by default is a property of the code
+# (services/backend/src/config/config.ts), not of this file; this file only turns them on for
+# one test run.
+#
+# What it changes, and nothing else: the two backend flags that have NO pass-through in any
+# other Compose file. OBSERVATIONS_HANDOFF and OBSERVABILITY already have one in
+# compose.observations.yaml, REVIEW_QUEUE is set by compose.review-test.yaml, and
+# CBDC_INGESTION_SPOOL_DIR is the ingestion half of the handoff, also a pass-through there.
+#
+# No credential, image, service, network, volume, port or privilege is defined or changed here,
+# and no gate is touched. All four stay CLOSED.
+services:
+  backend:
+    environment:
+      # Phase 3.5-S2 (AD-7 §8): the displayed-context claim route. It needs DATABASE_URL, which
+      # the review overlay already points at cbdc_app, so the claim INSERT runs under the real
+      # AD-11 Part A privilege split and the 3.5-S2 GRANT INSERT on ContextClaim is exercised.
+      CONTEXT_CLAIMS: "on"
+      # Phase 3.5-S (AD-7 §5): route_status frames on an open stream. It needs OBSERVATIONS_URL,
+      # which the observations overlay sets.
+      OBSERVATIONS_ROUTE_STATUS: "on"
+      # The connection stays the review overlay's **cbdc_app**, so every write in this run --
+      # the review flow's, the context claim's AND the durable handoff's -- happens under the
+      # real AD-11 Part A split. That was impossible until 5 December 2026: with the handoff on,
+      # the backend exited 1 at start-up with
+      #
+      #   P2010 / 42501  ERROR: permission denied for table ObservationHandoffCursor
+      #
+      # from `handoffRunner.start()`. The owner then authorized the minimal grants on the three
+      # handoff tables (infra/scripts/db-roles.sql; docs/PHASE3_37S_HANDOFF_GRANT.md), which is
+      # the gap 3.5-S's exit record disclosed for "3.4-S's P-2 and P-4 tables". Nothing here
+      # overrides DATABASE_URL: this file adds only the two flags that have no pass-through
+      # anywhere else.

@@ -335,7 +335,10 @@ class Checker:
         if fx["source"] not in ("illustrative", "phase1_derived", "engine_generated"):
             self.fail(rel, f"unknown source {fx['source']!r}")
         req, resp = fx["request"], fx["response"]
-        status, body = resp["status"], resp["body"]
+        # A 204 and a 302 carry no body, so 'body' is optional and its ABSENCE is meaningful:
+        # it is checked against the documented response below.
+        status, body = resp["status"], resp.get("body")
+        has_body = "body" in resp
         req_headers = {k.lower(): v for k, v in req.get("headers", {}).items()}
         resp_headers = {k.lower(): v for k, v in resp.get("headers", {}).items()}
 
@@ -360,9 +363,11 @@ class Checker:
             return
 
         # security: every app operation except health needs a bearer token, unless the fixture is a 401
+        # A cookie session (contract v0.5 §1) sends no Authorization header: the cookie IS the
+        # credential, so either one satisfies a secured operation.
         secured = op.get("security", self.specs[api].get("security", []))
-        if secured and status != 401 and "authorization" not in req_headers:
-            self.fail(rel, "secured operation without an Authorization header")
+        if secured and status != 401 and "authorization" not in req_headers and "cookie" not in req_headers:
+            self.fail(rel, "secured operation without an Authorization header or a session cookie")
 
         self.check_query(rel, api, op, req.get("query", {}))
         request_ok = self.check_request_body(rel, api, op, req, fx.get("request_valid", True), status, body)
@@ -376,7 +381,20 @@ class Checker:
         documented = self.deref(api, responses[str(status)])
         schema = documented.get("content", {}).get("application/json", {}).get("schema")
         if schema is None:
+            # The response is documented as carrying no content (204, and the OIDC 302s, whose
+            # meaning is in Location and Set-Cookie). Then a body must not be invented, and the
+            # documented headers must be present.
+            if "content" not in documented:
+                if has_body:
+                    self.fail(rel, f"status {status} of {template} is documented with no content, but the fixture has a body")
+                for header in documented.get("headers", {}):
+                    if header.lower() not in resp_headers:
+                        self.fail(rel, f"status {status} of {template} documents a {header} header the fixture does not set")
+                return
             self.fail(rel, f"status {status} of {template} has no JSON schema")
+            return
+        if not has_body:
+            self.fail(rel, f"status {status} of {template} documents a JSON body the fixture does not have")
             return
         response_ok = self.check_schema(rel, api, schema, body, "response")
         if isinstance(body, dict) and "error" in body:
@@ -588,7 +606,7 @@ class Checker:
             self.fail(rel, f"totals {body['totals']} do not match the stored transactions {want}")
         decisions = {}
         for frel, fx in self.fixtures.items():
-            b = fx["response"]["body"]
+            b = fx["response"].get("body")  # a 204 or 302 fixture has none
             if frel.startswith("app/transactions/") and isinstance(b, dict) and b.get("decision"):
                 decisions[b["id"]] = b["decision"]
 
@@ -959,7 +977,10 @@ class Checker:
                 for method, op in item.items():
                     if method not in ("get", "post", "put", "patch", "delete"):
                         continue
-                    successes = [s for s in op["responses"] if s.startswith("2")]
+                    # A 3xx counts too. The OIDC login and callback endpoints (contract v0.5 §1)
+                    # declare 302 as their ONLY non-error response, so a 2xx-only rule could never
+                    # be satisfied for them and reported a missing fixture that cannot exist.
+                    successes = [s for s in op["responses"] if s.startswith(("2", "3"))]
                     covered = any(fx["request"]["method"].lower() == method
                                   and self.find_operation(api, method, fx["request"]["path"])[0] == template
                                   and str(fx["response"]["status"]) in successes for fx in mine.values())
@@ -967,7 +988,7 @@ class Checker:
                         self.fail(f"coverage/{api}", f"no success fixture for {method.upper()} {template}")
             optional = set(self.specs[api].get("x-passthrough-codes", []))
             used = {fx["response"]["body"]["error"]["code"] for fx in mine.values()
-                    if isinstance(fx["response"]["body"], dict) and "error" in fx["response"]["body"]}
+                    if isinstance(fx["response"].get("body"), dict) and "error" in fx["response"]["body"]}
             for code in self.specs[api].get("x-error-status", {}):
                 if code not in used and code not in optional:
                     self.fail(f"coverage/{api}", f"no fixture for error code {code}")

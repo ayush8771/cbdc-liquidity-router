@@ -45,9 +45,19 @@ def a_record() -> dict:
 def test_the_shipped_registry_loads_cleanly():
     registry = load_registry()
     assert registry.records, "the shipped registry must hold at least one record"
-    for record in registry.records:
-        assert record.provenance_class == "synthetic", (
-            "Phase 3.3-A ships synthetic records only (authorization §8 item 1)")
+    real = [r for r in registry.records if r.provenance_class != "synthetic"]
+    # Phase 3.6-L-partial S1 adds the second Gate 3-approved real record. The
+    # assertion's intent is unchanged: EVERY real record is gate-approved and
+    # confined to one host, and anything else needs its own gate decision.
+    assert [r.source_id for r in real] == ["ecb.fx.reference", "govuk.bank_holidays"], (
+        "the shipped registry holds the synthetic records plus exactly the two Gate "
+        "3-approved real records (3.3-L §1, 3.6-L-partial S1); anything else needs its own "
+        "gate decision")
+    for record in real:
+        assert record.gate3_decision_ref["status"] == "active"
+        assert len(record.egress_allowlist) == 1, "one host per real source (A-7, L-G6)"
+    assert real[0].egress_allowlist == ("data-api.ecb.europa.eu",)
+    assert real[1].egress_allowlist == ("www.gov.uk",)
 
 
 def test_the_positive_control_starts_cleanly():

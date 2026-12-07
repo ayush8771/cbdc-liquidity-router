@@ -113,8 +113,15 @@ def test_the_package_imports_nothing_from_phase_1_or_inference_at_runtime():
 
 
 # Plain substrings: none of these has an innocent reading in this component.
-SUSPICIOUS = ("https://", "http://localhost", "api_key", "apikey", "secret", "password",
-              "bearer")
+SUSPICIOUS = ("http://localhost", "api_key", "apikey", "secret", "password", "bearer")
+
+# A provider URL is forbidden; **the bare scheme is not**. Phase 3.3-L's registry
+# validator checks that a real source's endpoint is `https://`-schemed and splits
+# its host out of the string, so the literal appears in code with no host after
+# it. The pattern therefore requires a host character, which still catches any
+# real URL — the thing the control exists to stop. The one authorized host lives
+# in `registry/sources.json`, which is configuration under review, not code.
+URL_PATTERN = re.compile(r"https?://[\w\-]", re.IGNORECASE)
 
 # `Authorization` needs a pattern rather than a substring. The **HTTP header** is
 # forbidden; the English word is not, and `registry.py` legitimately cites "the
@@ -141,6 +148,7 @@ def test_no_source_names_an_external_host_or_a_credential():
         code = code_only(path)
         for needle in SUSPICIOUS:
             assert needle not in code.lower(), f"{path.name} mentions {needle!r}"
+        assert URL_PATTERN.search(code) is None, f"{path.name} names a provider URL"
         assert HEADER_PATTERN.search(code) is None, f"{path.name} names the Authorization header"
         assert TOKEN_PATTERN.search(code) is None, f"{path.name} names a token value"
 
@@ -149,6 +157,9 @@ def test_the_host_and_token_patterns_actually_match_what_they_claim():
     """The two patterns are narrower than a substring search, so they are tested
     against both a breach and the innocent text they must not flag. Without this
     a typo in either pattern would make the control above silently vacuous."""
+    assert URL_PATTERN.search("endpoint = 'https://data-api.example.invalid'")
+    assert URL_PATTERN.search("http://10.0.0.1/fx")
+    assert URL_PATTERN.search("""endpoint.startswith("https://")""") is None
     assert HEADER_PATTERN.search("headers = {'Authorization': 'x'}")
     assert HEADER_PATTERN.search("raw = 'Authorization: Bearer x'")
     assert HEADER_PATTERN.search("the Phase 3.3-A authorization §8 items 1 and 2") is None
@@ -188,13 +199,51 @@ WRITE_NEEDLES = ("write_text", "write_bytes", "os.remove", "os.rename", "os.repl
 OPEN_FOR_WRITING = re.compile(r"""open\([^)]*["'][rwax+bt]*[wax+]""")
 
 
+# Phase 3.4-S3: `spool.py` is the ONE module authorized to write, under the
+# narrow AD-1 §3.6 [P-6] amendment (one named volume at the spool directory;
+# docs/PHASE3_34S3_AUTHORIZATION.md §2). Every other module still writes
+# nothing, and the exemption is one file name, not a relaxed rule.
+WRITE_EXEMPT = ("spool.py",)
+# The first argument of every `open(..., "w"/"a"/"x")` in the spool module.
+WRITE_TARGET = re.compile(r"open\(([^,]+),\s*.[wax]")
+
+
 def test_the_component_writes_no_file():
-    """No write, no delete, no rename, anywhere in the package."""
+    """No write, no delete, no rename, anywhere in the package but the spool."""
     for path in SOURCES:
+        if path.name in WRITE_EXEMPT:
+            continue
         code = code_only(path)
         for needle in WRITE_NEEDLES:
             assert needle not in code, f"{path.name} writes to the filesystem: {needle}"
         assert OPEN_FOR_WRITING.search(code) is None, f"{path.name} opens a file for writing"
+
+
+def test_the_spool_writes_only_inside_its_own_directory():
+    """The one authorized writer writes nowhere else.
+
+    Every path it opens, replaces or creates is built from `self.directory`, so
+    no host path, no package path and no absolute location outside the
+    configured spool directory can be written. `self.directory` itself comes
+    from `CBDC_INGESTION_SPOOL_DIR`, which is empty by default and disables the
+    spool entirely.
+    """
+    spool = next(p for p in SOURCES if p.name == "spool.py")
+    code = code_only(spool)
+    # The only two names it writes to are the two properties below, plus their
+    # ".tmp" forms; both are os.path.join(self.directory, ...).
+    assert 'os.path.join(self.directory, SPOOL_FILE)' in code
+    assert 'os.path.join(self.directory, ACK_FILE)' in code
+    for write in re.findall(WRITE_TARGET, code):
+        assert write in ("self._path", "tmp", "self._ack_path"), write
+    for replaced in re.findall(r"os\.replace\(([^)]*)\)", code):
+        assert replaced in ("tmp, self._path", "tmp, self._ack_path"), replaced
+    assert re.findall(r"os\.makedirs\(([^,)]*)", code) == ["self.directory"]
+    # And nothing else in the package constructs a spool path.
+    for path in SOURCES:
+        if path.name == "spool.py":
+            continue
+        assert "SPOOL_FILE" not in code_only(path), path.name
 
 
 def test_the_write_pattern_actually_matches_a_write():
@@ -211,7 +260,16 @@ def test_the_only_files_the_package_reads_are_its_own_registry_records():
     package (§7.4). Asserted so an approved read cannot quietly become a read of
     a mounted path, a config file or a fixture — AD-1 §1 forbids mounting project
     files, and this is the control that would notice."""
-    readers = [path for path in SOURCES if "read_text" in code_only(path)]
-    assert [path.name for path in readers] == ["registry.py"], readers
+    readers = sorted(path.name for path in SOURCES if "read_text" in code_only(path))
+    # Phase 3.3-L adds one reader: the TARGET closing-day calendar, which
+    # D-G3-8 requires to be **configuration, not code**. It is a third file in
+    # the SAME packaged registry directory, so the control's intent is intact.
+    assert readers == ["ecb_fx.py", "registry.py"], readers
     code = code_only(PACKAGE / "adapters" / "registry.py")
     assert "SOURCES_PATH" in code and "ALLOCATIONS_PATH" in code
+    ecb = code_only(PACKAGE / "adapters" / "ecb_fx.py")
+    assert "CALENDAR_PATH" in ecb, "the calendar read goes through the module's own constant"
+    from cbdc_ingestion.adapters.ecb_fx import CALENDAR_PATH
+
+    assert CALENDAR_PATH.parent == PACKAGE / "registry", CALENDAR_PATH
+    assert CALENDAR_PATH.is_file(), "the calendar must ship inside the package"

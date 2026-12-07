@@ -9,6 +9,7 @@ configuration, so acceptance checks can run against real containers without touc
   python infra/scripts/p3_stack.py down    --project NAME [--root DIR]   remove ONLY what that project created
   python infra/scripts/p3_stack.py run     [--root DIR] [--port N] [--keep]   up, smoke, then down (always, unless --keep)
   python infra/scripts/p3_stack.py fault   --project NAME --scenario S [--root DIR]   steer the fake ingestion (needs up --fault)
+  python infra/scripts/p3_stack.py restart --project NAME --service backend [--root DIR]   bounce ONE service, for reconnect timing
 
 `up --fault` and `run --fault` swap the ingestion process for the test-only fake (infra/compose.observations-test.yaml); the
 control interface is the container's own loopback, reached only through `docker compose exec`, so no control port is published.
@@ -44,6 +45,9 @@ REPO = Path(__file__).resolve().parents[2]
 COMPOSE = REPO / "infra" / "compose.yaml"
 OVERLAY = REPO / "infra" / "compose.observations.yaml"
 FAULT_OVERLAY = REPO / "infra" / "compose.observations-test.yaml"  # TEST-ONLY: the fake ingestion (infra/testing/fault_ingestion/)
+TLS_OVERLAY = REPO / "infra" / "compose.tls.yaml"  # Phase 3.7-L S1: the private TLS listener, off unless --tls
+CERT_GENERATOR = REPO / "infra" / "scripts" / "gen_tls_cert.sh"
+HSTS_MAX_AGE = 60  # deliberately short (Q-2, BL-7): 127.0.0.1 is shared with every other local project
 SMOKE = REPO / "e2e" / "api-smoke.py"
 ENV_EXAMPLES = REPO / "infra" / "env"
 PROJECT_RE = re.compile(r"^cbdc-p3s-[0-9a-f]{8}$")
@@ -102,7 +106,16 @@ def is_inside(child: Path, parent: Path) -> bool:
         return False
 
 
-def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: bool = False, load_users: int = 0, observations: bool = True) -> dict:
+# Variables a harness may set on a disposable stack. Each is a pass-through that the overlay
+# leaves EMPTY by default, so a stack started without them is the approved D-24 default
+# (Phase 3.7-S: CBDC_INGESTION_LOAD_MODE is S2's load mode, OBSERVABILITY is S1's metrics
+# surface). Nothing else may be injected: the list is closed so a harness cannot quietly
+# reconfigure a service.
+ALLOWED_EXTRA_ENV = ("CBDC_INGESTION_LOAD_MODE", "CBDC_INGESTION_SPOOL_DIR", "OBSERVATIONS_HANDOFF", "OBSERVABILITY")
+
+
+def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: bool = False, load_users: int = 0, observations: bool = True,
+                   extra_env: dict | None = None, tls: bool = False) -> dict:
     """Writes the disposable configuration for one project and returns its state. Secrets are written, never returned."""
     root = Path(root)
     if is_inside(root, REPO):
@@ -131,7 +144,26 @@ def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: 
     smoke.chmod(0o600)
     images = work / "images.yaml"
     images.write_text("services:\n" + "".join(f"  {s}:\n    image: {image_tag(s, suffix)}\n" for s in SERVICES if observations or s != "ingestion"), encoding="utf-8", newline="\n")
-    state = {"project": project, "suffix": suffix, "port": port, "work": str(work), "commit": commit, "fault": bool(fault), "users": len(users), "observations": bool(observations)}
+    extra = {k: str(v) for k, v in (extra_env or {}).items()}
+    unknown = sorted(set(extra) - set(ALLOWED_EXTRA_ENV))
+    if unknown:
+        raise HarnessError(f"refusing to set {', '.join(unknown)}: only {', '.join(ALLOWED_EXTRA_ENV)} may be injected")
+    state = {"project": project, "suffix": suffix, "port": port, "work": str(work), "commit": commit, "fault": bool(fault), "users": len(users), "observations": bool(observations), "extra_env": extra}
+    if tls:
+        # Phase 3.7-L S1: generated here, under the disposable work directory,
+        # which is outside the checkout by the check at the top of this function.
+        # The generator refuses a directory inside the repository as well, and the
+        # certificate is valid for a day, so nothing left behind keeps working.
+        certs = work / "tls"
+        subprocess.run(["bash", str(CERT_GENERATOR), str(certs), "good", "localhost"],
+                       check=True, capture_output=True, text=True)
+        # A second ephemeral port, which the kernel may hand back as the web port it just
+        # released. A duplicate host binding fails `compose up` loudly, but asserting it here
+        # costs one loop.
+        tls_port = pick_port(None)
+        while tls_port == port:
+            tls_port = pick_port(None)
+        state["tls"] = {"dir": str(certs), "port": tls_port, "hsts_max_age": HSTS_MAX_AGE}
     (work / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
     return state
 
@@ -157,7 +189,7 @@ def compose_args(state: dict, *extra_profiles: str) -> list[str]:
     work = Path(state["work"])
     plain = state.get("observations", True) is False  # the Phase 2 stack alone: the baseline for "observations absent" (AD-6 T-1)
     profiles = ["full", *([] if plain else ["observations"]), *extra_profiles]
-    files = [COMPOSE] + ([] if plain else [OVERLAY] + ([FAULT_OVERLAY] if state.get("fault") else [])) + [work / "images.yaml"]  # images last: they win
+    files = [COMPOSE] + ([] if plain else [OVERLAY] + ([FAULT_OVERLAY] if state.get("fault") else [])) +             ([TLS_OVERLAY] if state.get("tls") else []) + [work / "images.yaml"]  # images last: they win
     return ["docker", "compose", "-p", state["project"], *[a for f in files for a in ("-f", str(f))],
             *[a for p in profiles for a in ("--profile", p)]]
 
@@ -169,6 +201,13 @@ def compose_env(state: dict) -> dict:
         env.pop(k, None)  # the command line is the only source of files, project and profiles
     env.update(CBDC_ENV_DIR=str(work / "env"), CBDC_DEV_TOKENS_FILE=str(work / "dev-tokens.json"),
                WEB_HOST_PORT=str(state["port"]), CBDC_GIT_COMMIT=state.get("commit", ""))
+    tls = state.get("tls")
+    if tls:
+        env.update(CBDC_TLS_DIR=str(tls["dir"]), WEB_TLS_HOST_PORT=str(tls["port"]),
+                   WEB_HSTS_MAX_AGE=str(tls["hsts_max_age"]))
+    for key, value in (state.get("extra_env") or {}).items():
+        if key in ALLOWED_EXTRA_ENV:  # checked again here: the state file is on disk between calls
+            env[key] = str(value)
     return env
 
 
@@ -184,17 +223,47 @@ def git_commit() -> str:
         return ""
 
 
+def cached_build(cmd: list[str], service: str) -> list[str]:
+    """`cmd` rewritten to use a shared BuildKit layer cache, when one is configured.
+
+    Phase 3.3-L CI optimization **R-2**
+    (docs/PHASE3_CI_OBSERVATIONS_ANALYSIS.md): the same images are built about
+    seven times per CI run across four jobs, each on a fresh runner with nothing
+    shared. `P3_BUILD_CACHE=gha` turns each `docker build` into a
+    `docker buildx build --load` with GitHub's cache as both source and
+    destination, scoped per service so the six images do not evict each other.
+
+    **It is commit-safe by construction.** A BuildKit cache entry is keyed by
+    the *content* of the build context and the instruction that produced it, not
+    by a tag or a branch, so changed sources produce different layers and a hit
+    can only ever return a layer identical to the one this commit would build.
+    `--load` leaves the image in the local store under the same tag, so Compose
+    sees exactly what a plain build would leave.
+
+    **Off by default, and local runs are unchanged**: with the variable unset
+    this returns `cmd` untouched, which is what every developer machine and
+    every existing test sees.
+    """
+    mode = (os.environ.get("P3_BUILD_CACHE") or "").strip().lower()
+    if mode != "gha" or cmd[:2] != ["docker", "build"]:
+        return cmd
+    scope = f"p3s-{service}"
+    return ["docker", "buildx", "build", "--load",
+            "--cache-from", f"type=gha,scope={scope}",
+            "--cache-to", f"type=gha,mode=max,scope={scope}", *cmd[2:]]
+
+
 def build_commands(state: dict) -> list[list[str]]:
     sfx, commit = state["suffix"], state.get("commit", "")
     t = lambda s: image_tag(s, sfx)  # noqa: E731
-    return [
+    return [cached_build(c, c[c.index("-t") + 1].split(":")[0].replace("cbdc-p3s-", "")) for c in [
         ["docker", "build", "-t", t("backend"), "services/backend"],
         ["docker", "build", "--target", "migrate", "-t", t("migrate"), "services/backend"],
         ["docker", "build", "--target", "build", "-t", t("seed"), "services/backend"],
         ["docker", "build", *[a for b in state.get("web_args", ["VITE_OBSERVATIONS=on"]) for a in ("--build-arg", b)], "-t", t("web"), "services/web"],
         ["docker", "build", "-f", "services/inference/Dockerfile", "--build-arg", f"CBDC_GIT_COMMIT={commit}", "-t", t("inference"), "."],
         ["docker", "build", "-t", t("ingestion"), "services/ingestion"],
-    ][: None if state.get("observations", True) else -1]  # the plain stack builds no ingestion image
+    ]][: None if state.get("observations", True) else -1]  # the plain stack builds no ingestion image
 
 
 def container_state(state: dict, service: str) -> str:
@@ -235,14 +304,20 @@ def seed(state: dict) -> None:
         raise RuntimeError(f"expected {state.get('users', 2)} development users after seeding")
 
 
-def up(root: Path, port: int | None = None, fault: bool = False, load_users: int = 0, observations: bool = True, web_args: list | None = None) -> dict:
-    """`web_args`: web image build arguments, only for the browser acceptance (default: VITE_OBSERVATIONS=on, as before)."""
+def up(root: Path, port: int | None = None, fault: bool = False, load_users: int = 0, observations: bool = True, web_args: list | None = None,
+       extra_env: dict | None = None, tls: bool = False) -> dict:
+    """`web_args`: web image build arguments, only for the browser acceptance (default: VITE_OBSERVATIONS=on, as before).
+
+    `extra_env`: ALLOWED_EXTRA_ENV pass-throughs for one disposable stack (Phase 3.7-S).
+    """
     suffix = new_suffix()
-    state = prepare_config(root, suffix, pick_port(port), git_commit(), fault, load_users, observations)
+    state = prepare_config(root, suffix, pick_port(port), git_commit(), fault, load_users, observations, extra_env, tls)
     if web_args is not None:
         state["web_args"] = list(web_args)
         (Path(state["work"]) / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
-    print(f"project {state['project']} (port {state['port']}, root {Path(state['work']).parent})", flush=True)
+    print(f"project {state['project']} (port {state['port']}"
+          + (f", TLS {state['tls']['port']}" if state.get("tls") else "")
+          + f", root {Path(state['work']).parent})", flush=True)
     try:
         for cmd in build_commands(state):
             run(cmd)
@@ -264,6 +339,28 @@ def set_fault(state: dict, scenario: str) -> str:
     if out.returncode != 0:
         raise RuntimeError(f"the fake ingestion refused scenario {scenario!r}: {out.stdout.strip()[:200]}")
     return out.stdout.strip()
+
+
+# The only services a harness may bounce. `backend` is the one AD-8 section 3.4 needs: dropping it
+# ends every SSE stream, which is the recoverable cause the real client must reconnect from.
+# `ingestion` was added for AD-8 section 8.3 drill R-1, "kill and restart ingestion under load",
+# which cannot be run without it (Phase 3.7-S slice S4). Postgres and the web/edge proxy are
+# deliberately NOT here: bouncing the database would measure something else, and drill R-5 destroys
+# and restores its CONTENTS instead, with the server still running.
+RESTARTABLE = ("backend", "ingestion")
+
+
+def restart_service(state: dict, service: str) -> str:
+    """Restarts one allowed service and returns at once, WITHOUT waiting for health.
+
+    The caller measures the recovery itself: AD-8 section 3.4 starts the reconnect interval at "the backend is
+    reachable through the edge proxy", and wait_healthy() polls every 5 s -- the same order as the 5 000 ms
+    budget -- so waiting here would destroy the figure. The caller polls the published port instead.
+    """
+    if service not in RESTARTABLE:
+        raise HarnessError(f"refusing to restart {service!r}: only {', '.join(RESTARTABLE)} may be bounced")
+    run(compose_args(state) + ["restart", "-t", "5", service], env=compose_env(state), timeout=180)
+    return f"restarted {service}"
 
 
 def smoke(state: dict) -> int:
@@ -304,30 +401,35 @@ def cleanup(state: dict, root: Path) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=["up", "smoke", "down", "run", "fault"])
+    ap.add_argument("command", choices=["up", "smoke", "down", "run", "fault", "restart"])
     ap.add_argument("--root", type=Path, default=default_root(), help="where disposable configuration lives (outside the checkout)")
     ap.add_argument("--project", help="the project to act on (smoke, down)")
     ap.add_argument("--port", type=int, help="host port for the web service on 127.0.0.1 (default: any free port)")
     ap.add_argument("--fault", action="store_true", help="up, run: use the test-only fake ingestion")
     ap.add_argument("--scenario", help="fault: the scenario to set (infra/testing/fault_ingestion/scenarios.py)")
+    ap.add_argument("--service", help=f"restart: the service to bounce ({', '.join(RESTARTABLE)})")
     ap.add_argument("--load-users", type=int, default=0, help="up, run: extra viewer users (for global stream-limit checks)")
     ap.add_argument("--no-observations", action="store_true", help="up, run: the plain Phase 2 stack, without the overlay (AD-6 T-1 baseline)")
+    ap.add_argument("--tls", action="store_true", help="up, run: also publish a TLS listener with HSTS (Phase 3.7-L S1); the plaintext port stays")
     ap.add_argument("--keep", action="store_true", help="run: leave the stack up afterwards")
     args = ap.parse_args(argv)
     try:
         if args.command == "up":
-            up(args.root, args.port, args.fault, args.load_users, not args.no_observations)
+            up(args.root, args.port, args.fault, args.load_users, not args.no_observations, tls=args.tls)
             return 0
-        if args.command in ("smoke", "down", "fault"):
+        if args.command in ("smoke", "down", "fault", "restart"):
             state = load_state(args.root, args.project)
             if args.command == "fault":
                 print(set_fault(state, args.scenario or ""))
+                return 0
+            if args.command == "restart":
+                print(restart_service(state, args.service or ""))
                 return 0
             if args.command == "smoke":
                 return 1 if smoke(state) else 0
             cleanup(state, args.root)
             return 0
-        state = up(args.root, args.port, args.fault, args.load_users, not args.no_observations)
+        state = up(args.root, args.port, args.fault, args.load_users, not args.no_observations, tls=args.tls)
         try:
             return 1 if smoke(state) else 0
         finally:

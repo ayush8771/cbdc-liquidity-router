@@ -21,6 +21,12 @@ from cbdc_ingestion.canonical import (CanonicalizationError, canonicalize, paylo
 AD4_SECTION10_SHA256 = "22fe8747cb6a035235c3ad84c45c5214d271941c784a5a2e4cc0c8c048798ca4"
 
 
+APOSTROPHE = chr(0x2019)
+SURROGATE = chr(0xD800)
+NONCHAR_FFFE = chr(0xFFFE)
+NONCHAR_FFFF = chr(0xFFFF)
+
+
 def test_ad4_section10_hash_is_reproduced():
     payload = {"base_currency": "USD", "quote_currency": "INR", "rate": "1.2345", "rate_type": "mid"}
     assert payload_sha256("fx_rate", payload) == AD4_SECTION10_SHA256
@@ -82,16 +88,62 @@ def test_matches_rfc8785_on_every_vector(hash_vectors):
 
 # ------------------------------------------------------------------ the subset
 def test_the_subset_refuses_what_it_cannot_guarantee():
-    """P-9's subset is enforced, not assumed: anything outside it raises.
+    """What P-9 still refuses, enforced rather than assumed.
 
-    Numbers and booleans are refused because AD-4 §4 carries every number as a
-    decimal string precisely so that JSON number formatting cannot change a hash;
-    non-ASCII is refused because RFC 8785's escaping and UTF-16 key ordering are
-    where a hand-written canonicalizer would silently differ.
+    Numbers and booleans stay refused because AD-4 section 4 carries every
+    number as a decimal string precisely so that JSON number formatting cannot
+    change a hash. Since B1-B option (ii) (7 December 2026) non-ASCII and
+    control characters are CANONICALIZED, not refused; what remains outside the
+    subset is a value with no UTF-8 encoding at all.
     """
-    for value in (1, 1.5, True, False, {"n": 1}, ["x", 2], "café", {"kéy": "v"}, "\x01"):
+    for value in (1, 1.5, True, False, {"n": 1}, ["x", 2]):
         with pytest.raises(CanonicalizationError):
             canonicalize(value)
+    for value in (SURROGATE, "a" + SURROGATE, {SURROGATE: "v"}, NONCHAR_FFFE, NONCHAR_FFFF):
+        with pytest.raises(CanonicalizationError):
+            canonicalize(value)
+
+
+def test_unicode_is_canonicalized_and_matches_the_reference_implementation():
+    """B1-B (ii): RFC 8785 over full Unicode, checked against `rfc8785` itself.
+
+    The provider's own titles are the reason this exists: 54 of the 253 GOV.UK
+    bank-holiday titles carry U+2019, and the text is never rewritten to fit.
+    """
+    rfc8785 = pytest.importorskip("rfc8785")
+    cases = [
+        {"name": "New Year" + APOSTROPHE + "s Day"},
+        {"name": "Battle of the Boyne (Orangemen" + APOSTROPHE + "s Day)"},
+        {"caf" + chr(0xE9): "r" + chr(0xE9) + "sum" + chr(0xE9), "a": chr(0xE5)},
+        {"ctl": "a" + chr(1) + "b" + chr(0x1F) + "c"},
+        {"nonbmp": chr(0x1F1EC) + chr(0x1F1E7), "bmp": chr(0xE000)},
+        {"quote": 'he said "hi"' + chr(10) + chr(92)},
+        {"mixed": ["x", None, {"k": APOSTROPHE}]},
+    ]
+    for case in cases:
+        assert canonicalize(case) == rfc8785.dumps(case).decode("utf-8"), case
+
+
+def test_the_utf16_key_order_is_the_rfc_order_not_the_code_point_order():
+    """RFC 8785 section 3.2.3 sorts by UTF-16 code unit; Python's `sorted` does not.
+
+    A non-BMP key sorts BEFORE one in U+E000..U+FFFF by code unit (its first
+    surrogate is U+D800..U+DBFF) and AFTER it by code point, so this pair is the
+    one case where the two orders disagree. ASCII keys are unaffected, which is
+    why no hash written before this change moves.
+    """
+    rfc8785 = pytest.importorskip("rfc8785")
+    case = {chr(0x10000): "1", chr(0xE000): "2"}
+    assert canonicalize(case) == rfc8785.dumps(case).decode("utf-8")
+    # The code-point order would put U+E000 first; the RFC order does not.
+    assert sorted(case)[0] == chr(0xE000)
+    assert canonicalize(case).index('"1"') < canonicalize(case).index('"2"')
+
+
+def test_every_ascii_vector_is_byte_identical_after_the_unicode_upgrade(hash_vectors):
+    """The compatibility claim, asserted: no committed hash moved."""
+    for vector in hash_vectors["vectors"]:
+        assert payload_canonical_string(vector["event_type"], vector["payload"]) == vector["canonical"]
 
 
 def test_the_subset_canonicalizes_what_it_accepts():

@@ -1,0 +1,56 @@
+{
+  "measured": "T5 (stream message decoded) to T6 (commit that showed it), browser monotonic clock",
+  "soak_seconds": 300,
+  "messages": 620,
+  "rendered": 620,
+  "p50_ms": 0.5,
+  "p95_ms": 0.9000000953674316,
+  "p99_ms": 1.0999999046325684,
+  "max_ms": 2.1000001430511475,
+  "budget_p95_ms": 250,
+  "t1_to_t6_measured": {
+    "note": "AD-8 §3.1 in full: T1 (retrieved_at) to T6 (the paint), on one host clock (F-6). A subtraction, not an estimate.",
+    "budget_p95_ms": 1000,
+    "samples": 599,
+    "p50_ms": 402.699951171875,
+    "p95_ms": 478.699951171875,
+    "p99_ms": 486.5,
+    "max_ms": 488.60009765625
+  },
+  "clock_agreement_ms": {
+    "note": "arrival wall minus the message's own server_time: one-way transit plus any skew. Reported, never applied.",
+    "samples": 620,
+    "p50_ms": 3.199951171875,
+    "p95_ms": 5.699951171875,
+    "p99_ms": 13,
+    "max_ms": 37.5
+  },
+  "t1_to_t6_lower_bound": {
+    "note": "age at receipt + (render - arrival). Omits server-to-browser transit, so it UNDER-reports.",
+    "budget_p95_ms": 1000,
+    "samples": 599,
+    "p50_ms": 399.2000000476837,
+    "p95_ms": 475.5,
+    "p99_ms": 483.5,
+    "max_ms": 485.60000014305115
+  },
+  "first_snapshot_to_arrival": {
+    "note": "AD-8 §3.4, connect attempt start to the first snapshot frame decoded.",
+    "budget_p95_ms": 500,
+    "samples": 1,
+    "p50_ms": 41.39999985694885,
+    "p95_ms": 41.39999985694885,
+    "p99_ms": 41.39999985694885,
+    "max_ms": 41.39999985694885
+  },
+  "reconnect_to_render": {
+    "note": "AD-8 §3.4. Instrumented here; a soak forces no recoverable backend-side disconnect, so 0 samples is expected and is NOT a measurement.",
+    "budget_p95_ms": 5000,
+    "connection_attempts": 1,
+    "samples": 0,
+    "p50_ms": null,
+    "p95_ms": null,
+    "p99_ms": null,
+    "max_ms": null
+  }
+}

@@ -23,6 +23,16 @@ COPY . .
 # Phase 3 D-24 (AD-1 §3.6): the observation panel is built in only when this is "on". Off by default; public, not a secret.
 # An ARG, not an ENV, so it reaches `npm run build` but not the test stage below.
 ARG VITE_OBSERVATIONS=off
+# Phase 3.2 (contract v0.5 §1): the auth mode is chosen at build time and must match the backend's
+# AUTH_MODE. Off the oidc overlay this stays `dev`, which is v0.4 behaviour. Public, not a secret.
+ARG VITE_AUTH_MODE=dev
+# Phase 3.5-S (AD8-Q9): the harness-only T6 render hook. Off by default, so no
+# timing path is in a normal build; only e2e/p3_t6_latency.py turns it on.
+ARG VITE_T6_PROBE=off
+# Phase 3.5-S2 (authorization section 9.1): displayed-context capture. Off by default, so a D-24
+# build sends no claim and the send path is minified away; only the capture harness turns it on.
+# It must match the backend's CONTEXT_CLAIMS, which decides whether the route exists at all.
+ARG VITE_CONTEXT_CLAIMS=off
 RUN npm run build
 
 # ---- test: `docker build --target test` ----
@@ -44,8 +54,10 @@ FROM ${NGINX_IMAGE} AS runtime
 # image set NGINX_LOCAL_RESOLVERS from /etc/resolv.conf (Docker's DNS), used by the template.
 ENV BACKEND_HOST=backend \
     BACKEND_PORT=4000 \
+    IDP_HOST=keycloak \
+    IDP_PORT=8080 \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
-    NGINX_ENVSUBST_FILTER="^(BACKEND_|NGINX_LOCAL_RESOLVERS)"
+    NGINX_ENVSUBST_FILTER="^(BACKEND_|IDP_|NGINX_LOCAL_RESOLVERS)"
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

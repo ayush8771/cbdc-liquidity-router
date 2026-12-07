@@ -61,10 +61,20 @@ ALLOWED_TRANSITIONS = {
 # the others are listed so a registry mismatch is a startup failure rather than
 # an unrecognized string, and no code path in this scope can select one.
 TRANSPORTS = ("websocket", "poll", "scheduled", "manual", "synthetic")
-AUTHORIZED_TRANSPORTS = ("synthetic",)
+# `scheduled` is authorized by the Phase 3.3-L grant of 5 December 2026 (G-1, G-2),
+# for the single Gate 3-approved `ecb.fx.reference` record. `websocket`, `poll` and
+# `manual` stay unauthorized.
+AUTHORIZED_TRANSPORTS = ("synthetic", "scheduled")
 
 # The AD-4 §5 bases. A synthetic generator is its own provider, so it observes.
-TIMESTAMP_BASES = ("observed", "published", "none")
+# `retrieved` was added for Phase 3.6-L-partial S4 under the owner's approval of
+# **F-2A-1 option (i)**, 6 December 2026, and is permitted for the single
+# `source_id` `govuk.bank_holidays`: `registry.py` enforces that, so no other
+# record can adopt it. It means the timestamp is **the instant of our own
+# successful fetch** — the provider publishes none — and it is never a
+# publication instant. The **event-envelope schema is deliberately NOT widened**,
+# so an envelope on this basis cannot be built: fail-closed by design.
+TIMESTAMP_BASES = ("observed", "published", "none", "retrieved")
 
 # The AD-8 §5.2 shutdown budget, as the default for every terminal path so a
 # cancel observed mid-`start` is bounded by the same deadline as `stop()`.

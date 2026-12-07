@@ -1,0 +1,22 @@
+{
+  "calendar_version": "1.0",
+  "note": "TARGET closing days, as configuration and NOT as code (D-G3-8). The ECB publishes no euro foreign exchange reference rate on a TARGET closing day, and absence on such a day is EXPECTED, never an outage. Age keeps running across one, so Friday's rate is legitimately stale by Sunday and the thresholds are NOT widened to hide that (Gate 3 decision record section 5 item 2). Weekends are not listed: they are a weekday rule, not a calendar entry. Dates are in the Europe/Frankfurt calendar, which is the publication calendar. Owner authorization of 5 December 2026: documentation-only access to the ECB's official calendar, no rate request. Source: the ECB's own working-hours page (www.ecb.europa.eu/ecb/contacts/working-hours), read as documentation on 5 December 2026, cross-checked against the Deutsche Bundesbank's published holiday list. Gate 3 V-4 recorded the rule but explicitly did NOT read these dates; this file is where they were read, and no date here is inferred or invented. Years beyond those listed are a REFUSAL, not an assumption: see ecb_fx.py.",
+  "years": {
+    "2026": [
+      {"date": "2026-01-01", "name": "New Year's Day"},
+      {"date": "2026-04-03", "name": "Good Friday"},
+      {"date": "2026-04-06", "name": "Easter Monday"},
+      {"date": "2026-05-01", "name": "Labour Day"},
+      {"date": "2026-12-25", "name": "Christmas Day"},
+      {"date": "2026-12-26", "name": "Christmas Holiday"}
+    ],
+    "2027": [
+      {"date": "2027-01-01", "name": "New Year's Day"},
+      {"date": "2027-03-26", "name": "Good Friday"},
+      {"date": "2027-03-29", "name": "Easter Monday"},
+      {"date": "2027-05-01", "name": "Labour Day"},
+      {"date": "2027-12-25", "name": "Christmas Day"},
+      {"date": "2027-12-26", "name": "Christmas Holiday"}
+    ]
+  }
+}

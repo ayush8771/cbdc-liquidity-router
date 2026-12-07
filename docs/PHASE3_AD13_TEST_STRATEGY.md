@@ -1,5 +1,10 @@
 # AD-13: Test Strategy and Gate Evidence Templates
 
+**APPROVAL RECORDED — project owner, 3 December 2026.** **APPROVED as a document**, last in the dependency order, as in §3.11 of the package. Granted under **D-26: no independent human review**, through `docs/PHASE3_3_1_APPROVAL_PACKAGE.md` §11, **subject to its §11.1 conditions 1 to 3**. Its `[DEP]` rows close in order on the approvals of AD-2, AD-3, AD-8, AD-10 and AD-11, and its **stale D-24 lines (§2.5)** are corrected. **T-5 stays ingestion-side only until E-2**, and **T-13 is not run and not claimed**. Its per-gate evidence **templates** are what Gate 4 needs; **no gate evidence is assembled and no gate passes**. **The Gate 4 dependency on an external security review (E-8) is unaffected: solo approval cannot satisfy it.**
+
+**The status line below is kept verbatim as the record of this document's review state.** Per §11.1 condition 3 it is **not** amended: Dev B's technical review was approve-with-conditions and those conditions stay tracked; the Dev A and Dev C reviews are **not supplied** by this approval (**E-1**). **It authorizes no code, migration, privilege change, role, schema, trigger, network change, deployment, PR or merge; it closes no deferral and meets no evidence requirement.** **All four capability gates remain CLOSED.**
+
+
 **Status:** **DRAFT v0.3 for review. Not approved.** 26 November 2026. v0.3 answers Dev B's technical review of PR #31 at `d96aabe` (approve with conditions): the Gate 4 dependencies on AD-10 and AD-11 (§3.3), the scoped and relayed branch-protection record (§1), and the status of referenced documents (§1.1). v0.2 adds the cross-AD verification map (§2.9), durable-handoff, replay, load and separation layers, provisional gate-timing language, and Gate 2 and Gate 4 evidence aligned with the AD-10, AD-11 and PR #30 drafts. **Lead:** Dev D. **Reviewers:** Dev A, Dev B, Dev C. **Approver:** project owner.
 **Inputs:** gate templates need none (plan §3); the final strategy needs every other AD. **Feeds:** all gates; the 3.1 exit. **Scope source:** `docs/PHASE3_SCOPE.md` §5, §7.3, §8.2; `docs/PHASE3_AD6_ENGINE_BOUNDARY.md` §8.
 

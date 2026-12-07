@@ -1,0 +1,28 @@
+# TEST-ONLY override for the Phase 3.5-L observed dashboard path. NEVER part of the default stack.
+# It is passed explicitly, after infra/compose.yaml, infra/compose.observations.yaml and
+# infra/compose.review-test.yaml, by infra/scripts/observed_dashboard_stack.sh:
+#
+#   docker compose -f infra/compose.yaml -f infra/compose.observations.yaml \
+#                  -f infra/compose.review-test.yaml -f infra/compose.observed-test.yaml \
+#                  --profile full --profile observations ...
+#
+# Without those extra files nothing here applies: OBSERVED_DASHBOARD stays unset, so the backend
+# reads no observed family and the D-24 default behaviour is exactly as approved. The feature being
+# off by default is a property of the code (src/config/config.ts), not of this file.
+#
+# What it changes, and nothing else:
+#   1. OBSERVED_DASHBOARD=on for this run only;
+#   2. OBSERVED_READER_DATABASE_URL, the read-only cbdc_obs_reader_observed connection, which the
+#      review overlay's `db-roles` service creates. The review overlay already connects the backend
+#      as cbdc_app, so the display path runs under the real AD11-D5 split: the observed family is
+#      read on the only role permitted to read it, and cbdc_app cannot read it at all.
+#
+# No credential is stored here: the URL comes from the environment, as CBDC_APP_DATABASE_URL does.
+# No image, service, network, volume, port, privilege or gate is defined or changed, and
+# OBSERVED_INGEST is deliberately NOT set — this run displays rows that already exist and admits
+# nothing. All four gates stay CLOSED.
+services:
+  backend:
+    environment:
+      OBSERVED_DASHBOARD: "on"
+      OBSERVED_READER_DATABASE_URL: ${CBDC_OBS_READER_DATABASE_URL:?set CBDC_OBS_READER_DATABASE_URL to the cbdc_obs_reader_observed connection string}

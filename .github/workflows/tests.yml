@@ -2,7 +2,12 @@ name: tests
 
 on:
   push:
-    branches: [main, feature/phase2-platform, feature/phase3-platform]
+    # feature/phase3-target-b is listed so the AD-6 T-7 regression gate's precondition — the
+    # Phase 1 and 2 suites having run on the same commit — can be met on that branch, where the
+    # Phase 3.4 work lives and no pull request is opened (owner approval, 3 December 2026,
+    # Option (a); docs/PHASE3_T7_EXCEPTION.md §5). Nothing else changes: no job, test, requirement,
+    # baseline comparison or existing branch trigger is touched.
+    branches: [main, feature/phase2-platform, feature/phase3-platform, feature/phase3-target-b]
   pull_request:
 
 permissions:

@@ -7,7 +7,7 @@ import { AuthContext, useAuth, type AuthContextValue } from "../../src/auth/Auth
 import { ObservationPanel, ObservationsSection } from "../../src/features/observations/ObservationPanel";
 import { ObservationsFlagContext } from "../../src/features/observations/flags";
 import { TEST_USER } from "../renderRoute";
-import { freshValues, heartbeat, makeValue, snapshot, sse, streamResponse, update } from "./fixtures";
+import { ECB_PROFILE, freshValues, heartbeat, makeRealEcbEvent, makeValue, snapshot, sse, streamResponse, update } from "./fixtures";
 
 type Call = { signal: AbortSignal; respond: (r: Response) => void; reject: (e: unknown) => void };
 let calls: Call[] = [];
@@ -18,10 +18,13 @@ function session(status: "signedIn" | "signedOut" = "signedIn"): AuthContextValu
     status,
     user: status === "signedIn" ? TEST_USER : null,
     sessionNotice: null,
+    authMode: "dev",
+    startSignIn: () => {},
     signIn: async () => ({ ok: false, reason: "unavailable" }),
     signOut: () => {},
     api: createApiClient({ getToken: () => null, fetchImpl: () => Promise.reject(new Error("the API client must not be used")) }),
     openObservationStream: (signal) => new Promise<Response>((resolve, reject) => calls.push({ signal, respond: resolve, reject })),
+    postContextClaim: async () => {},
   };
 }
 
@@ -264,5 +267,58 @@ describe("lifecycle and isolation", () => {
     s.push(sse(update(2, makeValue("USD", "INR", 0, "fresh", "3.3"))));
     await flush();
     expect(calls).toHaveLength(1); // the session's API client rejects any use, and none happened
+  });
+});
+
+// Phase 3.5-L: Gate 3's binding L-C1 is attribution **and the value's
+// timestamp**. The Age column is a duration, so until this the timestamp was
+// nowhere on screen -- invisible while no real value could be displayed, and
+// unmet the moment one was.
+describe("L-C1: a real value carries its publication timestamp (3.5-L)", () => {
+  const PUBLISHED = "2026-12-03T15:00:00.000Z";
+
+  /** The four pairs with EUR/USD a real ECB value carrying its own profile. */
+  function withEcb() {
+    const values = freshValues(1000);
+    values[1] = {
+      base_currency: "EUR",
+      quote_currency: "USD",
+      event: makeRealEcbEvent("1.0734", { timestamps: {
+        source_timestamp: PUBLISHED,
+        source_timestamp_basis: "published",
+        retrieved_at: "2026-12-03T15:02:00.000Z",
+        emitted_at: "2026-12-03T15:02:00.100Z",
+      } }),
+      age_ms: 1000,
+      freshness: "fresh",
+      profile: ECB_PROFILE,
+    };
+    return values;
+  }
+
+  it("renders the published timestamp beside the attribution", async () => {
+    render(wrap(<ObservationPanel />));
+    await open(withEcb());
+    const row = rowOf("EUR/USD");
+    expect(within(row).getByText("REAL")).toBeInTheDocument();
+    expect(row).toHaveTextContent("Source: ECB statistics");
+    expect(row).toHaveTextContent(`Published ${PUBLISHED}`);
+    // A machine-readable <time> as well as the text.
+    expect(within(row).getByText(PUBLISHED).tagName.toLowerCase()).toBe("time");
+  });
+
+  it("the timestamp is the envelope's own, not a re-derivation from the age", async () => {
+    render(wrap(<ObservationPanel />));
+    await open(withEcb());
+    // The age keeps advancing; the published timestamp must not move with it.
+    await advance(5000);
+    expect(rowOf("EUR/USD")).toHaveTextContent(`Published ${PUBLISHED}`);
+  });
+
+  it("a simulated row shows no attribution and no timestamp: L-C1 binds the ECB value only", async () => {
+    render(wrap(<ObservationPanel />));
+    await open(withEcb());
+    expect(rowOf("AED/MXN")).not.toHaveTextContent("Published");
+    expect(rowOf("AED/MXN")).not.toHaveTextContent("ECB");
   });
 });

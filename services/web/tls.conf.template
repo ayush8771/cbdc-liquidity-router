@@ -1,0 +1,77 @@
+# Phase 3.7-L S1: TLS and HSTS on the PRIVATE endpoint. Owner decisions Q-1, Q-2, Q-3.
+#
+# This file is NOT in the image. It is bind-mounted into /etc/nginx/templates/ by the
+# OVERLAY infra/compose.tls.yaml and by nothing else, so a default build has no TLS
+# listener at all and the D-24 plaintext path (port 80, published on 8080) is unchanged.
+# Criterion 1 is structural: without the overlay this server block does not exist.
+#
+# It is a THIN TLS front for the plaintext listener in the same container, not a second
+# copy of the routing. Duplicating every location would be two places to keep in step,
+# and the one that drifted would be the one serving TLS. The inner hop is the container's
+# own loopback, which no other process can reach.
+#
+# Streaming needs `proxy_buffering off` HERE, and this milestone's own infrastructure review
+# found out why: the backend sends `X-Accel-Buffering: no`, but nginx holds that header in its
+# built-in hidden list, so the INNER hop consumes it and the outer one never sees it. Only one
+# hop honoured it, and a stream over TLS would have sat in a proxy buffer until it filled.
+#
+# shortcut: the inner hop makes every request look like 127.0.0.1, so AD10-D7's per-IP
+# limit_req zones collapse to one bucket on the TLS path. They were already a shared
+# bucket behind Docker's published ports and are documented as a WEAK control; the real
+# per-client control is the backend's per-user limit. Upgrade when a real edge terminates
+# TLS in front of nginx (Gate 4), where a trusted X-Forwarded-For can drive the zone.
+#
+# HSTS max-age is DELIBERATELY SHORT (default 60 s; WEB_HSTS_MAX_AGE). 127.0.0.1 is shared
+# by every local project on a developer's machine, so a production-length max-age here is a
+# self-inflicted outage for unrelated work (BL-7). No `includeSubDomains`, no `preload`:
+# both would reach beyond this endpoint.
+#
+# The certificate and key are generated OUTSIDE the checkout at run time
+# (infra/scripts/gen_tls_cert.sh) and mounted read-only. Neither is ever committed (BL-1).
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/tls/server.crt;
+    ssl_certificate_key /etc/nginx/tls/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+
+    server_tokens off;
+
+    # Nginx REPLACES rather than merges add_header, so every header the plaintext server
+    # sets has to be restated on this hop: the proxied response's own headers are not
+    # passed through as this server's. The set is byte-identical to default.conf's, plus
+    # HSTS, which only means anything over TLS.
+    add_header Strict-Transport-Security "max-age=${WEB_HSTS_MAX_AGE}" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Permissions-Policy "accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+
+    location / {
+        proxy_pass http://127.0.0.1:80;
+        # See the header: the inner hop strips X-Accel-Buffering, so this hop must be told.
+        # e2e/p3_tls.py asserts two stream events arrive over TLS, so a regression is caught.
+        proxy_buffering off;
+        # The inner server's own 60 s read timeout is the safety net that cuts a stream which
+        # stopped sending heartbeats; this hop must not be the shorter one.
+        proxy_read_timeout 75s;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # The scheme the CLIENT used, which is what a redirect or a cookie must be built
+        # from. The inner hop is http, so taking $scheme there would say the wrong thing.
+        proxy_set_header X-Forwarded-Proto https;
+        # The inner server already sets them; keeping its copies would duplicate every
+        # header above on the wire.
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header Referrer-Policy;
+        proxy_hide_header Permissions-Policy;
+        proxy_hide_header Content-Security-Policy;
+    }
+}

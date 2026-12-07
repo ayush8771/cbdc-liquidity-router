@@ -190,8 +190,11 @@ def test_the_self_imposed_ceiling_is_a_separate_gate_from_the_backoff():
 
 
 # ------------------------------------------------------------ the transport guard
-def test_only_the_in_process_simulation_kind_is_admitted():
-    assert AUTHORIZED_TRANSPORT_KINDS == ("in_process_simulation",)
+def test_only_the_two_authorized_kinds_are_admitted():
+    """3.3-A's in-process simulation, and the one networked kind Phase 3.3-L's
+    grant of 5 December 2026 added for `ecb.fx.reference`. The bare kind
+    `https` stays refused, which the case below asserts."""
+    assert AUTHORIZED_TRANSPORT_KINDS == ("in_process_simulation", "https_egress_allowlisted")
 
 
 @pytest.mark.parametrize("kind", [None, "", "poll", "websocket", "https", 1, object()])

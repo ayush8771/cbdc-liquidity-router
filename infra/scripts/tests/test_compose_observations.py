@@ -40,15 +40,51 @@ def base():
 
 def test_overlay_adds_only_ingestion_and_changes_only_backend_and_web(overlay):
     assert set(overlay["services"]) == {"ingestion", "backend", "web"}
-    assert set(overlay) == {"services", "networks"}, "no top-level volumes, secrets or configs"
+    # Phase 3.4-S3: one top-level volume, the private spool, and still no secrets or configs.
+    assert set(overlay) == {"services", "networks", "volumes"}, "no secrets or configs"
+    assert set(overlay["volumes"]) == {"ingestion-spool"}
 
 
 def test_overlay_never_publishes_a_port_or_adds_secrets_files_or_privileges(overlay):
-    forbidden = ("ports", "env_file", "volumes", "secrets", "configs", "depends_on", "network_mode", "privileged", "devices", "extra_hosts")
+    forbidden = ("ports", "env_file", "secrets", "configs", "depends_on", "network_mode", "privileged", "devices", "extra_hosts")
     for name, svc in overlay["services"].items():
         for key in forbidden:
             assert key not in svc, f"{name}: the overlay must not set {key}"
+        # Phase 3.4-S3 narrows the no-volume rule to exactly one named volume on
+        # ingestion, at the spool path. Every other service still has none, and
+        # no bind mount of a host path is allowed anywhere.
+        if name != "ingestion":
+            assert "volumes" not in svc, f"{name}: only ingestion may mount a volume"
+    assert svc_volumes(overlay) == ["ingestion-spool:/var/lib/cbdc-ingestion/spool"]
     assert not re.search(r"(?i)(password|token|secret|BEGIN [A-Z ]*PRIVATE KEY)", "\n".join(l for l in OVERLAY.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#")))
+
+
+def svc_volumes(overlay):
+    return overlay["services"]["ingestion"]["volumes"]
+
+
+def test_the_spool_volume_is_private_named_and_the_only_writable_path(overlay):
+    """The narrow AD-1 §3.6 [P-6] amendment, enforced rather than trusted."""
+    s = overlay["services"]["ingestion"]
+    assert s["read_only"] is True, "the root filesystem stays read-only"
+    mounts = svc_volumes(overlay)
+    assert len(mounts) == 1
+    source, target = mounts[0].split(":")[:2]
+    assert source == "ingestion-spool", "a named volume, never a host path"
+    assert not source.startswith((".", "/", "~")), "no bind mount"
+    assert target == "/var/lib/cbdc-ingestion/spool"
+    # No other service mounts it, so the spool is private to ingestion.
+    for name, svc in overlay["services"].items():
+        if name != "ingestion":
+            assert "ingestion-spool" not in str(svc.get("volumes", ""))
+    # Off by default: the setting is an unset-defaulting interpolation, so the
+    # overlay alone leaves the spool and /v2/events disabled (D-24 unchanged).
+    assert s["environment"]["CBDC_INGESTION_SPOOL_DIR"] == "${CBDC_INGESTION_SPOOL_DIR-}"
+    # Phase 3.7-S (S2): the load mode is a pass-through and is empty by default, so a
+    # default stack runs at the approved D-24 rate of 2 events/s.
+    assert s["environment"]["CBDC_INGESTION_LOAD_MODE"] == "${CBDC_INGESTION_LOAD_MODE-}"
+    # The image creates the mount point owned by the runtime user.
+    assert "install -d -o 10001 -g 10001" in DOCKERFILE.read_text(encoding="utf-8")
 
 
 def test_observations_network_is_internal_and_default_is_not_redefined(overlay):
@@ -72,6 +108,16 @@ def test_ingestion_is_on_observations_only_with_the_p6_controls(overlay):
     assert s["environment"]["CBDC_INGESTION_PORT"] == PORT
     # Dev A's default bind is 127.0.0.1, which no other container can reach: the backend polls over the network.
     assert s["environment"]["CBDC_INGESTION_HOST"] == "0.0.0.0"
+
+
+def test_the_durable_handoff_is_off_unless_the_operator_sets_it(overlay):
+    """Phase 3.4-S (S-4): the backend half is opt-in, like the spool."""
+    env = overlay["services"]["backend"]["environment"]
+    assert env["OBSERVATIONS_HANDOFF"] == "${OBSERVATIONS_HANDOFF-}", "off by default"
+    assert env["OBSERVATIONS_URL"] == "http://ingestion:8300"
+    # Both halves are documented together, so neither is turned on alone by accident.
+    text = OVERLAY.read_text(encoding="utf-8")
+    assert "CBDC_INGESTION_SPOOL_DIR=/var/lib/cbdc-ingestion/spool OBSERVATIONS_HANDOFF=on" in text
 
 
 def test_backend_lists_both_networks_because_naming_one_removes_the_default(overlay):
@@ -205,12 +251,18 @@ def test_merged_publishes_only_web_on_loopback(merged):
 
 def test_merged_ingestion_is_isolated(merged):
     s = merged["services"]["ingestion"]
-    assert not s.get("ports") and not s.get("volumes") and not s.get("env_file") and not s.get("secrets")
+    assert not s.get("ports") and not s.get("env_file") and not s.get("secrets")
+    # Exactly one mount, the private named spool volume, and nothing bind-mounted.
+    mounts = s.get("volumes") or []
+    assert len(mounts) == 1, "exactly one volume (the Phase 3.4-S3 amendment)"
+    assert mounts[0]["type"] == "volume" and mounts[0]["source"] == "ingestion-spool"
+    assert mounts[0]["target"] == "/var/lib/cbdc-ingestion/spool"
     assert not s.get("depends_on") and not s.get("privileged") and s.get("network_mode") in (None, "")
     assert s["read_only"] is True and s["cap_drop"] == ["ALL"] and "no-new-privileges:true" in s["security_opt"]
     assert s["user"] == "10001:10001" and s["pids_limit"] > 0 and int(s["mem_limit"]) > 0
     assert s["image"] == "cbdc-ingestion:local" and s["profiles"] == ["observations"]
     assert s["environment"]["CBDC_INGESTION_HOST"] == "0.0.0.0" and s["environment"]["CBDC_INGESTION_PORT"] == PORT
+    assert s["environment"]["CBDC_INGESTION_LOAD_MODE"] == "", "a load mode is never a default (Phase 3.7-S S2)"
 
 
 def test_merged_backend_and_web_keep_their_phase2_settings(merged, default_cfg):
@@ -220,7 +272,12 @@ def test_merged_backend_and_web_keep_their_phase2_settings(merged, default_cfg):
             assert a.get(key) == b.get(key), f"{name}.{key} changed"
     be = merged["services"]["backend"]["environment"]
     assert be["OBSERVATIONS_URL"] == f"http://ingestion:{PORT}"
-    assert {k: v for k, v in be.items() if k != "OBSERVATIONS_URL"} == default_cfg["services"]["backend"]["environment"]
+    # Phase 3.4-S adds one empty variable, so the handoff stays off by default.
+    assert be["OBSERVATIONS_HANDOFF"] == ""
+    # Phase 3.7-S (S1) adds one more empty variable: the metrics surface is off by default.
+    assert be["OBSERVABILITY"] == ""
+    added = {"OBSERVATIONS_URL", "OBSERVATIONS_HANDOFF", "OBSERVABILITY"}
+    assert {k: v for k, v in be.items() if k not in added} == default_cfg["services"]["backend"]["environment"]
     assert merged["services"]["web"]["build"]["args"] == {"VITE_OBSERVATIONS": "on"}
     assert "ingestion" not in (merged["services"]["backend"].get("depends_on") or {})
 

@@ -68,6 +68,23 @@ PUBLISHED_MAPPING = {
 OUTAGE_CONSECUTIVE_FAILURES = 3
 OUTAGE_SILENCE_MULTIPLE = 3
 
+# --------------------------------------------------------------- the handoff
+# Phase 3.4-S (AD-2 §7 L-1, AD-5 §9.2): the DURABLE HANDOFF's own internal
+# state, kept on its own axis. A backlog is a statement about the CONSUMER, not
+# about the source's ability to produce, so it must not mark an adapter `down`
+# or `outage`: ingestion is producing perfectly well while a stalled backend
+# fails to acknowledge.
+#
+# Two triggers, either one is enough:
+#   - the oldest unacknowledged entry is older than the staleness window, or
+#   - the spool is full, so appends are being refused and counted
+#     (`rejected_full`; the approved S-2 contract of 3 December 2026).
+#
+# Like every state in this module it is INTERNAL: a metric label and a log
+# field. `/v1/latest` has no status field and `/v2/events` carries none either,
+# so no wire body can expose it and no published `source.status` value changes.
+HANDOFF_STATES = ("ok", "degraded")
+
 assert set(PUBLISHED_MAPPING) == set(INTERNAL_STATES)
 assert set(PUBLISHED_MAPPING.values()) <= set(PUBLISHED_STATUSES)
 
@@ -77,6 +94,73 @@ def published_status(internal: str) -> str:
     if internal not in PUBLISHED_MAPPING:
         raise ValueError(f"unknown internal status {internal!r}; AD-5 §9.2 defines {INTERNAL_STATES}")
     return PUBLISHED_MAPPING[internal]
+
+
+class HandoffStatus:
+    """The durable handoff's internal state: `ok` or `degraded`.
+
+    Derived from the spool's own counters, so there is one source of truth for
+    the backlog and this class holds no second copy of it. Transitions are
+    returned so the caller can log exactly one line per change.
+    """
+
+    def __init__(self, source_id: str, *, stale_after_ms: int) -> None:
+        self.source_id = source_id
+        self.stale_after_ms = int(stale_after_ms)
+        self._lock = threading.Lock()
+        self._state = "ok"
+        self._entered_degraded_count = 0
+        self._reasons: tuple = ()
+
+    @property
+    def state(self) -> str:
+        with self._lock:
+            return self._state
+
+    def evaluate(self, counters: dict) -> tuple:
+        """Recomputes the state from the spool's counters.
+
+        Returns `(state, changed)`. `counters` is `HandoffSpool.counters()`.
+        """
+        reasons = []
+        if counters.get("stale_unacknowledged"):
+            reasons.append("unacknowledged_backlog")
+        if counters.get("occupancy", 0) and counters.get("rejected_full", 0):
+            reasons.append("spool_full")
+        target = "degraded" if reasons else "ok"
+        with self._lock:
+            changed = target != self._state
+            self._state = target
+            self._reasons = tuple(reasons)
+            if changed and target == "degraded":
+                self._entered_degraded_count += 1
+            return target, changed
+
+    def as_metric_labels(self) -> dict:
+        """A metric label only (AD-8 §7.1). Never a wire field."""
+        with self._lock:
+            return {"source_id": self.source_id, "handoff_state": self._state}
+
+    def as_log_field(self) -> str:
+        with self._lock:
+            return f"handoff_state={self._state}" + (
+                f" reasons={','.join(self._reasons)}" if self._reasons else "")
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "source_id": self.source_id,
+                "handoff_state": self._state,
+                "reasons": list(self._reasons),
+                "degraded_transitions": self._entered_degraded_count,
+            }
+
+
+assert set(HANDOFF_STATES) == {"ok", "degraded"}
+# `degraded` is NOT a published status and is not in the wire set, by assertion.
+assert "degraded" not in PUBLISHED_STATUSES
+assert "degraded" not in INTERNAL_STATES, (
+    "the handoff state is its own axis: a consumer backlog must not mark a source down")
 
 
 class SourceStatus:

@@ -65,7 +65,11 @@ describe("the desktop dashboard and the observation panel (D-24)", () => {
     renderRoute("/", { data: "live", observations: true });
 
     const panel = await screen.findByTestId("observation-panel");
-    await waitFor(() => expect(within(panel).getAllByText("SIMULATED").length).toBeGreaterThanOrEqual(5)); // header + 4 rows
+    // Phase 3.3-L S4 (W-1): the header badge no longer says SIMULATED for the
+    // whole panel -- a single provenance badge over a table that may contain a
+    // real value is the defect. Each of the four synthetic rows still says it.
+    await waitFor(() => expect(within(panel).getAllByText("SIMULATED").length).toBe(4));
+    expect(within(panel).getByText("Per-row provenance")).toBeInTheDocument();
     expect(within(panel).getByText("USD/INR")).toBeInTheDocument();
     expect(seen).toEqual([{ pathname: "/api/rt/v1/observations/stream", authorization: "Bearer mock-analyst", accept: "text/event-stream" }]);
 

@@ -1,17 +1,35 @@
 {
-  "registry_version": "1.0",
-  "note": "Phase 3.3-A: synthetic sources only. No record here selects the adapter path by default; the D-24 generator stays the service default and has NO record and NO allocation entry (authorization §6.1, §7.2). THIS RECORD DOES NOT REGISTER THE D-24 GENERATOR. It shares that generator's source_id by the owner's Option B decision of 27 November 2026, which permits both to use synthetic.fx PROVIDED THEY ARE MUTUALLY EXCLUSIVE: only one generator configuration may be active for that source_id at any time, and selecting this record REPLACES the generator rather than running beside it. The generator remains env-configured (CBDC_INGESTION_SEED), unregistered and exempt. The decision applies to Phase 3.3-A only and authorizes no envelope, schema, backend, frontend or event_id derivation change. Every record validates against contracts/events/registry/source-record.v1.schema.json. Adding a real or derived record needs an active Gate 3 decision, which does not exist: all four capability gates are CLOSED.",
+  "registry_version": "1.1",
+  "note": "Phase 3.3-A: synthetic sources only. No record here selects the adapter path by default; the D-24 generator stays the service default and has NO record and NO allocation entry (authorization §6.1, §7.2). THIS RECORD DOES NOT REGISTER THE D-24 GENERATOR. It shares that generator's source_id by the owner's Option B decision of 27 November 2026, which permits both to use synthetic.fx PROVIDED THEY ARE MUTUALLY EXCLUSIVE: only one generator configuration may be active for that source_id at any time, and selecting this record REPLACES the generator rather than running beside it. The generator remains env-configured (CBDC_INGESTION_SEED), unregistered and exempt. The decision applies to Phase 3.3-A only and authorizes no envelope, schema, backend, frontend or event_id derivation change. Every record validates against contracts/events/registry/source-record.v1.schema.json. Adding a real or derived record needs an active Gate 3 decision, which does not exist: all four capability gates are CLOSED. || Phase 3.3-L (grant of 5 December 2026, G-1 and G-2): `ecb.fx.reference` is the project's first `real` record, from PHASE3_GATE3_O3_ECB_EVIDENCE.md §4 with D-G3-10's resolution (timestamp_basis: published) and D-G3-11's narrowly approved freshness and plausibility values. The host is data-api.ecb.europa.eu, the SDMX/REST interface, NOT the data.ecb.europa.eu portal (authorization §10). THE RECORD IS INERT BY DEFAULT: it loads and validates, and `selected_records` refuses it unless ECB_FX_ADAPTER is on AND CBDC_INGESTION_SOURCES names it. Both are off/empty by default, so the D-24 generator stays the service default and no egress occurs. Its adapter (adapter_id ecb_fx_reference) is NOT implemented: S3 waits on the S2 privilege migration, which is proposed and unapplied. || Phase 3.6-L-partial S1 (owner grant of 6 December 2026, Z-5 and Z-6): `govuk.bank_holidays` is the project's second `real` record, from the Gate 3 approval in docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md v1.2 under L-G1 to L-G8. ONE endpoint, https://www.gov.uk/bank-holidays.json, event type `bank_holiday` ONLY, keyless. THE RECORD IS INERT BY DEFAULT: `selected_records` refuses it unless GOVUK_BANK_HOLIDAYS_ADAPTER is on AND CBDC_INGESTION_SOURCES names it, and this service refuses every real record outright, so it cannot start here at all. Two requests have been made and both permissions are SPENT: Z-6's one GET (6 December 2026 14:51:43 UTC) and G-TS1's one HEAD (15:00:11 UTC); a further request needs a further permission. timestamp_basis is `retrieved` under the owner's approval of F-2A-1 option (i) of 6 December 2026, permitted for THIS source_id alone and enforced in registry.py against a literal: the provider publishes no publication instant, in the body or in the headers (Last-Modified is absent; Date and Age are CDN artefacts), so `published` would be invented. The adapter (adapter_id govuk_bank_holidays) is IMPLEMENTED under the S4 grant and is inert by default. DISPLAY IS BLOCKED by L-G1 because the OGL v3.0 attribution wording is unread (D-1 unresolved, L-G8). plausibility.ranges is deliberately EMPTY and max_relative_jump is a required field with no meaning for a calendar: a bank holiday carries no numeric value, which the required-field shape cannot express. redistribution.permitted is false and live_max_age_ms is null (never Live). redistribution.permitted is false (L-C4), live_max_age_ms is null (never Live, D-4), and no credential exists (keyless, V-7).",
   "sources": [
     {
       "source_id": "synthetic.fx",
       "display_name": "Synthetic FX (adapter path)",
       "provider_id": null,
-      "event_types": ["fx_rate"],
+      "event_types": [
+        "fx_rate"
+      ],
       "subjects": [
-        ["AED", "MXN", "mid"],
-        ["EUR", "USD", "mid"],
-        ["GBP", "PHP", "mid"],
-        ["USD", "INR", "mid"]
+        [
+          "AED",
+          "MXN",
+          "mid"
+        ],
+        [
+          "EUR",
+          "USD",
+          "mid"
+        ],
+        [
+          "GBP",
+          "PHP",
+          "mid"
+        ],
+        [
+          "USD",
+          "INR",
+          "mid"
+        ]
       ],
       "transport": "synthetic",
       "provenance_class": "synthetic",
@@ -29,19 +47,145 @@
       "plausibility": {
         "max_relative_jump": 0.2,
         "ranges": {
-          "fx_rate:AED/MXN/mid": {"min": "1.090000", "max": "1.110000"},
-          "fx_rate:EUR/USD/mid": {"min": "2.190000", "max": "2.210000"},
-          "fx_rate:GBP/PHP/mid": {"min": "3.290000", "max": "3.310000"},
-          "fx_rate:USD/INR/mid": {"min": "1.224500", "max": "1.244500"}
+          "fx_rate:AED/MXN/mid": {
+            "min": "1.090000",
+            "max": "1.110000"
+          },
+          "fx_rate:EUR/USD/mid": {
+            "min": "2.190000",
+            "max": "2.210000"
+          },
+          "fx_rate:GBP/PHP/mid": {
+            "min": "3.290000",
+            "max": "3.310000"
+          },
+          "fx_rate:USD/INR/mid": {
+            "min": "1.224500",
+            "max": "1.244500"
+          }
         }
       },
       "rate_limits": null,
       "schedule": null,
       "timestamp_basis": "observed",
       "retention_policy_ref": null,
-      "redistribution": {"permitted": false, "audience": null},
+      "redistribution": {
+        "permitted": false,
+        "audience": null
+      },
       "status": "active",
       "adapter_id": "synthetic_fx",
+      "dedup": "within_run"
+    },
+    {
+      "source_id": "ecb.fx.reference",
+      "display_name": "ECB euro foreign exchange reference rates",
+      "provider_id": "ecb",
+      "event_types": [
+        "fx_rate"
+      ],
+      "subjects": [
+        [
+          "EUR",
+          "USD",
+          "mid"
+        ]
+      ],
+      "transport": "scheduled",
+      "provenance_class": "real",
+      "endpoint": "https://data-api.ecb.europa.eu",
+      "egress_allowlist": [
+        "data-api.ecb.europa.eu"
+      ],
+      "credential_ref": null,
+      "gate3_decision_ref": {
+        "ref": "docs/PHASE3_GATE3_APPROVAL.md",
+        "status": "active"
+      },
+      "freshness_profile": {
+        "expected_interval_ms": 86400000,
+        "live_max_age_ms": null,
+        "stale_after_ms": 129600000,
+        "unavailable_after_ms": 604800000,
+        "clock_tolerance_ms": 60000
+      },
+      "plausibility": {
+        "max_relative_jump": 0.2,
+        "ranges": {
+          "fx_rate:EUR/USD/mid": {
+            "min": "0.50",
+            "max": "2.00"
+          }
+        }
+      },
+      "rate_limits": {
+        "documented": null,
+        "self_imposed_ceiling": "1 fetch per publication; max 3 retries with backoff; max 6 requests/day"
+      },
+      "schedule": "weekdays, after 16:00 CET; skip TARGET closing days",
+      "timestamp_basis": "published",
+      "retention_policy_ref": "ecb-reference-rates-v1",
+      "redistribution": {
+        "permitted": false,
+        "audience": null
+      },
+      "status": "active",
+      "adapter_id": "ecb_fx_reference",
+      "dedup": "within_run"
+    },
+    {
+      "source_id": "govuk.bank_holidays",
+      "display_name": "GOV.UK bank holidays",
+      "provider_id": "govuk",
+      "event_types": [
+        "bank_holiday"
+      ],
+      "subjects": [
+        [
+          "england-and-wales"
+        ],
+        [
+          "scotland"
+        ],
+        [
+          "northern-ireland"
+        ]
+      ],
+      "transport": "scheduled",
+      "provenance_class": "real",
+      "endpoint": "https://www.gov.uk",
+      "egress_allowlist": [
+        "www.gov.uk"
+      ],
+      "credential_ref": null,
+      "gate3_decision_ref": {
+        "ref": "docs/PHASE3_GATE3_GOVUK_DECISION_PACK.md",
+        "status": "active"
+      },
+      "freshness_profile": {
+        "expected_interval_ms": 86400000,
+        "live_max_age_ms": null,
+        "stale_after_ms": 172800000,
+        "unavailable_after_ms": 2592000000,
+        "clock_tolerance_ms": 60000
+      },
+      "plausibility": {
+        "max_relative_jump": 0.2,
+        "ranges": {}
+      },
+      "rate_limits": {
+        "documented": null,
+        "self_imposed_ceiling": "at most 1 request per calendar day (L-G4); no documented limit exists and the absence of one is not permission"
+      },
+      "schedule": "at most once per calendar day",
+      "timestamp_basis": "retrieved",
+      "retention_policy_ref": "govuk-bank-holidays-v1",
+      "redistribution": {
+        "permitted": false,
+        "audience": null
+      },
+      "status": "active",
+      "adapter_id": "govuk_bank_holidays",
       "dedup": "within_run"
     }
   ]

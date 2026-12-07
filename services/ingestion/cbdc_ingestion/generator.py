@@ -18,10 +18,21 @@ GBP/PHP or USD/INR quote is. A reader cannot mistake one for market data, and
 nothing downstream may treat one as a price. Observations never reach routing
 (AD-6 §1, §4).
 
-**Bounded work.** `due(now_ms)` emits at most one event per pair per call: if the
-clock jumps forward, the skipped ticks are counted and dropped rather than
-replayed as a backlog (AD-1 §3.4 — the ordering watermark makes an old value age
-out safely, so there is nothing to gain from emitting it).
+**Bounded work.** `due(now_ms)` emits at most `max_catchup` events per pair per
+call, one by default: if the clock jumps forward, the skipped ticks are counted
+and dropped rather than replayed as a backlog (AD-1 §3.4 — the ordering
+watermark makes an old value age out safely, so there is nothing to gain from
+emitting it).
+
+**Why `max_catchup` exists** (Phase 3.7-S, S2). With the default bound of one,
+the rate a loop can deliver is capped at one event per pair per loop iteration:
+at AD-8 §6.2's burst interval of 40 ms a loop whose period jitters to 50 ms
+reaches only 80 events/s whatever the schedule says, and the shortfall is
+counted as skipped ticks. A load mode therefore raises the bound, so the rate
+follows the SCHEDULE rather than the loop's wake-up period. The work stays
+bounded — at most `max_catchup` per pair per call — and the newest sequences are
+the ones kept, so overload still drops the oldest and never queues a backlog.
+**The default is 1, which is the approved D-24 behaviour unchanged.**
 """
 from __future__ import annotations
 
@@ -35,7 +46,9 @@ from .envelope import build_fx_event, fx_payload
 from .pairs import PAIRS, Pair
 
 # AD-1 §3: each pair is observed every 2 s, and the four pairs are staggered by
-# 500 ms, so the component emits 2 events/s in total.
+# 500 ms, so the component emits 2 events/s in total. This is the D-24 default
+# and nothing changes it unless a load mode is selected explicitly
+# (`settings.LOAD_MODES`, Phase 3.7-S slice S2, owner decision Q-2).
 PAIR_INTERVAL_MS = 2000
 PAIR_STAGGER_MS = 500
 
@@ -76,9 +89,24 @@ def rate_for(seed: int, pair: Pair, sequence: int) -> str:
     return str(rate.quantize(_QUANTUM))
 
 
-def scheduled_ms(start_ms: int, pair_index: int, sequence: int) -> int:
-    """When observation `sequence` (from 1) of pair `pair_index` is due."""
-    return start_ms + pair_index * PAIR_STAGGER_MS + (sequence - 1) * PAIR_INTERVAL_MS
+def scheduled_ms(start_ms: int, pair_index: int, sequence: int, pair_interval_ms: int = PAIR_INTERVAL_MS) -> int:
+    """When observation `sequence` (from 1) of pair `pair_index` is due.
+
+    `pair_interval_ms` defaults to the approved D-24 2 000 ms, so every existing
+    caller is unchanged. A load mode passes its own interval; the stagger is a
+    fixed fraction of it, so the four pairs stay evenly spread at every rate
+    and two events of one pair are never given the same timestamp (AD-12 §3.3,
+    "timestamps within a pair stay distinct at the highest rate").
+    """
+    stagger = stagger_ms(pair_interval_ms)
+    return start_ms + pair_index * stagger + (sequence - 1) * pair_interval_ms
+
+
+def stagger_ms(pair_interval_ms: int = PAIR_INTERVAL_MS) -> int:
+    """The offset between consecutive pairs: a quarter of the interval, as in D-24."""
+    if pair_interval_ms == PAIR_INTERVAL_MS:
+        return PAIR_STAGGER_MS  # 500 ms exactly, the approved slice value
+    return max(1, pair_interval_ms // len(PAIRS))
 
 
 class FxGenerator:
@@ -89,7 +117,8 @@ class FxGenerator:
     """
 
     def __init__(self, seed: int, clock: Clock, *, start_ms: Optional[int] = None,
-                 case_id: str = "normal", generator_version: str = GENERATOR_VERSION) -> None:
+                 case_id: str = "normal", generator_version: str = GENERATOR_VERSION,
+                 pair_interval_ms: int = PAIR_INTERVAL_MS, max_catchup: int = 1) -> None:
         if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed <= 2 ** 53 - 1:
             raise ValueError("seed must be an integer in [0, 2^53 - 1] (AD-4 §3.2)")
         self.seed = int(seed)
@@ -97,6 +126,17 @@ class FxGenerator:
         self.case_id = case_id
         self.generator_version = generator_version
         self.start_ms = clock.now_ms() if start_ms is None else int(start_ms)
+        # Phase 3.7-S (S2): the only knob a load mode turns. The D-24 default is
+        # the approved 2 000 ms, and a rate is a pure function of it: four pairs
+        # at one event per interval each.
+        if not isinstance(pair_interval_ms, int) or isinstance(pair_interval_ms, bool) or pair_interval_ms < 1:
+            raise ValueError("pair_interval_ms must be a positive integer number of milliseconds")
+        self.pair_interval_ms = int(pair_interval_ms)
+        # Phase 3.7-S (S2): how many due sequences one `due()` call may emit per
+        # pair. 1 is the D-24 behaviour and every pre-3.7 caller keeps it.
+        if not isinstance(max_catchup, int) or isinstance(max_catchup, bool) or max_catchup < 1:
+            raise ValueError("max_catchup must be a positive integer")
+        self.max_catchup = int(max_catchup)
         # Sequence numbers run from 1 and are per pair; `source_sequence` carries the
         # value as an opaque string (AD-4 §2).
         self._next_sequence = {p.key: 1 for p in PAIRS}
@@ -104,11 +144,11 @@ class FxGenerator:
 
     def next_due_ms(self) -> int:
         """When the earliest pair's next observation falls due."""
-        return min(scheduled_ms(self.start_ms, i, self._next_sequence[p.key])
+        return min(scheduled_ms(self.start_ms, i, self._next_sequence[p.key], self.pair_interval_ms)
                    for i, p in enumerate(PAIRS))
 
     def due(self, now_ms: Optional[int] = None) -> list:
-        """The envelopes due at `now_ms`, in pair order, at most one per pair.
+        """The envelopes due at `now_ms`, in pair order, at most `max_catchup` per pair.
 
         The event's timestamps are the **scheduled** moment, not the moment the call
         happened, so a late or coarse poll does not make an event look fresher than
@@ -119,17 +159,23 @@ class FxGenerator:
         events = []
         for index, pair in enumerate(PAIRS):
             sequence = self._next_sequence[pair.key]
-            if scheduled_ms(self.start_ms, index, sequence) > now_ms:
+            if scheduled_ms(self.start_ms, index, sequence, self.pair_interval_ms) > now_ms:
                 continue
             # Catch up without a backlog: jump straight to the newest due sequence and
             # count what was skipped. Computed arithmetically rather than by stepping,
             # so even a clock jumped forward by a year costs one division instead of
             # millions of iterations.
-            latest = (now_ms - self.start_ms - index * PAIR_STAGGER_MS) // PAIR_INTERVAL_MS + 1
+            latest = ((now_ms - self.start_ms - index * stagger_ms(self.pair_interval_ms))
+                      // self.pair_interval_ms + 1)
             assert latest >= sequence, "a due sequence cannot precede the next one"
-            self.skipped_ticks += latest - sequence
+            # The window ends at `latest`, so overload drops the OLDEST sequences
+            # and the newest value is always emitted. With the default bound of 1
+            # this is exactly the pre-3.7 behaviour: only `latest` is emitted.
+            first = max(sequence, latest - self.max_catchup + 1)
+            self.skipped_ticks += first - sequence
             self._next_sequence[pair.key] = latest + 1
-            events.append(self.build(pair, latest, scheduled_ms(self.start_ms, index, latest)))
+            for seq in range(first, latest + 1):
+                events.append(self.build(pair, seq, scheduled_ms(self.start_ms, index, seq, self.pair_interval_ms)))
         return events
 
     def build(self, pair: Pair, sequence: int, moment_ms: int) -> dict:

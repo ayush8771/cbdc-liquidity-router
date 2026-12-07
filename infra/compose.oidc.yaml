@@ -1,0 +1,231 @@
+# Phase 3.2 overlay: Compose secrets, cookie sessions and the identity provider.
+# Approved under docs/PHASE3_D27_AD10_32_AUTHORIZATION.md (AD10-D3, AD10-D4, AD10-D9).
+#
+#   CBDC_ENV_DIR=<dir> CBDC_SECRETS_DIR=<dir> CBDC_GIT_COMMIT=$(git rev-parse HEAD) \
+#     docker compose -f infra/compose.yaml -f infra/compose.oidc.yaml --profile full up --build
+#
+# An overlay, not an edit to compose.yaml, so the Phase 2 stack stays exactly as approved and the
+# default `docker compose -f infra/compose.yaml --profile full up` is unchanged, byte for byte. It
+# adds no service to the base file's own definition of the stack; it extends three services, adds
+# one, and declares the secrets.
+#
+# Everything here is local: one host, loopback only. The identity provider has NO published port
+# and is reachable only through the web service's /idp/ path, so every step of login is same-origin
+# and CSP can stay `form-action 'self'` with no provider origin (AD10-D6).
+#
+# What this does NOT do: no TLS (AD10-D8 unapproved), no network segmentation (AD10-D1 and B-4 stay
+# open), no egress, no change to the inference service, and no change to Target A.
+#
+# The secret FILES must exist before this runs; infra/env/secrets.README.example lists them.
+
+services:
+  # The migrations, then the Phase 3.2 role grants (AD-11 Part A §4). DATABASE_URL comes from a
+  # secret file: the Prisma CLI can only read the environment, so a shell exports it inside the
+  # container, where `docker inspect` cannot see it (D-27 C3).
+  migrate:
+    build:
+      target: build # apply-db-roles.mjs lives in scripts/, which the runtime stage does not carry
+    image: cbdc-backend-seed:local
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        export DATABASE_URL="$$(cat /run/secrets/database_url)"
+        node_modules/.bin/prisma migrate deploy
+        node scripts/apply-db-roles.mjs
+    environment:
+      # Superseded by the export above; blanked so no credential sits in `docker inspect`.
+      DATABASE_URL: ""
+      DB_APP_PASSWORD_FILE: /run/secrets/db_app_password
+      DB_RETENTION_PASSWORD_FILE: /run/secrets/db_retention_password
+      DB_SEED_PASSWORD_FILE: /run/secrets/db_seed_password
+      # Phase 3.3-L S2 (M-4): the observed-family reader's password. db-roles.sql
+      # requires it, so a stack without this secret does not apply roles at all.
+      DB_OBS_READER_PASSWORD_FILE: /run/secrets/db_obs_reader_password
+      # Phase 3.6-L-partial S2 (Z-7): the review queue's observed-family reader.
+      DB_REVIEW_READER_PASSWORD_FILE: /run/secrets/db_review_reader_password
+      DB_ROLES_SQL: /app/db-roles.sql
+    secrets: [database_url, db_app_password, db_retention_password, db_seed_password, db_obs_reader_password,
+              db_review_reader_password]
+    volumes:
+      - type: bind
+        source: ./scripts/db-roles.sql
+        target: /app/db-roles.sql
+        read_only: true
+        bind:
+          create_host_path: false
+
+  # Seeding, with DATABASE_URL from the same secret file (D-27 C3). It still connects as the owner:
+  # seeding is a development step, and cbdc_seed exists for a later scheduled use.
+  seed:
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        export DATABASE_URL="$$(cat /run/secrets/database_url)"
+        npm run prisma:seed
+    environment:
+      # Superseded by the export above; blanked so no credential sits in `docker inspect`.
+      DATABASE_URL: ""
+    # database_url_app is mounted but NOT used for seeding: it is here so the AD-11 Part A
+    # privilege split can be checked from this image, the only one that carries scripts/. Run it
+    # with the entrypoint overridden, because this service's entrypoint is the seeding shell:
+    #   docker compose ... run --rm --entrypoint sh seed -c \
+    #     'export CBDC_APP_DATABASE_URL="$(cat /run/secrets/database_url_app)"; npm run db:roles:verify'
+    # database_url_obs_reader is mounted for the same reason as database_url_app: so the
+    # 3.3-L S2 provenance boundary can be checked from BOTH roles in one verifier run.
+    secrets: [database_url, database_url_app, database_url_obs_reader, database_url_review_reader]
+
+  # The backend under AUTH_MODE=oidc. Every secret is a file the process reads itself
+  # (config.ts readSecret), so none is in the environment.
+  backend:
+    environment:
+      AUTH_MODE: oidc
+      # D-28: the pilot is oidc-only and fails closed against dev auth. backend.env carries
+      # ALLOW_DEV_AUTH=true for the preserved Phase 2 / D-24 regression stack, and env_file would
+      # put it in this container too. Blanked here, so even if AUTH_MODE were changed to `dev` on
+      # this stack the backend would refuse to start instead of accepting bearer tokens. A blank
+      # value counts as unset (config.ts `read`).
+      ALLOW_DEV_AUTH: ""
+      # backend.env's own DATABASE_URL is superseded by _FILE (readSecret), but env_file still puts
+      # it in the container's environment, where `docker inspect` reads it. Blanked here so the
+      # AD10-D9 property holds whatever the operator left in backend.env.
+      DATABASE_URL: ""
+      # AD-11 Part A: the application connects as cbdc_app, NOT as the owner. cbdc_app can read and
+      # append, may mutate Session, may only INSERT SecurityEvent, and holds UPDATE on exactly one
+      # column of three tables (see infra/scripts/db-roles.sql). It cannot run DDL and cannot read
+      # _prisma_migrations, so `migrate` below still connects as the owner.
+      DATABASE_URL_FILE: /run/secrets/database_url_app
+      OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+      # The issuer the BROWSER sees, which is also the `iss` claim Keycloak mints.
+      OIDC_ISSUER_URL: ${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}/idp/realms/${CBDC_OIDC_REALM:-cbdc}
+      # Where THIS process fetches the metadata: the private network, which the browser cannot
+      # reach and whose address can therefore never be the issuer. See OidcAuthConfig.metadataUrl.
+      OIDC_METADATA_URL: http://keycloak:8080/idp/realms/${CBDC_OIDC_REALM:-cbdc}/.well-known/openid-configuration
+      OIDC_CLIENT_ID: ${CBDC_OIDC_CLIENT_ID:-cbdc-backend}
+      OIDC_REDIRECT_URI: ${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}/api/v1/auth/callback
+      APP_ORIGIN: ${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}
+      # The provider is plain HTTP on the private network: there is no TLS on the loopback pilot
+      # (AD10-D8 unapproved), so this must be stated explicitly or the backend refuses to start.
+      OIDC_ALLOW_INSECURE_ISSUER: "true"
+      # Phase 3.7-S (S5): the review queue, EMPTY by default, so this overlay mounts none of the
+      # three /api/rt/v1/review/* routes unless a harness asks for them. It is set only by the
+      # run that closes 3.6-S's L-4 — the review routes on the OIDC session-cookie path — and the
+      # reviewer's authority still comes from the seeded `User` row, never from an IdP claim
+      # (owner decision Q-6; D-27 R8).
+      REVIEW_QUEUE: ${REVIEW_QUEUE-}
+    secrets: [database_url_app, oidc_client_secret]
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  # The identity provider (AD10-D3). Development mode, no published port, no egress: reachable only
+  # from the Compose network and through the web service's /idp/ path.
+  keycloak:
+    profiles: [full]
+    image: quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${CBDC_KEYCLOAK_ADMIN:-admin}
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "8080"
+      KC_HOSTNAME_STRICT: "false"
+      # Absolute URLs it mints must be ones the BROWSER can use, because it is proxied.
+      KC_HOSTNAME: ${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}/idp
+      KC_HTTP_RELATIVE_PATH: /idp
+      # Front-channel URLs (and `iss`) stay at KC_HOSTNAME, which only the browser can reach.
+      # Back-channel URLs — token_endpoint, jwks_uri — are then served per request host, so the
+      # metadata the BACKEND fetches from keycloak:8080 names addresses the backend can reach.
+      # Without this every endpoint in the document is http://localhost:8080/..., which inside the
+      # backend container is the backend itself, and the code exchange fails with "fetch failed".
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+    # The realm import substitutes ${OIDC_CLIENT_SECRET} from the environment, and the value must
+    # not BE in the environment. So a shell exports it from the secret file and then becomes
+    # Keycloak: the value exists only inside the running process, never in the container's
+    # configuration, which is what `docker inspect` and e2e/stack-security.py read.
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -eu
+        export OIDC_CLIENT_SECRET="$$(cat /run/secrets/oidc_client_secret)"
+        # 26.4 has no KC_BOOTSTRAP_ADMIN_PASSWORD_FILE: it refuses to start with
+        # "bootstrap-admin-username available only when bootstrap admin password is set".
+        # Exported here for the same reason as the client secret, so the value stays out of the
+        # container's configuration and out of `docker inspect`.
+        export KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/keycloak_admin_password)"
+        # The realm import substitutes this into the client's one exact redirect URI and web
+        # origin, so they follow WEB_HOST_PORT instead of being pinned to 8080. Still no wildcard.
+        export CBDC_PUBLIC_ORIGIN="${CBDC_PUBLIC_ORIGIN:-http://localhost:${WEB_HOST_PORT:-8080}}"
+        exec /opt/keycloak/bin/kc.sh start-dev --import-realm
+    secrets: [keycloak_admin_password, oidc_client_secret]
+    volumes:
+      - type: bind
+        source: ./keycloak/realm-cbdc.json
+        target: /opt/keycloak/data/import/realm-cbdc.json
+        read_only: true
+        bind:
+          create_host_path: false
+    expose: ["8080", "9000"]
+    healthcheck:
+      # The image carries no curl, so Java's own HTTP client would be needed; /dev/tcp in bash is
+      # simpler and is what the container already has. KC_HTTP_RELATIVE_PATH applies to the
+      # management interface too, so the path is /idp/health/ready, not /health/ready.
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /idp/health/ready HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  # The browser reaches the provider through this proxy, which is what keeps login same-origin.
+  web:
+    # The bundle must be built for cookie sessions, or the app still sends a bearer token and no
+    # login can succeed. VITE_AUTH_MODE is read at build time only (src/auth/authMode.ts).
+    build:
+      args:
+        VITE_AUTH_MODE: oidc
+    # A distinct tag, so the oidc bundle never overwrites the dev-mode cbdc-web:local image.
+    image: cbdc-web:oidc
+    environment:
+      IDP_HOST: keycloak
+      IDP_PORT: "8080"
+
+# CBDC_PUBLIC_ORIGIN (Phase 3.7-L): the origin the BROWSER uses, which the five places above
+# derive from. Unset it is `http://localhost:${WEB_HOST_PORT:-8080}`, byte-identical to what this
+# overlay has always rendered — verified with `docker compose config` — so the default stack is
+# unchanged. A harness sets it only to point the five at one other origin together, which is what
+# a login over the private TLS listener needs: Keycloak mints absolute front-channel URLs and the
+# realm's one exact redirect URI from it, and the backend checks `iss` against it, so they cannot
+# be moved one at a time.
+#
+# AD10-D9 (D-27 R4). Every entry is a FILE outside the checkout, so no secret value reaches an
+# image, a build argument, a `VITE_*` variable or `docker inspect`.
+# infra/env/secrets.README.example lists them and the rotation procedure.
+secrets:
+  database_url:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/database_url
+  oidc_client_secret:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/oidc_client_secret
+  database_url_app:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/database_url_app
+  keycloak_admin_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/keycloak_admin_password
+  db_app_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/db_app_password
+  db_retention_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/db_retention_password
+  db_seed_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/db_seed_password
+  db_obs_reader_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/db_obs_reader_password
+  db_review_reader_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/db_review_reader_password
+  database_url_obs_reader:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/database_url_obs_reader
+  # Phase 3.6-L-partial S2 (Z-7): the review queue's observed-family reader, mounted for the
+  # same reason -- so verify-db-roles.mjs can assert that role's own half of the boundary.
+  database_url_review_reader:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR to the directory holding the secret files}/database_url_review_reader

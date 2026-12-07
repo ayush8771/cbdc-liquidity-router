@@ -42,7 +42,7 @@ const status = (page: Page) => panel(page).getByRole("status");
 async function signedIn(browser: Browser, token: string, viewport = { width: 1280, height: 800 }) {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
-  const watch = watchBrowser(page, [token]);
+  const watch = await watchBrowser(page, [token]);
   const streams = trackStreams(page);
   const requests = trackRequests(page);
   await page.goto("/");
@@ -79,7 +79,12 @@ test.describe("@on the observation panel", () => {
   test("@on the panel shows SIMULATED labels, source, transport and a growing age for every pair", async () => {
     const { page } = session;
     await expect(panel(page)).toBeVisible();
-    await expect(panel(page).getByText("Simulated FX observations").first()).toBeVisible();
+    // Phase 3.3-L S4 (W-1): the panel heading no longer asserts one provenance
+    // for the whole table -- a "Simulated FX observations" title over a table
+    // that may contain a real value is the defect. The per-row labels below are
+    // what state provenance now, and the badge states that they do.
+    await expect(panel(page).getByText("FX observations").first()).toBeVisible();
+    await expect(panel(page).getByText("Per-row provenance")).toBeVisible();
     await expect(panel(page).getByText("Observations are shown for context. They do not affect routing.")).toBeVisible();
     await expect(status(page)).toContainText("Receiving");
     await expect(rows(page)).toHaveCount(4);
@@ -149,7 +154,10 @@ test.describe("@on the observation panel", () => {
     fault("unavailable");
     await expect.poll(labels, { timeout: 60_000 }).toEqual(Array(4).fill("Unavailable"));
     expect(await rates(), "an unavailable value shows no number").toEqual(Array(4).fill("Unavailable"));
-    for (let i = 0; i < 4; i++) expect((await cells(rows(page).nth(i))).slice(3)).toEqual(["", "", ""]); // no age, source or transport either
+    // No age, source or transport either -- and, since Phase 3.3-L S4, no
+    // attribution: an unavailable row carries nothing but its pair and the
+    // Unavailable label, so the attribution column is empty too.
+    for (let i = 0; i < 4; i++) expect((await cells(rows(page).nth(i))).slice(3)).toEqual(["", "", "", ""]);
 
     fault("normal");
     await expect.poll(labels, { timeout: 40_000 }).toEqual(Array(4).fill("SIMULATED"));
@@ -309,7 +317,7 @@ for (const mode of ["off", "preview"] as const) {
     const token = analystToken();
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
-    const watch = watchBrowser(page, [token]);
+    const watch = await watchBrowser(page, [token]);
     const requests = trackRequests(page);
     const streams = trackStreams(page);
     try {
@@ -328,7 +336,7 @@ for (const mode of ["off", "preview"] as const) {
       await page.waitForTimeout(3000);
       await expect(panel(page)).toHaveCount(0);
       if (mode === "preview") await expect(page.getByText(PREVIEW_NOTICE)).toBeVisible();
-      await expect(page.getByText("Simulated FX observations")).toHaveCount(0);
+      await expect(page.getByText("FX observations")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Retry now" })).toHaveCount(0);
       expect(requests.rt, "no request to /api/rt").toEqual([]);
       expect(streams.started).toBe(0);

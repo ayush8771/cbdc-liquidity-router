@@ -18,10 +18,29 @@ export type RejectReason =
   | "schema"
   | "unsupported_event_type"
   | "not_synthetic"
+  /** Phase 3.4-L S1: a real envelope that is not the one Gate 3-approved source. */
+  | "observed_source_not_approved"
   | "pair_not_allowed"
   | "invalid_date"
   | "retrieved_after_emitted"
   | "hash_mismatch";
+
+/**
+ * The refusals that are the TRUST BOUNDARY'S, as against a malformed message
+ * (Phase 3.7-L S4): an unapproved source, and real data offered where only synthetic is
+ * allowed. Each is a PROVENANCE refusal, which is what AD-8 §7.3's B-1 is for — a safety
+ * property, not a performance one — and neither can be produced by a well-behaved peer.
+ *
+ * `unsupported_event_type` is deliberately NOT here, on this milestone's adversarial review:
+ * B-1 is `error_paged` with no debounce, and 3.6-S admits `announcement` and `bank_holiday` at
+ * the review intake, so the day ingestion offers one on `GET /v1/latest` every poll would page
+ * a safety alert for a refusal that is merely "not this slice's event type". A schema slip, a
+ * bad date and a hash mismatch are not boundary refusals either.
+ */
+export const BOUNDARY_REJECT_REASONS: readonly RejectReason[] = Object.freeze([
+  "not_synthetic",
+  "observed_source_not_approved",
+]);
 
 export interface FxPayload {
   base_currency: string;
@@ -35,8 +54,19 @@ export interface FxEnvelope {
   event_id: string;
   event_type: "fx_rate";
   usage: "display_only";
-  source: { source_id: string; transport: "synthetic"; source_url: null; gate3_decision_ref: null };
-  provenance_class: "synthetic";
+  // Phase 3.4-L S1: these three were typed as the synthetic case alone, which
+  // was true while the boundary admitted nothing else. It now admits the one
+  // Gate 3-approved real source, so the narrow types would be **false** for an
+  // observed envelope — and a false provenance type is how a provenance bug
+  // gets written later. Widened to what the validator actually admits; which
+  // combinations are legal stays the validator's business, not the type's.
+  source: {
+    source_id: string;
+    transport: "synthetic" | "scheduled";
+    source_url: string | null;
+    gate3_decision_ref: string | null;
+  };
+  provenance_class: "synthetic" | "real";
   derived_from: string[];
   derivation: string | null;
   timestamps: {
@@ -53,7 +83,8 @@ export interface FxEnvelope {
   extraction: unknown;
   review: unknown;
   supersedes: string | null;
-  synthetic: { generator_version: string; seed: number; case_id: string };
+  /** Present on a synthetic envelope; **null** on an observed one (3.4-L S1). */
+  synthetic: { generator_version: string; seed: number; case_id: string } | null;
 }
 
 export type EnvelopeResult =
@@ -230,7 +261,61 @@ function isSyntheticFxSource(e: Obj): boolean {
   );
 }
 
-export function validateEnvelope(value: unknown): EnvelopeResult {
+/**
+ * Phase 3.4-L S1: the real sources this boundary will ever admit. **One**, the
+ * Gate 3-approved `ecb.fx.reference` (`PHASE3_GATE3_APPROVAL.md`). Not a
+ * pattern and not configurable: a second real source is an approval, not a
+ * deployment setting.
+ */
+export const APPROVED_OBSERVED_SOURCES: readonly string[] = ["ecb.fx.reference"];
+
+/**
+ * All four AD-4 §3.2 markers agree, in the **observed** direction.
+ *
+ * The mirror image of `isSyntheticFxSource`, and deliberately as strict: the
+ * class, the transport and the source id must match together, the `synthetic`
+ * block must be absent, and Gate 3's decision reference must be present,
+ * because a real value with no gate reference is an unaccountable one.
+ *
+ * `source_timestamp_basis` must be **`published`** (A-3, D-G3-10): the
+ * `retrieved_at` fallback is forbidden for this source, so an envelope that
+ * declares any other basis is refused here rather than stored with a timestamp
+ * that is really a local clock reading.
+ */
+function isApprovedObservedFxSource(e: Obj): boolean {
+  const s = e.source as Obj;
+  const t = e.timestamps as Obj;
+  return (
+    e.provenance_class === "real" &&
+    s.transport === "scheduled" &&
+    typeof s.source_id === "string" &&
+    APPROVED_OBSERVED_SOURCES.includes(s.source_id) &&
+    typeof s.source_url === "string" &&
+    typeof s.gate3_decision_ref === "string" &&
+    s.gate3_decision_ref.length > 0 &&
+    e.synthetic === null &&
+    // X-2: no crossing, inversion or rescaling. A `real` envelope that names
+    // derivation inputs is contradicting its own class, so it is refused
+    // rather than stored as if it were a published figure.
+    Array.isArray(e.derived_from) &&
+    e.derived_from.length === 0 &&
+    e.derivation === null &&
+    t.source_timestamp !== null &&
+    t.source_timestamp_basis === "published"
+  );
+}
+
+export interface ValidateOptions {
+  /**
+   * Phase 3.4-L S1: admit the one Gate 3-approved real source as well as the
+   * synthetic one. **Off by default**, so every existing caller — the
+   * in-memory display store included — keeps the 3.4-S behaviour exactly, and
+   * no real value can reach a display path (authorization §3 exclusion 4).
+   */
+  allowObserved?: boolean;
+}
+
+export function validateEnvelope(value: unknown, options: ValidateOptions = {}): EnvelopeResult {
   if (!isObject(value)) return { ok: false, reason: "schema" };
   // The event_id is reported only if well formed (§3.4 quarantine logging).
   const eventId = isUuid(value.event_id) ? value.event_id : undefined;
@@ -240,7 +325,14 @@ export function validateEnvelope(value: unknown): EnvelopeResult {
   if (!checkSchema(value)) return fail("schema");
   if (value.event_type !== "fx_rate") return fail("unsupported_event_type");
   if (!checkFxPayload(value.payload as Obj)) return fail("schema");
-  if (!isSyntheticFxSource(value)) return fail("not_synthetic");
+  // The synthetic source is admitted on every path. The one approved real
+  // source is admitted only where the caller has opted in, and a real envelope
+  // that is not that source is refused with its own reason rather than being
+  // reported as "not synthetic", which it plainly is not.
+  if (!isSyntheticFxSource(value)) {
+    if (options.allowObserved !== true) return fail("not_synthetic");
+    if (!isApprovedObservedFxSource(value)) return fail("observed_source_not_approved");
+  }
 
   const p = value.payload as unknown as FxPayload;
   // The allowlist also covers ISO 4217 membership and differing currencies.

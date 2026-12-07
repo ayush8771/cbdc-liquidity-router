@@ -14,6 +14,8 @@ Checks (each prints PASS or FAIL; exit status 1 on any FAIL):
   3  a quiet stream with 15 s heartbeats stays open past 60 s   control: a silent stream is cut by Nginx's read timeout
   4  a client abort reaches the backend and frees its slot      control: the open stream is counted first
   5  401, 429, 503 and 405 arrive with status, headers and JSON body intact, and request headers are forwarded
+  7  the Phase 3.2-S1 security headers arrive on every response: the stream, /healthz, the SPA route /, an
+     /assets/ 404 and a proxied 401   control: the headers are read from real responses, not from the template
   6  a 502 while the backend is gone, and recovery after it returns on a NEW address   control: the address did change
      (a filler container takes the freed address first, because Docker would otherwise hand it to the restarted backend)
 Every socket and docker call has a deadline. Everything created is named with $P3_PROJECT and removed at the end.
@@ -88,7 +90,12 @@ class Rig:
         self.start_stub()
         docker("run", "-d", "--name", self.nginx, "--network", self.net, "-p", "127.0.0.1::80",
                "-e", "BACKEND_HOST=backend", "-e", "BACKEND_PORT=4000", "-e", "NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1",
-               "-e", "NGINX_ENVSUBST_FILTER=^(BACKEND_|NGINX_LOCAL_RESOLVERS)",
+               # Must mirror services/web/Dockerfile: a placeholder the filter does not substitute
+               # stays in the config as a literal ${NAME}, which Nginx reads as an unknown variable
+               # and refuses to start on. There is no identity provider in this rig, so /idp/ simply
+               # has nothing behind it.
+               "-e", "IDP_HOST=keycloak", "-e", "IDP_PORT=8080",
+               "-e", "NGINX_ENVSUBST_FILTER=^(BACKEND_|IDP_|NGINX_LOCAL_RESOLVERS)",
                "-v", f"{(REPO / 'services' / 'web' / 'nginx.conf.template').as_posix()}:/etc/nginx/templates/default.conf.template:ro",
                nginx_image())
         self.port = int(docker("port", self.nginx, "80/tcp").splitlines()[0].rsplit(":", 1)[1])
@@ -131,6 +138,56 @@ def check_snapshot_and_headers(rig: Rig) -> None:
         check(bool(h.get("x-request-id")), "1 X-Request-Id arrives intact")
         check("nginx/" not in h.get("server", ""), "1 the Nginx version is not disclosed", h.get("server", ""))
 
+
+# ---- 7: the Phase 3.2-S1 security response headers ---------------------------------------------------------------------
+# Server-level `add_header ... always` in services/web/nginx.conf.template (AD-10 section 5.2, authorized by D-26 for
+# this slice). Nginx REPLACES rather than merges add_header, so a directive added inside any location would silently
+# drop all of these; only a live response can show what is actually sent. The static bundle is absent in this rig, so
+# `/` and `/assets/...` answer 404 - which is the point: `always` must cover them.
+EXPECTED_SECURITY_HEADERS = {
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+}
+EXPECTED_CSP_DIRECTIVES = {
+    "default-src 'self'", "script-src 'self'", "style-src 'self'", "connect-src 'self'",
+    "img-src 'self' data:", "font-src 'self'", "object-src 'none'", "base-uri 'none'",
+    "frame-ancestors 'none'", "form-action 'self'",
+}
+
+
+def check_security_headers(rig: Rig) -> None:
+    cases = [
+        ("the stream", STREAM, None, 200),
+        ("/healthz", "/healthz", None, 200),
+        # The SPA route the browser actually loads, and the location a stray add_header would most
+        # plausibly be added to. The app bundle is absent in this rig, so what answers 200 here is the
+        # Nginx image's own index page; either way the response comes from `location /`, which is what
+        # this case checks.
+        ("the SPA shell /", "/", None, 200),
+        ("an /assets/ 404", "/assets/p3-does-not-exist.js", None, 404),
+        ("a proxied 401", STREAM, {"X-Stub-Scenario": "401"}, 401),
+    ]
+    for label, path, headers, expected_status in cases:
+        with rig.get(path, headers=headers) as r:
+            h = r.headers
+            check(r.status == expected_status, f"7 {label} answers {expected_status}", f"status {r.status}")
+            for name, value in EXPECTED_SECURITY_HEADERS.items():
+                check(h.get(name) == value, f"7 {label} carries {name}: {value}", repr(h.get(name)))
+            # Phase 3.2 (AD10-D6, approved under D-27): the same directive set, now ENFORCED.
+            csp = h.get("content-security-policy", "")
+            got = {part.strip() for part in csp.split(";") if part.strip()}
+            check(got == EXPECTED_CSP_DIRECTIVES, f"7 {label} carries the enforced CSP, unchanged",
+                  f"unexpected {sorted(got - EXPECTED_CSP_DIRECTIVES)}, missing {sorted(EXPECTED_CSP_DIRECTIVES - got)}")
+            # One policy only: a report-only header beside it would allow what the enforced one blocks.
+            check("content-security-policy-report-only" not in h, f"7 {label} sends no report-only CSP",
+                  repr(h.get("content-security-policy-report-only")))
+            check("report-uri" not in csp and "report-to" not in csp, f"7 {label} names no CSP reporting destination")
+            check("strict-transport-security" not in h, f"7 {label} sends no HSTS (there is no TLS)")
+            permissions = h.get("permissions-policy", "")
+            denied = {part.strip() for part in permissions.split(",") if part.strip()}
+            check(bool(denied) and all(p.endswith("=()") for p in denied),
+                  f"7 {label} denies every feature it lists in Permissions-Policy", permissions[:120])
 
 # ---- 2: updates are not batched ----------------------------------------------------------------------------------------
 def check_unbuffered(rig: Rig) -> None:
@@ -289,7 +346,7 @@ def main() -> int:
     try:
         rig.up()
         print(f"nginx published on {rig.host}:{rig.port}", flush=True)
-        for step in (check_snapshot_and_headers, check_unbuffered, check_abort, check_errors_and_forwarding, check_quiet_stream, check_502_and_recovery):
+        for step in (check_snapshot_and_headers, check_security_headers, check_unbuffered, check_abort, check_errors_and_forwarding, check_quiet_stream, check_502_and_recovery):
             try:
                 step(rig)
             except Exception as exc:  # noqa: BLE001 - a check that cannot run is a failure, never a pass

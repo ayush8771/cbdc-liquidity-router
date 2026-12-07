@@ -25,6 +25,8 @@ function session(): AuthContextValue {
     status: "signedIn",
     user: TEST_USER,
     sessionNotice: null,
+    authMode: "dev",
+    startSignIn: () => {},
     signIn: async () => ({ ok: false, reason: "unavailable" }),
     signOut: () => {},
     api: createApiClient({
@@ -35,6 +37,7 @@ function session(): AuthContextValue {
       },
     }),
     openObservationStream: (signal) => new Promise<Response>((resolve) => calls.push({ signal, respond: resolve })),
+    postContextClaim: async () => {},
   };
 }
 

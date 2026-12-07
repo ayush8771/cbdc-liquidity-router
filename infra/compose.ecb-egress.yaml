@@ -1,0 +1,162 @@
+# Phase 3.3-L A-7: network-level egress confinement for the ECB adapter, and for
+# nothing else. Owner decision 1 of 5 December 2026; AD-10 §3.5 and §12.2.
+#
+# It is a STANDALONE file, used on its own:
+#
+#   docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check
+#   docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check-service   # 3.7-L S3
+#   docker compose -f infra/compose.ecb-egress.yaml run --rm ecb-fetch        # G-9, once
+#
+# It does NOT extend infra/compose.yaml, adds no service to any existing stack,
+# publishes no port to the host, mounts no project file but the two scripts it
+# runs, and touches no database, token, secret or environment file. The main
+# stack is unchanged, and so are the D-24 defaults.
+#
+# Two independent controls, neither of them the adapter's goodwill:
+#
+#   1. `ecb_private` is `internal: true`, so it has NO GATEWAY. A direct
+#      outbound connection from the fetcher has nowhere to go and an external
+#      name does not resolve. That control survives a bug or a dependency.
+#   2. `egress-proxy` is the only service on both networks, and it accepts
+#      CONNECT only, to the one allowlisted host, on port 443 only. It copies
+#      bytes and cannot read them, so the client still verifies the provider's
+#      certificate itself (T-7).
+#
+# `ECB_EGRESS_ALLOW` is the ONE host the proxy admits. It is the API host
+# `data-api.ecb.europa.eu`, never the `data.ecb.europa.eu` portal host, which
+# would weaken T-5 for no purpose (authorization §10).
+
+name: cbdc-ecb-egress
+
+x-fetcher: &fetcher
+  image: python:3.10-alpine
+  working_dir: /work
+  networks: [ecb_private]
+  read_only: true
+  user: "65534:65534"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges=true]
+  environment:
+    # The client reaches the provider only through the proxy. There is no
+    # credential of any kind: the interface is keyless (Gate 3 V-7).
+    ECB_EGRESS_PROXY: egress-proxy:8888
+    ECB_EGRESS_ALLOW: data-api.ecb.europa.eu
+    PYTHONDONTWRITEBYTECODE: "1"
+  volumes:
+    - type: bind
+      source: ./ecb_fetch
+      target: /work/ecb_fetch
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  # The only service with a route out. It is NOT the fetcher.
+  # Review findings 8 and 9, 7 December 2026: the allowlisted host is a LITERAL,
+  # not `${VAR:-default}`. The variable form let `ECB_EGRESS_ALLOW=other.example docker
+  # compose ...` change the one host the proxy admits -- the control §3.5.1's
+  # evidence rests on -- and it also made the test assertion tautological,
+  # because the rendered command string contains the host either way, as the
+  # default. The rendered configuration is UNCHANGED when the variable is unset,
+  # which `docker compose config` was diffed to confirm.
+  egress-proxy:
+    image: python:3.10-alpine
+    working_dir: /work
+    command: ["python", "-u", "ecb_fetch/egress_proxy.py", "--allow", "data-api.ecb.europa.eu", "--port", "8888"]
+    networks: [ecb_private, ecb_egress]
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges=true]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - type: bind
+        source: ./ecb_fetch
+        target: /work/ecb_fetch
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket;socket.create_connection(('127.0.0.1',8888),2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+
+  # A-7's own evidence: what the fetcher can and cannot reach.
+  egress-check:
+    <<: *fetcher
+    command: ["python", "-u", "ecb_fetch/egress_check.py"]
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+
+  # Phase 3.7-L S3 (A-9 T-5): the SAME checks, run from the container the adapter
+  # runs in. `egress-check` above proves the confinement from inside a container
+  # on the private network; this one proves it from inside the container that has
+  # the shipped adapter package mounted, which is the one that would make a
+  # request. Mounts are `ecb-fetch`'s, minus the evidence volume: it writes
+  # nothing. It makes no provider request and names no real host.
+  egress-check-service:
+    <<: *fetcher
+    command: ["python", "-u", "ecb_fetch/egress_check.py"]
+    environment:
+      # Mapping keys merge, so the anchor's proxy, allowlist and PYTHONDONTWRITEBYTECODE
+      # survive. This one makes the adapter mount REQUIRED rather than incidental: without
+      # it the S3 check fails instead of quietly not running.
+      CBDC_S3_SERVICE_CONTAINER: "1"
+      ECB_EGRESS_PROXY: egress-proxy:8888
+      ECB_EGRESS_ALLOW: data-api.ecb.europa.eu
+      PYTHONDONTWRITEBYTECODE: "1"
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ./ecb_fetch
+        target: /work/ecb_fetch
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../services/ingestion/cbdc_ingestion
+        target: /work/cbdc_ingestion
+        read_only: true
+        bind:
+          create_host_path: false
+
+  # G-9: the single authorized fetch. Run once, by hand, after S5 passes.
+  ecb-fetch:
+    <<: *fetcher
+    command: ["python", "-u", "ecb_fetch/run_single_fetch.py"]
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ./ecb_fetch
+        target: /work/ecb_fetch
+        read_only: true
+        bind:
+          create_host_path: false
+      # The adapter's own package, read-only: the fetch runs the SHIPPED
+      # adapter, not a copy of its logic.
+      - type: bind
+        source: ../services/ingestion/cbdc_ingestion
+        target: /work/cbdc_ingestion
+        read_only: true
+        bind:
+          create_host_path: false
+      # Where the evidence file is written. The only writable path.
+      - type: bind
+        source: ./ecb_fetch/evidence
+        target: /work/evidence
+        bind:
+          create_host_path: true
+
+networks:
+  # No gateway: this is the control that does not depend on the adapter.
+  ecb_private:
+    internal: true
+  # Only the proxy joins this one.
+  ecb_egress: {}

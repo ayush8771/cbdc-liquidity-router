@@ -31,13 +31,13 @@
       "required": ["source_timestamp", "source_timestamp_basis", "retrieved_at", "emitted_at"],
       "properties": {
         "source_timestamp": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/timestamp"}]},
-        "source_timestamp_basis": {"enum": ["observed", "published", "none"]},
+        "source_timestamp_basis": {"enum": ["observed", "published", "none", "retrieved"]},
         "retrieved_at": {"$ref": "#/$defs/timestamp"},
         "emitted_at": {"$ref": "#/$defs/timestamp"}
       },
       "if": {"properties": {"source_timestamp": {"type": "null"}}},
       "then": {"properties": {"source_timestamp_basis": {"const": "none"}}},
-      "else": {"properties": {"source_timestamp_basis": {"enum": ["observed", "published"]}}}
+      "else": {"properties": {"source_timestamp_basis": {"enum": ["observed", "published", "retrieved"]}}}
     },
     "source_sequence": {"anyOf": [{"type": "null"}, {"type": "string", "minLength": 1, "maxLength": 100}]},
     "payload": {"type": "object"},
@@ -107,6 +107,21 @@
     }
   },
   "allOf": [
+    {
+      "$comment": "F-2A-1 option (i), owner approval of 6 December 2026: `retrieved` means the timestamp is the instant of OUR successful fetch, because the provider publishes none. It is admitted for the single source_id govuk.bank_holidays and refused for every other source, which still must emit observed, published or none -- so the ECB source and every future one are unaffected. The ingestion registry enforces the same scoping against a literal (RETRIEVED_BASIS_SOURCE_ID in services/ingestion/cbdc_ingestion/adapters/registry.py).",
+      "if": {
+        "required": ["source"],
+        "properties": {"source": {"properties": {"source_id": {"const": "govuk.bank_holidays"}}}}
+      },
+      "then": true,
+      "else": {
+        "properties": {
+          "timestamps": {
+            "properties": {"source_timestamp_basis": {"enum": ["observed", "published", "none"]}}
+          }
+        }
+      }
+    },
     {
       "$comment": "Synthetic marking: class, transport, source_id prefix and block all agree, or none is synthetic.",
       "if": {"properties": {"provenance_class": {"const": "synthetic"}}},
@@ -207,11 +222,13 @@
       }
     },
     "bank_holiday": {
+      "$comment": "B1-A, owner approval of 7 December 2026: `subdivision` is OPTIONAL, so a payload of exactly {country, date, name} stays valid byte for byte and its subject is unchanged. It exists because ISO 3166-1 alpha-3 -- which `country` requires -- has no code for England and Wales, Scotland or Northern Ireland; those are ISO 3166-2. It is a CLOSED LIST of the three approved codes rather than a GB-[A-Z]{3} pattern, because a fourth division is a provider change to review. The same closed list is enforced in services/backend/src/review/validate.ts (SUBDIVISIONS) and services/ingestion/cbdc_ingestion/govuk_intake.py (SUBDIVISIONS).",
       "type": "object",
       "additionalProperties": false,
       "required": ["country", "date", "name"],
       "properties": {
         "country": {"$ref": "#/$defs/country"},
+        "subdivision": {"enum": ["GB-EAW", "GB-SCT", "GB-NIR"]},
         "date": {"$ref": "#/$defs/date"},
         "name": {"$ref": "#/$defs/text200"}
       }

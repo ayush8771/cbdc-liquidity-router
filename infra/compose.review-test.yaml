@@ -1,0 +1,82 @@
+# TEST-ONLY override for the Phase 3.6-S review flow. NEVER part of the default stack.
+# It is passed explicitly, after infra/compose.yaml, by infra/scripts/review_stack.sh:
+#
+#   docker compose -f infra/compose.yaml -f infra/compose.review-test.yaml --profile full ...
+#
+# Without that second -f, nothing below applies: REVIEW_QUEUE stays unset, so the backend mounts
+# none of the three review routes and the D-24 default behaviour is exactly as approved. The
+# feature being off by default is a property of the code (config.ts), not of this file; this file
+# only turns it on for a test run.
+#
+# What it changes, and nothing else:
+#   1. a one-shot `db-roles` service that applies infra/scripts/db-roles.sql as the schema OWNER,
+#      after `migrate`, so cbdc_app and its grants exist;
+#   2. the backend connects as **cbdc_app**, not as the owner, so every review write is exercised
+#      under the real AD-11 Part A privilege split (owner decision D-4: SELECT and INSERT only,
+#      no UPDATE and no DELETE on the three review tables);
+#   3. REVIEW_QUEUE=on for this run only.
+#
+# Service names, images, networks, the published port and Nginx are untouched: the flow is driven
+# through http://127.0.0.1:8080/api/..., so it crosses the real Nginx proxy, not the backend port,
+# which stays unpublished.
+#
+# No credential is stored here. CBDC_APP_DATABASE_URL and the three password files come from the
+# environment and from files the driver script creates outside the checkout.
+services:
+  # Applies the role split as the owner. Mirrors the OIDC overlay's migrate step, but as a separate
+  # one-shot service so the base stack's `migrate` service stays exactly as Phase 2 approved it.
+  db-roles:
+    profiles: [full]
+    build:
+      context: ../services/backend
+      target: build
+    image: cbdc-backend-seed:local
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        node scripts/apply-db-roles.mjs
+    environment:
+      DB_APP_PASSWORD_FILE: /run/secrets/db_app_password
+      DB_RETENTION_PASSWORD_FILE: /run/secrets/db_retention_password
+      DB_SEED_PASSWORD_FILE: /run/secrets/db_seed_password
+      DB_OBS_READER_PASSWORD_FILE: /run/secrets/db_obs_reader_password  # Phase 3.3-L S2 (M-4)
+      DB_REVIEW_READER_PASSWORD_FILE: /run/secrets/db_review_reader_password  # 3.6-L-partial S2 (Z-7)
+      DB_ROLES_SQL: /app/db-roles.sql
+    env_file: ${CBDC_ENV_DIR:?set CBDC_ENV_DIR}/backend.env # DATABASE_URL: the OWNER connection
+    secrets: [db_app_password, db_retention_password, db_seed_password, db_obs_reader_password,
+              db_review_reader_password]
+    volumes:
+      - type: bind
+        source: ./scripts/db-roles.sql
+        target: /app/db-roles.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  backend:
+    environment:
+      # The whole point of this overlay: the application runs as cbdc_app, so a missing GRANT or a
+      # forbidden UPDATE fails here exactly as it would in the pilot, instead of being masked by
+      # the owner role (the gap the 3.5-S2 ContextClaim grant closed).
+      DATABASE_URL: ${CBDC_APP_DATABASE_URL:?set CBDC_APP_DATABASE_URL to the cbdc_app connection string}
+      REVIEW_QUEUE: "on"
+    depends_on:
+      db-roles:
+        condition: service_completed_successfully
+
+secrets:
+  db_app_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR}/db_app_password
+  db_retention_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR}/db_retention_password
+  db_seed_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR}/db_seed_password
+  db_obs_reader_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR}/db_obs_reader_password
+  db_review_reader_password:
+    file: ${CBDC_SECRETS_DIR:?set CBDC_SECRETS_DIR}/db_review_reader_password

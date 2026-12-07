@@ -1,5 +1,10 @@
 # AD-9: Fallback and Degradation Specification
 
+**APPROVAL RECORDED — project owner, 3 December 2026.** **APPROVED as a document**, after AD-8 and AD-10, as in §3.9 of the package. Granted under **D-26: no independent human review**, through `docs/PHASE3_3_1_APPROVAL_PACKAGE.md` §11, **subject to its §11.1 conditions 1 to 3**. **O-2, O-3 and O-9 are closed** by the approvals of AD-8, AD-10, AD-2 and AD-7 — **except B-4, which stays OPEN (E-2)**. **AD9-C1** is corrected to match the owner's 26 November decision and AD6-Q2: **no fabricated or carried-forward substitute for an unavailable observation**. **AD9-C2**: D-24 stands; a history view is not decided and not authorized. **O-4 to O-8 and O-10 are decided as one batch** per §3.9, including announcing fresh, stale and withdrawn changes to assistive technology, and **O-10's label clause stays marked unverified until a test exists**. **O-11 stays not decided and not authorized.** This document specifies no new test and none was run for this approval.
+
+**The status line below is kept verbatim as the record of this document's review state.** Per §11.1 condition 3 it is **not** amended: its outstanding technical review is **not supplied** by this approval (**E-1**). **It authorizes no code, migration, privilege change, role, schema, trigger, network change, deployment, PR or merge; it closes no deferral and meets no evidence requirement.** **All four capability gates remain CLOSED.**
+
+
 **Status:** **DRAFT v0.1, proposed, not approved.** Written 26 November 2026 against `origin/feature/phase3-platform` at `4424b45`. It is documentation only: it changes no code, test, contract, schema or behaviour, and it authorizes no milestone and passes no gate.
 **Scope approval:** the AD-9 scope below was clarified and approved by the project owner (Ayush) on 26 November 2026. The approval is relayed, not quoted: the repository holds no text of it. The same convention as AD-1 §3.4.1 applies.
 **Lead:** Dev C. **Reviewers:** Dev A, Dev B. **Approver:** project owner (`docs/PHASE3_MILESTONE_3_1_PLAN.md` §3).

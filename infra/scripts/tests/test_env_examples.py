@@ -48,6 +48,8 @@ def test_contract_defaults_match():
     assert 0 <= float(inf["CBDC_ENGINE_MIN_START_BUDGET_S"]) < float(inf["CBDC_ENGINE_REQUEST_DEADLINE_S"])
     be = parse(ENV / "backend.env.example")
     assert be["AUTH_MODE"] == "dev" and be["INFERENCE_MODE"] == "live"
+    # D-28: the base stack is the preserved regression stack, so the dev opt-in is explicit here.
+    assert be["ALLOW_DEV_AUTH"] == "true"
     assert int(be["INFERENCE_TIMEOUT_MS"]) > float(inf["CBDC_ENGINE_REQUEST_DEADLINE_S"]) * 1000
 
 

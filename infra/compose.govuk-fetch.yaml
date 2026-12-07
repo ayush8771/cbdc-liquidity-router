@@ -1,0 +1,82 @@
+# Phase 3.6-L-partial: the authorized GOV.UK requests, and nothing else.
+#
+# An OVERLAY on `infra/compose.govuk-egress.yaml`, which carries the confinement
+# (`govuk_private` has no gateway; `egress-proxy` admits CONNECT to one host on
+# port 443). Used only by naming both files, so neither `egress-check` nor any
+# other command can start a request by accident:
+#
+#   GOVUK_EVIDENCE_DIR=/path/outside/the/repo #   docker compose -f infra/compose.govuk-egress.yaml #                  -f infra/compose.govuk-fetch.yaml run --rm govuk-head
+#
+# `GOVUK_EVIDENCE_DIR` is REQUIRED, with no default and `create_host_path:
+# false`: unset, Compose fails at interpolation, before any container or network
+# exists, so no request can be made with nowhere safe to write its record. The
+# raw response is held outside Git in local secure storage (the owner's
+# amendment to X-9); only metadata and SHA-256 are committed.
+#
+# Each service is ONE request under ONE named permission, run by hand, never by
+# a check or a workflow:
+#   govuk-fetch  Z-6     one GET,  SPENT on 6 December 2026 at 14:51:43 UTC
+#   govuk-head   G-TS1   one HEAD, SPENT on 6 December 2026 at 15:00:11 UTC
+#
+# A re-run is a NEW request and needs a NEW permission, and that is now
+# ENFORCED rather than only written down: both services sit behind the
+# `govuk-request` profile so no `up` starts them, `GOVUK_REQUEST_PERMISSION` is
+# required with no default, and `govuk_fetch/permission.py` refuses any
+# permission already spent.
+#
+# Nothing here validates, normalizes, stores, quarantines, displays or writes
+# anything: S4's adapter exists now, but it is not on this path and no service
+# in this file loads it. These scripts record a response and stop.
+
+x-request: &request
+  image: python:3.10-alpine
+  working_dir: /work
+  networks: [govuk_private]
+  read_only: true
+  user: "65534:65534"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges=true]
+  # Both services carry a PROFILE, so `docker compose up` on these two files
+  # starts NEITHER of them. Only naming a service explicitly -- which
+  # `run --rm <service>` does -- enables its profile. Before this, an `up` ran
+  # both requests at once.
+  profiles: [govuk-request]
+  environment:
+    ECB_EGRESS_PROXY: egress-proxy:8888
+    ECB_EGRESS_ALLOW: www.gov.uk
+    # REQUIRED, no default: the owner's named permission for THIS request.
+    # `permission.py` refuses a spent one (Z-6, G-TS1), so a re-run needs a new
+    # grant by name. Unset, Compose fails at interpolation.
+    GOVUK_REQUEST_PERMISSION: ${GOVUK_REQUEST_PERMISSION:?set GOVUK_REQUEST_PERMISSION to the owner's named permission for this one request}
+    PYTHONDONTWRITEBYTECODE: "1"
+  depends_on:
+    egress-proxy:
+      condition: service_healthy
+  volumes:
+    - type: bind
+      source: ./ecb_fetch
+      target: /work/ecb_fetch
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ./govuk_fetch
+      target: /work/govuk_fetch
+      read_only: true
+      bind:
+        create_host_path: false
+    # The only writable path, OUTSIDE the repository, and required.
+    - type: bind
+      source: ${GOVUK_EVIDENCE_DIR:?set GOVUK_EVIDENCE_DIR to a directory outside the repository}
+      target: /work/evidence
+      bind:
+        create_host_path: false
+
+services:
+  govuk-fetch:
+    <<: *request
+    command: ["python", "-u", "govuk_fetch/run_single_fetch.py"]
+
+  govuk-head:
+    <<: *request
+    command: ["python", "-u", "govuk_fetch/run_single_head.py"]

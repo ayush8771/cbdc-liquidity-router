@@ -10,7 +10,9 @@
 # of Debian's regular security support. Acceptable for local development only; replacing it needs approval.
 #
 # Runtime (set by infra/compose.observations.yaml): non-root, read-only root filesystem, all capabilities dropped,
-# no published port, no env file, no secret, no volume. The process writes nothing to disk.
+# no published port, no env file, no secret, and EXACTLY ONE volume -- the durable handoff spool directory created
+# below (Phase 3.4-S3; the narrow AD-1 §3.6 [P-6] amendment). The process writes nothing outside it, and nothing at
+# all unless CBDC_INGESTION_SPOOL_DIR is set, which is empty by default.
 FROM python:3.10.11-slim-bullseye@sha256:fd86924ba14682eb11a3c244f60a35b5dfe3267cbf26d883fb5c14813ce926f1
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -19,6 +21,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CBDC_INGESTION_PORT=8300
 
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin cbdc
+
+# The spool mount point, owned by the runtime user so that a named volume mounted here inherits that ownership and
+# the non-root process can write in it. It is the only writable path, and it is empty in the image.
+RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/cbdc-ingestion/spool
 
 # Code only (root-owned, read-only for the runtime user). Tests and docs stay out of the image.
 WORKDIR /app

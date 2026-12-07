@@ -1,5 +1,10 @@
 # AD-3: Streaming Mechanism Decision Record
 
+**APPROVAL RECORDED — project owner, 3 December 2026.** **APPROVED as a document**, after AD-2, as in §3.5 of the package. Granted under **D-26: no independent human review**, through `docs/PHASE3_3_1_APPROVAL_PACKAGE.md` §11, **subject to its §11.1 conditions 1 to 3**. Its `[OPEN]` items close as AD-2-derived. **X-1** is settled by AD2-D3's lower envelope, **X-2** by AD8-Q7's two separate guarantees, **X-3** by AD-5 §8.2's per-path split. **X-4's requirement** is settled by AD2-D2 but **its mechanism stays DEFERRED (D-2)**, and **X-5 / B-4 stays OPEN (E-2)**. **AD5-Q7 is chosen here as at-least-once**, retiring its provisional status.
+
+**The status line below is kept verbatim as the record of this document's review state.** Per §11.1 condition 3 it is **not** amended: Dev B's technical review was approve-with-conditions and those conditions stay tracked; no further independent review is supplied (**E-1**). **It authorizes no code, migration, privilege change, role, schema, trigger, network change, deployment, PR or merge; it closes no deferral and meets no evidence requirement.** **All four capability gates remain CLOSED.**
+
+
 **Status:** **DRAFT v0.3 for review. Not approved.** 26 November 2026. v0.3 answers Dev B's technical review of PR #31 at `d96aabe` (approve with conditions): event identity versus semantic deduplication (§5.1 H-2), the extended alternatives comparison (§5), the corrected spike citation, and a table separating drafts from approved documents (§1.1). v0.2 records Dev B's provisional AD-2 and AD-11 proposals (relayed), the backend-mediated PostgreSQL candidate, durable-handoff requirements, and the conflicts found in review of PR #30 (§10). **Lead:** Dev D. **Reviewer:** Dev B (the PostgreSQL option). **Approver:** project owner.
 **Inputs:** AD-2 (unwritten), F-6. **Feeds:** AD-11; milestone 3.4. **Scope source:** `docs/PHASE3_SCOPE.md` §3 Workstream B, §6, §7.3; `docs/PHASE3_MILESTONE_3_1_PLAN.md` §3.
 
@@ -26,6 +31,23 @@ Ayush (project owner and Dev A) approved the directions below on 26 November 202
 | AD-7, AD-9 | Unwritten | None |
 
 Every `[DEP: AD-n]` below depends on the row above. Citations of PR #30 documents are to unmerged text and may change.
+
+## 1.2 H-1 decided: durable spool (owner, 3 December 2026)
+
+**H-1's `[OPEN: spool or accepted loss window]` is closed in favour of the durable option.** The
+owner decided on **3 December 2026**: a **bounded, persistent spool inside ingestion**; a **new,
+versioned private handoff endpoint** carrying an opaque position, with `GET /v1/latest` untouched
+and still the default; **acknowledgement only after the events up to that position are committed**
+in P-2 (H-5); and **idempotent retry** after a crash on either side, absorbed by `event_id`
+identity (H-2(a)). AD-2 §7 **L-3**'s unquantifiable in-memory loss window therefore does not apply
+to this path.
+
+The decision requires the **narrow AD-1 §3.6 [P-6] amendment** recorded there: exactly one named
+volume at the spool path, with every other isolation clause unchanged and no credential or
+database route. H-3 to H-6 are unchanged. **This decides the ingestion-to-backend handoff only:
+the browser-side streaming mechanism stays open, browsers still never replay (AD-2 R-10), and no
+exactly-once claim is made.** Scope, acceptance criteria and evidence:
+`docs/PHASE3_34S3_AUTHORIZATION.md`.
 
 ## 2. Provisional position
 

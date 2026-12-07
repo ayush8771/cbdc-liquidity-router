@@ -57,6 +57,21 @@ logger = logging.getLogger(__name__)
 # stagger is honoured, long enough that an idle process is not a busy loop.
 LOOP_TICK_S = 0.05
 
+
+def loop_tick_s(pair_interval_ms: int) -> float:
+    """The loop's sleep for a generator interval, in seconds.
+
+    `due()` emits at most one event per pair per call by design, so the loop has
+    to run at least as often as the stagger or the rate is silently capped and
+    the skipped ticks counted. At the D-24 interval this returns the approved
+    0.05 s unchanged; a load mode shortens it (Phase 3.7-S, S2).
+    """
+    from .generator import PAIR_INTERVAL_MS
+
+    if pair_interval_ms >= PAIR_INTERVAL_MS:
+        return LOOP_TICK_S
+    return max(0.002, pair_interval_ms / 4 / 1000)
+
 # One log line at most per this many seconds, per reason (AD-1 §3.4's
 # "rate-limited logs"). A fault that repeats every tick must not fill a disk.
 LOG_INTERVAL_MS = 10_000
@@ -70,19 +85,52 @@ class IngestionService:
     def __init__(self, seed: int, *, clock: Optional[Clock] = None, case_id: str = "normal",
                  start_ms: Optional[int] = None,
                  sources: Sequence[str] = (),
-                 registry_path=None, allocations_path=None) -> None:
+                 registry_path=None, allocations_path=None,
+                 spool_dir: str = "",
+                 pair_interval_ms: Optional[int] = None,
+                 max_catchup: int = 1,
+                 ecb_fx_adapter: bool = False,
+                 govuk_bank_holidays_adapter: bool = False) -> None:
         self.clock: Clock = clock or SystemClock()
         self.instance_id = str(uuid.uuid4())
         self.store = LatestStore()
-        self.generator = FxGenerator(seed, self.clock, start_ms=start_ms, case_id=case_id)
+        # Phase 3.7-S (S2): `pair_interval_ms` is None in every existing caller,
+        # which keeps the approved D-24 interval and loop sleep exactly as they
+        # were. A load mode passes its own interval (settings.LOAD_MODES).
+        from .generator import PAIR_INTERVAL_MS as _D24_INTERVAL_MS
+
+        interval = _D24_INTERVAL_MS if pair_interval_ms is None else int(pair_interval_ms)
+        self.generator = FxGenerator(seed, self.clock, start_ms=start_ms, case_id=case_id,
+                                     pair_interval_ms=interval, max_catchup=max_catchup)
+        self.loop_tick_s = loop_tick_s(interval)
         # Phase 3.3-A. Empty by default, so the three lines below do nothing and
         # the registry is never read: the D-24 path is exactly as it was.
         self.sources = tuple(sources)
         self._registry_path = registry_path
+        # Phase 3.3-L §1: False keeps the real ECB record inert, and False is
+        # the default here as well as in the environment.
+        self._ecb_fx_adapter = bool(ecb_fx_adapter)
+        # Phase 3.6-L-partial S1: its own flag, gating its own source only.
+        self._govuk_bank_holidays_adapter = bool(govuk_bank_holidays_adapter)
         self._allocations_path = allocations_path
         self._adapters: list = []
         self._pipelines: list = []
         self._sink = None
+        # Phase 3.4-S3: the durable handoff spool (AD-3 H-1). None unless a
+        # directory was configured, and then /v1/latest, the generator and the
+        # store behave exactly as they do today.
+        self.spool = None
+        self.handoff_status = None
+        # Events a full spool refused: never handed off, counted exactly.
+        self.spool_rejected = 0
+        if spool_dir:
+            from .spool import HandoffSpool
+            from .status import HandoffStatus
+
+            self.spool = HandoffSpool(spool_dir, clock=self.clock)
+            # AD-2 §7 L-1: a stalled consumer puts the handoff in the INTERNAL
+            # `degraded` state. Its own axis, never a published status.
+            self.handoff_status = HandoffStatus(SOURCE_ID, stale_after_ms=self.spool.stale_after_ms)
         self._state = "starting"
         self._state_lock = threading.Lock()
         self._stop = threading.Event()
@@ -166,7 +214,7 @@ class IngestionService:
                 # No payload and no envelope is logged: only the traceback of a defect
                 # in this component, which has no external input to leak.
                 logger.exception("generator tick failed; continuing")
-            self._stop.wait(LOOP_TICK_S)
+            self._stop.wait(self.loop_tick_s)
 
     def tick(self, now_ms: Optional[int] = None) -> int:
         """Applies every event due now. Returns how many became current.
@@ -190,7 +238,55 @@ class IngestionService:
                 applied += 1
             else:
                 self._log_withheld(event)
+            # AD-2 R-7: the handoff buffer holds every **validated** envelope,
+            # not only the one that became current — lateness and ordering are
+            # the consumer's to decide (AD-2 R-4, R-5). A no-op with no spool
+            # configured, which is the D-24 default.
+            if self.spool is not None and event.get("validation", {}).get("status") == "validated":
+                self._spool_event(event)
+        if self.spool is not None:
+            # Recomputed every tick, so a backlog becomes visible without a
+            # reader having to ask for the counters first.
+            self._evaluate_handoff({**self.spool.counters(), "handoff_rejected": self.spool_rejected})
         return applied
+
+    def _spool_event(self, event: dict) -> None:
+        """Spools one validated envelope, or counts the refusal.
+
+        A full spool refuses the append (backpressure) and keeps everything
+        already spooled. The refused event was never handed off, so it is
+        counted here as pre-acceptance loss (AD-2 §7 L-4) and the loop
+        continues: a full spool must not stop the component or kill the tick.
+        """
+        from .spool import SpoolFull
+
+        try:
+            self.spool.append(event)
+        except SpoolFull:
+            self.spool_rejected += 1
+            now_ms = self.clock.now_ms()
+            if now_ms - self._last_log_ms.get("spool_full", -LOG_INTERVAL_MS) >= LOG_INTERVAL_MS:
+                self._last_log_ms["spool_full"] = now_ms
+                logger.warning("handoff spool full: %d event(s) not handed off", self.spool_rejected)
+
+    def spool_counters(self) -> dict:
+        """The spool's counters, the refusal count and the internal handoff state."""
+        if self.spool is None:
+            return {}
+        counters = {**self.spool.counters(), "handoff_rejected": self.spool_rejected}
+        counters["handoff_state"] = self._evaluate_handoff(counters)
+        return counters
+
+    def _evaluate_handoff(self, counters: dict) -> str:
+        """Recomputes the internal handoff state, logging each transition once."""
+        if self.handoff_status is None:
+            return "ok"
+        state, changed = self.handoff_status.evaluate(counters)
+        if changed:
+            logger.warning("handoff state changed: source_id=%s %s oldest_age_ms=%s occupancy=%s",
+                           SOURCE_ID, self.handoff_status.as_log_field(),
+                           counters.get("oldest_age_ms"), counters.get("occupancy"))
+        return state
 
     # ----------------------------------------------------------- the adapter path
     def _start_adapters(self) -> None:
@@ -213,7 +309,26 @@ class IngestionService:
         from .sink import ServiceSink
 
         registry = load_registry(self._registry_path, self._allocations_path)
-        records = selected_records(registry, self.sources)
+        records = selected_records(
+            registry, self.sources,
+            allow_real=self._ecb_fx_adapter,
+            allow_real_source_ids=(("govuk.bank_holidays",)
+                                   if self._govuk_bank_holidays_adapter else ()))
+        # Phase 3.3-L: the adapter IS implemented (S3) and S2's privilege
+        # migration IS applied, but **no observation path may carry real data**
+        # — 3.3-L exit non-claim N-3. The one authorized real request runs from
+        # `infra/ecb_fetch/run_single_fetch.py` under the A-7 egress Compose
+        # file, outside this service. So `ECB_FX_ADAPTER` selects the record as
+        # far as the registry and refuses here: a startup failure, never a
+        # silent synthetic substitution. Wiring the adapter into this service is
+        # 3.4-L's work and needs 3.4-L's own authorization.
+        for record in records:
+            if not record.is_synthetic:
+                raise RegistryInvalid(
+                    f"{record.source_id}: no real source runs in this service. A real adapter is "
+                    "driven only from infra/, under its own egress confinement; admitting real "
+                    "data to an observation path is outside 3.3-L (exit non-claim N-3) and "
+                    "3.6-L-partial, and needs its own authorization")
         # The owner's Option B condition, enforced rather than trusted: at most
         # one active generator configuration per `source_id`. Two selected
         # records sharing one is a **startup failure**, not a warning.

@@ -1,0 +1,11 @@
+{
+  "description": "The generator is not running.",
+  "valid": true,
+  "instance": {
+    "error": {
+      "code": "NOT_READY",
+      "message": "The generator is not running."
+    }
+  },
+  "status": 503
+}

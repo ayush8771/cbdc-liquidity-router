@@ -43,6 +43,11 @@ from typing import Iterable, Optional, Sequence
 
 from .base import AUTHORIZED_TRANSPORTS, TIMESTAMP_BASES, TRANSPORTS, AdapterDescription
 
+# The ONE source permitted to emit `retrieved` (F-2A-1 option (i), 6 December
+# 2026). A literal, deliberately: widening this to a pattern or a setting would
+# let a future record adopt the weaker basis without an owner decision.
+RETRIEVED_BASIS_SOURCE_ID = "govuk.bank_holidays"
+
 # The records ship **inside the package**, where the Dockerfile's existing
 # `COPY cbdc_ingestion/ /app/cbdc_ingestion/` already carries them: no Dockerfile,
 # `.dockerignore`, Compose or build-context change is requested (authorization §7.4).
@@ -76,7 +81,29 @@ RECORD_FIELDS = (
 
 # The event types this scope knows. A record naming another is a startup failure
 # rather than a source that emits nothing (AD-5 §2.2).
-KNOWN_EVENT_TYPES = ("fx_rate",)
+# Phase 3.6-L-partial S1: `bank_holiday` is added for the Gate 3-approved
+# `govuk.bank_holidays` record. Widening this tuple lets a RECORD declare the
+# type; it admits nothing by itself. `check_description` still requires the
+# adapter to say it emits the type, and the service's envelope and validation
+# paths remain `fx_rate`-only, so a bank_holiday observation cannot be
+# enveloped, hashed or validated by this service at all (see the adapter's
+# module docstring). Fail-closed by construction.
+KNOWN_EVENT_TYPES = ("fx_rate", "bank_holiday")
+
+# The one real source `allow_real` stands for. It is named rather than implied
+# so that a SECOND real record cannot be admitted by the FIRST one's flag:
+# `ECB_FX_ADAPTER` must never turn on `govuk.bank_holidays` (L-G7, decision
+# A-4). 3.3-L's behaviour for this source_id is unchanged.
+ECB_FX_SOURCE_ID = "ecb.fx.reference"
+
+# The environment flag that gates each real source, named in the refusal so an
+# operator is told WHICH flag is off rather than being left to guess. Read by
+# this module for its message only; the flags themselves are read in
+# `settings.py` and passed in.
+REAL_SOURCE_FLAGS = {
+    ECB_FX_SOURCE_ID: "ECB_FX_ADAPTER",
+    "govuk.bank_holidays": "GOVUK_BANK_HOLIDAYS_ADAPTER",
+}
 
 
 class RegistryInvalid(ValueError):
@@ -241,6 +268,64 @@ def parse_record(raw: dict) -> SourceRecord:
     _require(transport in AUTHORIZED_TRANSPORTS, source_id,
              f"transport {transport!r} is not authorized in Phase 3.3-A; only "
              f"{AUTHORIZED_TRANSPORTS} is (authorization §8 items 1 and 2)")
+
+    # 3.3-L X-2 excludes every `derived` value, and `scheduled` is now an
+    # authorized transport: without this a `derived` record would load, and
+    # skip the real-source assertions below, which are keyed on `real`.
+    _require(provenance_class != "derived", source_id,
+             "no derived source is authorized: 3.3-L X-2 forbids crossing, inversion, rescaling "
+             "and every derived value")
+
+    # Phase 3.3-L §3 A-7 and §6 T-4/T-5, and the §10 endpoint correction: a real
+    # source's outbound reach is checkable from the record alone, before any
+    # client exists. Each assertion is raised separately, like the synthetic set.
+    if provenance_class == "real":
+        endpoint = raw["endpoint"]
+        allowlist = raw["egress_allowlist"]
+        _require(isinstance(endpoint, str) and endpoint.startswith("https://"), source_id,
+                 "a real source needs an https:// endpoint (AD-4 §2)")
+        _require(isinstance(endpoint, str) and not any(c in endpoint for c in "@?#"), source_id,
+                 "a real source's endpoint carries no credential, query or fragment (AD-4 §2)")
+        host = endpoint[len("https://"):].split("/")[0]
+        _require(isinstance(allowlist, list) and len(allowlist) == 1, source_id,
+                 "a real source's egress_allowlist names exactly one host in this scope "
+                 "(3.3-L §3 A-7): a wider list weakens T-5")
+        _require(isinstance(allowlist, list) and allowlist[:1] == [host], source_id,
+                 "the endpoint host must be the single egress_allowlist entry (3.3-L §3 A-7, §10)")
+        _require(raw["credential_ref"] is None, source_id,
+                 "no credential is authorized for a real source in 3.3-L: the ECB interface is "
+                 "keyless (Gate 3 V-7), so a credential_ref would resolve to nothing")
+        _require(isinstance(raw["schedule"], str) and bool(raw["schedule"]), source_id,
+                 "a scheduled source needs a schedule (3.3-L §3 A-2)")
+        _require(isinstance(raw["provider_id"], str) and bool(raw["provider_id"]), source_id,
+                 "a real source names its provider_id")
+        # A-3: the `retrieved_at` fallback is forbidden for this source, so the
+        # record may not declare a date-only basis.
+        # F-2A-1 option (i), 6 December 2026: ONE literal source_id may emit
+        # `retrieved`, because the provider publishes no instant at all — not in
+        # the body and not in the headers (`Last-Modified` is absent; `Date` and
+        # `Age` are CDN artefacts). Keyed on the literal, like S3's REAL_SOURCE:
+        # no pattern, no prefix, no environment variable, so no other record —
+        # present or future — inherits it. Every other real source, the ECB's
+        # included, still must emit `published`.
+        if source_id == RETRIEVED_BASIS_SOURCE_ID:
+            _require(raw["timestamp_basis"] == "retrieved", source_id,
+                     "govuk.bank_holidays emits `retrieved` under F-2A-1 option (i): the "
+                     "provider publishes no timestamp, so `published` would be invented")
+        else:
+            _require(raw["timestamp_basis"] == "published", source_id,
+                     "a real source in 3.3-L emits a published timestamp; 'none' would fall "
+                     "back to retrieved_at, which D-G3-10 forbids (3.3-L §3 A-3)")
+        _require(isinstance(raw["rate_limits"], dict)
+                 and isinstance(raw["rate_limits"].get("self_imposed_ceiling"), str)
+                 and bool(raw["rate_limits"]["self_imposed_ceiling"]), source_id,
+                 "a real source records its self-imposed fetch ceiling (D-G3-7)")
+        _require(isinstance(raw["freshness_profile"], dict)
+                 and raw["freshness_profile"].get("live_max_age_ms") is None, source_id,
+                 "a real source here is NEVER live: live_max_age_ms must be null (D-4, W-2)")
+        _require(isinstance(raw["redistribution"], dict)
+                 and raw["redistribution"].get("permitted") is False, source_id,
+                 "redistribution is not permitted for this source (L-C4)")
 
     event_types = raw["event_types"]
     _require(isinstance(event_types, list) and bool(event_types), source_id,
@@ -502,6 +587,10 @@ def check_allocations(records: Sequence[SourceRecord],
     for record in records:
         if not record.startable:
             continue
+        # A seed allocation is a **synthetic generator** safeguard (AD-12 §3.1):
+        # a real source has no seed, so requiring one would refuse it at startup.
+        if not record.is_synthetic:
+            continue
         entries = by_source.get(record.source_id, [])
         if not entries:
             raise RegistryInvalid(
@@ -601,7 +690,9 @@ def check_description(record: SourceRecord, description: AdapterDescription) -> 
                  "field for")
 
 
-def selected_records(registry: Registry, source_ids: Iterable[str] = ()) -> tuple:
+def selected_records(registry: Registry, source_ids: Iterable[str] = (),
+                     allow_real: bool = False,
+                     allow_real_source_ids: Iterable[str] = ()) -> tuple:
     """The active records a caller selects, validated for startability.
 
     **An empty selection is the default and selects nothing**, which is what
@@ -609,6 +700,7 @@ def selected_records(registry: Registry, source_ids: Iterable[str] = ()) -> tupl
     selects the adapter path unless a caller names one (authorization §7.2).
     """
     wanted = tuple(source_ids)
+    permitted_real = frozenset(allow_real_source_ids)
     if not wanted:
         return ()
     chosen = []
@@ -618,5 +710,22 @@ def selected_records(registry: Registry, source_ids: Iterable[str] = ()) -> tupl
         _require(record.startable, source_id,
                  f"the record's status is {record.status!r}, not 'active': the adapter does not "
                  "start (AD-5 §2.4)")
+        # Phase 3.3-L §1: the real source is inert unless `ECB_FX_ADAPTER` is
+        # on. **Fail closed** — the default refuses, so only a caller that has
+        # read the flag can select it.
+        #
+        # Phase 3.6-L-partial S1: a second real source needs its OWN flag
+        # (L-G7, decision A-4), so one boolean can no longer stand for "real
+        # sources are allowed". `allow_real_source_ids` names the ones whose
+        # own flag is on; `allow_real` keeps its 3.3-L meaning exactly, so the
+        # ECB gate is unchanged for every existing caller. Both default to
+        # refusing.
+        permitted = (record.is_synthetic
+                     or source_id in permitted_real
+                     or (allow_real and source_id == ECB_FX_SOURCE_ID))
+        _require(permitted, source_id,
+                 f"a real source is selected only with ITS OWN adapter flag on "
+                 f"({REAL_SOURCE_FLAGS.get(source_id, 'its adapter flag')}; 3.3-L §1, "
+                 "3.6-L-partial S1); it is off by default and the record is inert")
         chosen.append(record)
     return tuple(chosen)

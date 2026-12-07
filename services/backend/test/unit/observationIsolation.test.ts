@@ -69,6 +69,49 @@ function sourceFiles(): string[] {
     .map((f) => f.split(path.sep).join("/"));
 }
 
+// Phase 3.5-S2 (AD-7 §8.1 "Permitted dependencies"): the context-claims module
+// is a THIRD side. It is allowed the database — that is the whole point of the
+// ownership lookup and the P-6 insert — but it must import no routing, mapper,
+// inference-client or observation module, so T-16's graph gains no new path and
+// a claim can never be read by the routing half (AD-6 B-3).
+const CLAIMS_FORBIDDEN = ["inferenceClient", "mappers", "routes", "validation", "observations"];
+
+describe("AD-7 §8.1 context-claims import boundary (Phase 3.5-S2)", () => {
+  it("imports no routing, mapper, inference-client or observation module", () => {
+    const found: string[] = [];
+    for (const file of sourceFiles().filter((f) => f.startsWith("contextClaims/"))) {
+      for (const spec of importsOf(readFileSync(path.join(SRC, file), "utf8"))) {
+        const target = resolveSpec(file, spec);
+        if (target === undefined) continue;
+        if (CLAIMS_FORBIDDEN.some((dir) => target.startsWith(`${dir}/`))) found.push(`${file} -> ${target}`);
+      }
+    }
+    assert.deepEqual(found, []);
+  });
+
+  it("nothing on the routing or observation side imports it back, so the claim is write-only", () => {
+    const found: string[] = [];
+    for (const file of sourceFiles()) {
+      if (file.startsWith("contextClaims/") || COMPOSERS.includes(file)) continue;
+      for (const spec of importsOf(readFileSync(path.join(SRC, file), "utf8"))) {
+        const target = resolveSpec(file, spec);
+        if (target?.startsWith("contextClaims/") === true) found.push(`${file} -> ${target}`);
+      }
+    }
+    assert.deepEqual(found, []);
+  });
+
+  it("the scan covers every context-claims module, so a new file cannot slip past it", () => {
+    const files = sourceFiles().filter((f) => f.startsWith("contextClaims/")).sort();
+    assert.deepEqual(files, [
+      "contextClaims/port.ts",
+      "contextClaims/route.ts",
+      "contextClaims/store.ts",
+      "contextClaims/validate.ts",
+    ]);
+  });
+});
+
 describe("AD-6 B-3 import boundary (T-4)", () => {
   it("observation modules import no routing, mapper, inference, database or config code, and nothing else imports them", () => {
     const found = sourceFiles().flatMap((file) => violations(file, readFileSync(path.join(SRC, file), "utf8")));
@@ -78,12 +121,29 @@ describe("AD-6 B-3 import boundary (T-4)", () => {
   it("the scan covers every observation module and resolves every relative import to a real file", () => {
     const files = sourceFiles().filter((f) => f.startsWith("observations/")).sort();
     assert.deepEqual(files, [
+      // Phase 3.4-S2: normalization, acceptance and in-process publication.
+      "observations/acceptance.ts",
       "observations/canonical.ts",
       "observations/constants.ts",
       "observations/envelope.ts",
       "observations/freshness.ts",
+      // Phase 3.4-S3: the AD-3 H-1 handoff client. Takes its acceptor and fetch
+      // by injection, so the AD-6 B-3 boundary holds for it too.
+      "observations/handoffClient.ts",
+      // Phase 3.4-S (S-4): the runner takes its client by injection; only
+      // server.ts, a composer, builds one.
+      "observations/handoffRunner.ts",
       "observations/latestResponse.ts",
+      "observations/normalize.ts",
+      // Phase 3.5-L: the observed family's current values for the dashboard.
+      // Takes its connection by injection, so the AD-6 B-3 boundary holds.
+      "observations/observedLatest.ts",
       "observations/poller.ts",
+      // Phase 3.4-S2: in-process publication and the reference consumer.
+      "observations/publisher.ts",
+      // Phase 3.4-S1: takes its database handle by injection and imports
+      // nothing, so the AD-6 B-3 boundary holds for it too.
+      "observations/replayStore.ts",
       "observations/route.ts",
       "observations/service.ts",
       "observations/store.ts",
@@ -170,12 +230,18 @@ describe("feature off (no OBSERVATIONS_URL): backward compatible", () => {
     const tmp = makeTempDir();
     try {
       const file = tmp.write("dev-tokens.json", validTokenFile());
-      const env = { AUTH_MODE: "dev", DEV_TOKENS_FILE: file };
+      const env = { AUTH_MODE: "dev", ALLOW_DEV_AUTH: "true", DEV_TOKENS_FILE: file };
       assert.equal(loadConfig(env).observations, undefined);
       assert.equal(loadConfig({ ...env, OBSERVATIONS_URL: "  " }).observations, undefined);
       // The single approved origin (owner decision, D-24), stored normalized.
       for (const ok of ["http://ingestion:8300", "http://ingestion:8300/", "HTTP://Ingestion:8300", " http://ingestion:8300 "]) {
-        assert.deepEqual(loadConfig({ ...env, OBSERVATIONS_URL: ok }).observations, { url: "http://ingestion:8300" }, ok);
+        // Phase 3.4-S adds `handoff`, which is false unless OBSERVATIONS_HANDOFF=on;
+        // Phase 3.5-S adds `routeStatus`, false unless OBSERVATIONS_ROUTE_STATUS=on.
+        assert.deepEqual(
+          loadConfig({ ...env, OBSERVATIONS_URL: ok }).observations,
+          { url: "http://ingestion:8300", handoff: false, routeStatus: false },
+          ok,
+        );
       }
     } finally {
       tmp.cleanup();
@@ -259,7 +325,7 @@ describe("feature off (no OBSERVATIONS_URL): backward compatible", () => {
         "http://ingestion:8300#",
       ]) {
         try {
-          loadConfig({ AUTH_MODE: "dev", DEV_TOKENS_FILE: file, OBSERVATIONS_URL: bad });
+          loadConfig({ AUTH_MODE: "dev", ALLOW_DEV_AUTH: "true", DEV_TOKENS_FILE: file, OBSERVATIONS_URL: bad });
           assert.fail(`accepted ${JSON.stringify(bad)}`);
         } catch (error) {
           assert.ok(error instanceof ConfigError, String(error));
@@ -284,7 +350,7 @@ describe("feature off (no OBSERVATIONS_URL): backward compatible", () => {
         { OBSERVATIONS_ALLOWED_HOSTS: "127.0.0.1,localhost" },
       ] as Array<Record<string, string>>) {
         assert.throws(
-          () => loadConfig({ AUTH_MODE: "dev", DEV_TOKENS_FILE: file, OBSERVATIONS_URL: "http://127.0.0.1:8300", ...extra }),
+          () => loadConfig({ AUTH_MODE: "dev", ALLOW_DEV_AUTH: "true", DEV_TOKENS_FILE: file, OBSERVATIONS_URL: "http://127.0.0.1:8300", ...extra }),
           ConfigError,
           JSON.stringify(extra),
         );

@@ -33,11 +33,13 @@ COPY prisma ./prisma
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
+# scripts/ is needed by the test stage and by the Phase 3.2 role applier, which runs from this
+# stage (infra/compose.oidc.yaml migrate), so it is copied here rather than in test.
+COPY scripts ./scripts
 RUN npm run build
 
 # ---- test: `docker build --target test` runs the typecheck and unit tests ----
 FROM build AS test
-COPY scripts ./scripts
 COPY test ./test
 COPY dev-tokens.example.json ./
 # Some tests read ../../../../contracts/fixtures, ../../../../contracts/test-vectors and

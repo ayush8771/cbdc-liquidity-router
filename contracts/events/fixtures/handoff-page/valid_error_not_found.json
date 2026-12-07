@@ -1,0 +1,11 @@
+{
+  "description": "The path does not exist, because no spool is configured.",
+  "valid": true,
+  "instance": {
+    "error": {
+      "code": "NOT_FOUND",
+      "message": "Unknown path."
+    }
+  },
+  "status": 404
+}

@@ -1,0 +1,11 @@
+{
+  "description": "An unexpected failure, with no internal detail.",
+  "valid": true,
+  "instance": {
+    "error": {
+      "code": "INTERNAL_ERROR",
+      "message": "The request could not be served."
+    }
+  },
+  "status": 500
+}

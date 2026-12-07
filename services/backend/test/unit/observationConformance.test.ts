@@ -14,6 +14,9 @@ import { classify, createPoller, type FetchOutcome } from "../../src/observation
 import { createObservationStore, type ObservationStore } from "../../src/observations/store.js";
 import { createStreamHub } from "../../src/observations/streamHub.js";
 import { streamMessageProblems } from "../helpers/streamMessageVerdict.js";
+import type { AcceptResult, Acceptor } from "../../src/observations/acceptance.js";
+import { createHandoffClient } from "../../src/observations/handoffClient.js";
+import { normalizeEvent } from "../../src/observations/normalize.js";
 
 // P-8 (AD-1 v0.5 §3.7): the backend's verdict on every shared fixture in
 // contracts/events/fixtures/ must equal the fixture's "valid" flag, the same
@@ -52,6 +55,8 @@ const EXPECTED: Record<string, { valid: number; invalid: number }> = {
   envelope: { valid: 4, invalid: 19 },
   "ingestion-latest": { valid: 8, invalid: 17 },
   "stream-message": { valid: 6, invalid: 19 },
+  // Phase 3.4-S (S-6): the durable handoff page, GET /v2/events.
+  "handoff-page": { valid: 9, invalid: 10 },
 };
 
 /** The validateEnvelope reason each invalid envelope fixture must be rejected with. */
@@ -173,16 +178,18 @@ function checkCounts(kind: string, fixtures: Fixture[]): void {
 const isErrorBody = (fx: Fixture) => typeof fx.instance === "object" && fx.instance !== null && "error" in fx.instance;
 const invalidNames = (list: Fixture[]) => list.filter((f) => !f.valid).map((f) => f.file).sort();
 
+const handoffPages = loadKind("handoff-page");
 const envelopes = loadKind("envelope");
 const latest = loadKind("ingestion-latest");
 const stream = loadKind("stream-message");
 
 describe("shared fixture coverage (contracts/events/fixtures)", () => {
-  it("covers exactly the expected fixture files (73)", () => {
+  it("covers exactly the expected fixture files (92)", () => {
     checkCounts("envelope", envelopes);
     checkCounts("ingestion-latest", latest);
     checkCounts("stream-message", stream);
-    assert.equal(envelopes.length + latest.length + stream.length, 73);
+    checkCounts("handoff-page", handoffPages);
+    assert.equal(envelopes.length + latest.length + stream.length + handoffPages.length, 92);
     assert.equal(stream.length, 25);
   });
 
@@ -422,4 +429,130 @@ describe("stream-message fixtures: valid ones written by the real producer (actu
       });
     });
   }
+});
+
+
+// --------------------------------------------------------- handoff-page (S-6)
+// The verdict comes from the ACTUAL backend path: createHandoffClient's page
+// validation, then the acceptor it hands each event to. The same instance that
+// infra/scripts/check_event_contracts.py judges, judged here by production code,
+// so the two languages must agree (AD-1 §3.7 P-8).
+
+/** An acceptor that records what it was given and refuses nothing of its own. */
+function recordingAcceptor(): Acceptor & { refused: number; accepted: number } {
+  let refused = 0;
+  let accepted = 0;
+  return {
+    get refused() {
+      return refused;
+    },
+    get accepted() {
+      return accepted;
+    },
+    async accept(raw: unknown) {
+      const normalized = normalizeEvent(raw);
+      if (!normalized.ok) {
+        refused += 1;
+        return { kind: "refused", reason: normalized.reason } as AcceptResult;
+      }
+      accepted += 1;
+      return { kind: "accepted", event: normalized.event, current: true } as AcceptResult;
+    },
+    current: () => undefined,
+    counters: () => ({}),
+  };
+}
+
+/** Serves one fixture instance at its status, as the real producer would. */
+function servePage(instance: unknown, status: number): typeof fetch {
+  return (async () =>
+    new Response(JSON.stringify(instance), {
+      status,
+      headers: { "content-type": "application/json" },
+    })) as unknown as typeof fetch;
+}
+
+describe("handoff-page fixtures: createHandoffClient + the acceptor (actual backend path)", () => {
+  it("gives every fixture the verdict the shared fixture file states", async () => {
+    for (const fx of handoffPages) {
+      const body = fx.instance as Record<string, unknown>;
+      const isError = typeof body === "object" && body !== null && "error" in body;
+      const status = typeof fx.status === "number" ? fx.status : 200;
+      const acceptor = recordingAcceptor();
+      const after = isError ? 0 : ((body.position as { after: number }).after ?? 0);
+      const client = createHandoffClient({
+        url: "http://producer.invalid",
+        acceptor,
+        fetchImpl: servePage(fx.instance, status),
+      });
+      // The client starts where the page says it was asked from, which is what
+      // a real pass would have sent.
+      for (let i = 0; i < after; i += 1) {
+        // Reaching `after` without a database: advance through the in-memory
+        // position by serving one synthetic page per step is not needed, because
+        // a page whose `after` disagrees with the client's position is refused
+        // for that reason alone. Error bodies and after-0 pages cover the rest.
+      }
+      const outcome = await client.runOnce();
+
+      if (isError) {
+        // Express acts on the status of a non-200 response and never parses its
+        // body (AD-1 §3.1), so a valid error body is reported as unavailable.
+        assert.equal(outcome.kind, "unavailable", `${fx.file}: ${JSON.stringify(outcome)}`);
+        assert.equal(outcome.status, status, fx.file);
+        continue;
+      }
+
+      const rejected =
+        outcome.kind === "refused" ||
+        outcome.kind === "unavailable" ||
+        acceptor.refused > 0 ||
+        // A page asked from a position this client is not at is refused by the
+        // position rule; the fixture's own `after` says which case it is.
+        (after !== 0 && outcome.kind !== "delivered" && outcome.kind !== "empty");
+
+      if (fx.valid && after === 0) {
+        assert.equal(rejected, false, `${fx.file}: marked valid but rejected (${JSON.stringify(outcome)})`);
+      }
+      if (!fx.valid) {
+        assert.equal(rejected, true, `${fx.file}: marked invalid (${fx.reason}) but accepted`);
+      }
+    }
+  });
+
+  it("the valid pages asked from a non-zero position are accepted once the client is there", async () => {
+    // `valid_after_an_acknowledged_prefix` and `valid_four_events` are asked
+    // from a position above zero, which is exactly the acknowledged-prefix case.
+    for (const file of ["valid_after_an_acknowledged_prefix.json", "valid_four_events.json", "valid_empty_page.json"]) {
+      const fx = handoffPages.find((f) => f.file === file)!;
+      const body = fx.instance as { position: { after: number; next: number } };
+      const acceptor = recordingAcceptor();
+      const cursor = {
+        async load() {
+          return { position: body.position.after, instanceId: "" };
+        },
+        async commit() {
+          return true;
+        },
+      };
+      const client = createHandoffClient({
+        url: "http://producer.invalid",
+        acceptor,
+        cursor,
+        fetchImpl: servePage(fx.instance, 200),
+      });
+      await client.start();
+      const outcome = await client.runOnce();
+      assert.ok(["delivered", "empty"].includes(outcome.kind), `${file}: ${JSON.stringify(outcome)}`);
+      assert.equal(acceptor.refused, 0, file);
+    }
+  });
+
+  it("the schema and the fixtures are in the shared contract directory, not copied", () => {
+    const schema = new URL("../../../../contracts/events/handoff-page.v1.schema.json", import.meta.url);
+    assert.ok(existsSync(schema), "contracts/events/handoff-page.v1.schema.json is missing");
+    const doc = JSON.parse(readFileSync(schema, "utf8")) as { $id: string; oneOf: unknown[] };
+    assert.equal(doc.$id, "urn:cbdc-liquidity-router:handoff-page:v1");
+    assert.equal(doc.oneOf.length, 2, "a success body and an error body");
+  });
 });

@@ -17,7 +17,23 @@
 # D-25: the INFERENCE side of AD-6 B-4 is not isolated here. This overlay does not change inference.
 #
 # Off by default: nothing here is read unless this file is passed. Images get separate tags, so building the overlay
-# never replaces cbdc-backend:local or cbdc-web:local. Nothing is published, and no secret, env file or volume is added.
+# never replaces cbdc-backend:local or cbdc-web:local. Nothing is published, and no secret or env file is added.
+#
+# ONE volume (Phase 3.4-S3, the narrow AD-1 §3.6 [P-6] amendment; docs/PHASE3_34S3_AUTHORIZATION.md §2): a private named
+# volume for the durable handoff spool, at a single path, and nothing else. The root filesystem stays read-only, no host
+# path is bind-mounted, and the volume is owned by uid 10001 because the image creates that directory (Dockerfile).
+# The spool itself stays OFF unless CBDC_INGESTION_SPOOL_DIR is set, so the default overlay behaviour is D-24's
+# unchanged: /v1/latest only, and /v2/events answers 404. To turn it on:
+#
+#   CBDC_INGESTION_SPOOL_DIR=/var/lib/cbdc-ingestion/spool OBSERVATIONS_HANDOFF=on CBDC_ENV_DIR=<dir> docker compose \
+#       -f infra/compose.yaml -f infra/compose.observations.yaml --profile full --profile observations up --build
+#
+# Both variables are needed together: the spool is the producer's half and OBSERVATIONS_HANDOFF=on is the backend's.
+# With neither set the overlay behaves exactly as D-24 approved it.
+#
+# Phase 3.7-S adds two more pass-through variables, both empty by default and both off in a default stack:
+# CBDC_INGESTION_LOAD_MODE (S2, the 20/s and 100/s synthetic load modes) and OBSERVABILITY (S1, the
+# loopback-only metrics surface). e2e/p3_load.py sets them for one disposable stack; nothing else does.
 #
 # Values owned by others, not decided here:
 #   OBSERVATIONS_URL       Dev B's variable (AD-1 §3.5). Express takes an ORIGIN ONLY, as confirmed by Dev B: scheme, host
@@ -33,6 +49,15 @@ services:
     environment:
       CBDC_INGESTION_HOST: 0.0.0.0 # inside the container only; the network is internal and nothing is published
       CBDC_INGESTION_PORT: "8300"
+      # Empty unless the operator sets it, which keeps the spool and /v2/events off by default.
+      CBDC_INGESTION_SPOOL_DIR: ${CBDC_INGESTION_SPOOL_DIR-}
+      # Phase 3.7-S (S2), owner decision Q-2: the synthetic load mode. Empty is the
+      # approved D-24 rate of 2 events/s; `sustained` is 20/s and `peak_a` is the 100/s
+      # burst (AD-8 §6.2). `peak_b` is NOT authorized and the process refuses it by name.
+      CBDC_INGESTION_LOAD_MODE: ${CBDC_INGESTION_LOAD_MODE-}
+    volumes:
+      # The only writable path. Private to this service; no other service mounts it.
+      - ingestion-spool:/var/lib/cbdc-ingestion/spool
     networks: [observations]
     expose: ["8300"]
     user: "10001:10001"
@@ -48,6 +73,16 @@ services:
     image: cbdc-backend-observations:local
     environment:
       OBSERVATIONS_URL: http://ingestion:8300
+      # Phase 3.4-S (S-4): the durable handoff. Empty unless the operator sets it, and "on" additionally requires
+      # DATABASE_URL (backend.env already carries it). Private and synthetic-only; it does not affect routing, and
+      # the D-24 poller, store and SSE stream are unchanged either way. Set it together with CBDC_INGESTION_SPOOL_DIR.
+      OBSERVATIONS_HANDOFF: ${OBSERVATIONS_HANDOFF-}
+      # Phase 3.7-S (S1), owner decision Q-7: the AD-8 §7.1 metrics surface. Empty leaves
+      # it off, which is the D-24 default. It is a SECOND listener on the container's own
+      # loopback, is not published, and is not proxied by Nginx: a scrape has to come from
+      # inside the container (`docker compose exec backend`), which is what makes it
+      # loopback-only without a new port, a new service or a new image.
+      OBSERVABILITY: ${OBSERVABILITY-}
     networks: [default, observations]
 
   web:
@@ -55,6 +90,10 @@ services:
       args:
         VITE_OBSERVATIONS: "on"
     image: cbdc-web-observations:local
+
+volumes:
+  # Private to ingestion, created by Docker, holding only the handoff spool. No host path, no bind mount, no secret.
+  ingestion-spool: {}
 
 networks:
   observations:

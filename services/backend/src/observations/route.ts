@@ -2,7 +2,13 @@ import type { RequestHandler } from "express";
 import { authenticatedUser } from "../auth/devAuth.js";
 import { ApiError } from "../middleware/errors.js";
 import { methodNotAllowedError } from "../middleware/methodNotAllowed.js";
-import { SHUTTING_DOWN_RETRY_AFTER, STREAM_LIMIT_RETRY_AFTER, STREAM_PATH } from "./constants.js";
+import {
+  PROTOCOL_ACCEPT_HEADER,
+  PROTOCOL_VERSION_MINOR,
+  SHUTTING_DOWN_RETRY_AFTER,
+  STREAM_LIMIT_RETRY_AFTER,
+  STREAM_PATH,
+} from "./constants.js";
 import type { StreamHub } from "./streamHub.js";
 
 // `GET /api/rt/v1/observations/stream` (AD-1 v0.5 §3.2). Outside API contract
@@ -14,6 +20,16 @@ import type { StreamHub } from "./streamHub.js";
 // ignored, and no SSE `id:` is ever sent.
 
 export const QUERY_NOT_ALLOWED_MESSAGE = "This endpoint accepts no query parameters.";
+
+/**
+ * AD7-D7(a) explicit negotiation: 1.1 messages are sent only to a client that
+ * listed 1.1 in the accept header. An absent, empty or unparseable header
+ * means 1.0 only, which is what every D-24 client gets.
+ */
+export function acceptsMinorProtocol(header: unknown): boolean {
+  if (typeof header !== "string") return false;
+  return header.split(",").some((part) => part.trim() === PROTOCOL_VERSION_MINOR);
+}
 
 /** True when the request URL carries a non-empty query string. */
 function hasQuery(originalUrl: string): boolean {
@@ -30,7 +46,9 @@ export function observationStream(hub: StreamHub): RequestHandler {
       });
     }
     const user = authenticatedUser(req);
-    const reserved = hub.reserve(user.userId);
+    // The session, under AUTH_MODE=oidc, so revocation can close this stream
+    // and only this session's streams (D-27 C1). undefined under dev auth.
+    const reserved = hub.reserve(user.userId, req.session?.sessionIdSha256);
     if (!reserved.ok) {
       if (reserved.reason === "shutting_down") {
         throw new ApiError(503, "SHUTTING_DOWN", "The server is shutting down.", {}, {
@@ -49,7 +67,10 @@ export function observationStream(hub: StreamHub): RequestHandler {
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders();
       req.socket.setNoDelay(true);
-      hub.open(reserved.slot, res, { requestId: req.requestId });
+      hub.open(reserved.slot, res, {
+        requestId: req.requestId,
+        acceptsMinor: acceptsMinorProtocol(req.headers[PROTOCOL_ACCEPT_HEADER]),
+      });
     } catch (error) {
       reserved.slot.release();
       res.destroy();

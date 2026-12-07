@@ -11,12 +11,12 @@
 /** Contract §3.0. Only an analyst may request `ppoProjected`. */
 export type Role = "viewer" | "analyst";
 
-/** `GET /api/v1/auth/me`, HTTP 200 (contract §3.0). */
+/** `GET /api/v1/auth/me`, HTTP 200 (contract §3.0; v0.5 §3, §9 report the active mode). */
 export type MeResponse = {
   userId: string;
   email: string;
   role: Role;
-  authMode: "dev";
+  authMode: "dev" | "oidc";
   permissions: { experimentalPolicies: boolean };
 };
 

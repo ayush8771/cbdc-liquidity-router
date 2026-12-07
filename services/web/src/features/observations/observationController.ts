@@ -7,7 +7,9 @@ import {
   type Profile,
   type StopReason,
 } from "./types";
+import type { RouteStatus } from "../routeStatus/types";
 import { decodeMessage, type DecodedValue } from "./validate";
+import { recordT6Connect, recordT6Sample, recordT6Snapshot } from "./t6Probe";
 
 /*
  * The observation stream controller (AD-1 v0.5 §3.3, §3.3.1-§3.3.4).
@@ -83,6 +85,11 @@ export type ControllerDeps = {
   win?: Window;
   /** Receives a short reason for a fault or a withheld value. Never a payload or a token. */
   warn?: (message: string) => void;
+  /**
+   * Receives a protocol 1.1 `route_status` (AD-7 §5). The controller keeps
+   * none of it: it owns observation state only (AD-6 B-8).
+   */
+  onRouteStatus?: (status: RouteStatus) => void;
 };
 
 export type ObservationController = {
@@ -107,6 +114,7 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
   const doc = deps.doc ?? (typeof document !== "undefined" ? document : undefined);
   const win = deps.win ?? (typeof window !== "undefined" ? window : undefined);
   const warn = deps.warn ?? ((message: string) => console.warn(`[observations] ${message}`));
+  const onRouteStatus = deps.onRouteStatus;
 
   let state: ObservationState = INITIAL_STATE;
   const listeners = new Set<() => void>();
@@ -199,7 +207,23 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
   }
 
   function stamp(v: DecodedValue, t: number): ObservationValue {
-    return { base: v.base, quote: v.quote, rate: v.rate, sourceId: v.sourceId, ageAtReceiptMs: v.ageMs, receivedAtMs: t, unavailable: v.unavailable };
+    return {
+      base: v.base,
+      quote: v.quote,
+      rate: v.rate,
+      sourceId: v.sourceId,
+      // Carried from the envelope, so the panel labels what the producer said
+      // the value is (3.3-L S4, W-1).
+      provenanceClass: v.provenanceClass,
+      transport: v.transport,
+      // Phase 3.5-L: the published timestamp L-C1 requires, and the value's own
+      // profile when the server sent one.
+      sourceTimestamp: v.sourceTimestamp,
+      profile: v.profile,
+      ageAtReceiptMs: v.ageMs,
+      receivedAtMs: t,
+      unavailable: v.unavailable,
+    };
   }
 
   async function connect() {
@@ -211,6 +235,8 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
     const gen = generation;
     const controller = new AbortController();
     abortController = controller;
+    // AD-8 S3.4 (AD8-Q9): the attempt's start. A no-op without the harness flag.
+    recordT6Connect(now());
     set({ phase: "connecting", stopReason: null });
     headerTimer = setTimer(() => {
       headerTimer = null;
@@ -296,6 +322,7 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
           lastSeq = decoded.seq;
           const t = now();
           if (decoded.kind === "snapshot") {
+            recordT6Snapshot(t); // AD-8 S3.4 "first snapshot after connect", to arrival
             connProfile = decoded.profile;
             validSince = t;
             backoffIndex = 0;
@@ -316,7 +343,23 @@ export function createObservationController(deps: ControllerDeps): ObservationCo
             set({ source: decoded.source, values, withheld: state.withheld + (decoded.value.withheld ? 1 : 0) });
           } else if (decoded.kind === "heartbeat") {
             set({ source: decoded.source });
+          } else if (decoded.kind === "route_status") {
+            // Out of the observation module and into its own store. Nothing
+            // flows the other way, and no observation value is touched.
+            try {
+              onRouteStatus?.(decoded.status);
+            } catch {
+              // A status consumer can never break the stream.
+            }
           }
+          // T6 (AD-8 §2.4, AD8-Q9): the arrival time of this message, kept
+          // only when the harness flag is on. A no-op otherwise.
+          // An update carries exactly one value, so its age is this message's own
+          // age; a snapshot carries four with different ages and gets none.
+          // `event.data` is the raw text: the probe parses AD-8's T1 and
+          // `server_time` out of it, and only with the harness flag on, so no
+          // timing field enters the decoded value's type.
+          recordT6Sample(decoded.seq, t, decoded.kind === "update" ? decoded.value.ageMs : null, event.data);
           if (gen !== generation) return;
         }
         if (overflow) return protocolFault("a data payload exceeded 64 KiB or the parser buffer exceeded 128 KiB");
