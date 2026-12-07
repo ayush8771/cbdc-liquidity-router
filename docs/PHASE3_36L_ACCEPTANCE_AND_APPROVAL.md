@@ -103,19 +103,19 @@ the record (§5). Acceptance against `PHASE3_SCOPE.md`'s 3.6-L line:
 | "validation status" | **MET** — `quarantined`, carried through unaltered |
 | "nothing unverified affects routing" | **MET (structural)** — W-4: feasibility reads only the file KB; `ObservationEvent`/`AuditLog` both 0; no `src/` change; PPO untouched |
 
-**All Option B acceptance criteria are met as evidence.** What remains is the
-**exit grant**, which under D-26 is the owner's alone and is **not taken here**.
+**All Option B acceptance criteria are met as evidence, and the owner GRANTED the
+exit.** Under D-26 the grant was the owner's alone; it was given on 7 December 2026.
 
-**The decision the owner must now make:**
-1. **Grant the full 3.6-L exit under D-26**, on the §5 evidence, expressly
+**The decisions the owner made (both executed):**
+1. **Granted the full 3.6-L exit under D-26**, on the §5 evidence, expressly
    accepting the §5 bounds (one historical fact; disposable DB; writer off by
    default; Cognee unmeasured; D-20 not satisfied). This is a **milestone exit,
    not a gate** — Gates 1/2/4 stay CLOSED, Gate 3 covers one source / one event
    type, no `main` merge, no deployment.
-2. **Decide the fate of the disposable DB:** the stack (`cbdc-review-36l-observed`)
-   is left **up** so the write can be re-inspected before teardown. Confirm when
-   to tear it down (command in the run log / §5 evidence); the `KnowledgeUpdate`
-   does not survive teardown — the committed evidence JSON is the durable record.
+2. **Disposable DB torn down.** The stack (`cbdc-review-36l-observed`) was kept up
+   only until the committed evidence was verified preserved in git and on the
+   remote, then torn down with its volume. The `KnowledgeUpdate` row did not
+   survive teardown — the committed evidence JSON is the durable record.
 
 **Not decided here, and not self-approved.** D-20 (independent Dev A + Dev C
 review) is **not satisfied**; `docs/PHASE3_GATE1_REVIEW_HANDOFF.md`'s standard
