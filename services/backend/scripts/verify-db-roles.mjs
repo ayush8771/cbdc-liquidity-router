@@ -50,6 +50,7 @@ const UPDATABLE = {
   QuarantinedEvent: "reason",
   ReviewRecord: "reason",
   ReviewerIdentity: "kind",
+  KnowledgeUpdate: "factId",
 };
 const results = [];
 
@@ -228,7 +229,9 @@ try {
   // CHECK to privilege. It reads the SYNTHETIC VIEW instead, asserted below.
   // The intent of this loop is unchanged and stronger: every one of the three
   // is append-only by privilege, and cbdc_app can read only what it may.
-  for (const table of ["ReviewRecord", "ReviewerIdentity"]) {
+  // Phase 3.6-L (A-1/A-2): KnowledgeUpdate joins the same append-only-by-
+  // privilege discipline -- SELECT and INSERT only, UPDATE and DELETE denied.
+  for (const table of ["ReviewRecord", "ReviewerIdentity", "KnowledgeUpdate"]) {
     await attempt(`SELECT ${table}`, "allowed", `SELECT 1 FROM "${table}" LIMIT 1`);
     // WHERE false touches no row: the privilege is what is under test, not the
     // data, so these run safely against a populated database.
