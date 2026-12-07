@@ -82,6 +82,23 @@ server {
         return 200 "ok\n";
     }
 
+    # D-F5: the observability surface is a SECOND listener on the backend container's loopback
+    # (services/backend/src/metrics/surface.ts), never a route on the API, so no /metrics or
+    # /ready path has ever been proxied here. These two exact paths are refused anyway, because
+    # the structural argument rests on `location /` not matching them -- and `location /` serves
+    # the app, so a future routing change could start answering at them without anyone noticing.
+    # Nothing reaches the backend from here, and the TLS front proxies to this server, so the
+    # refusal covers the TLS listener too. No add_header: the server-level headers must inherit.
+    location = /metrics {
+        access_log off;
+        return 404;
+    }
+
+    location = /ready {
+        access_log off;
+        return 404;
+    }
+
     # GET /auth/me is asked on every page load under a cookie session (AuthProvider start-up), so
     # it belongs on the ordinary zone: it carries no credential and grants nothing. Declared before
     # /api/v1/auth/ so this exact path wins.

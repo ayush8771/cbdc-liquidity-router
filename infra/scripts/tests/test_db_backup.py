@@ -82,6 +82,96 @@ def test_an_unknown_project_is_refused_before_any_docker_command(tmp_path, capsy
     assert "refusing project" in capsys.readouterr().err
 
 
+# ---- D-F2 option (ii): the restore fails closed on a lost privilege split ----------------------
+#
+# The measured defect (infra/scripts/restore_privileges_check.py, 8/8): DUMP_ARGS and RESTORE_ARGS
+# both carry --no-privileges, so pg_restore recreates every table with an empty ACL -- 32 cbdc_app
+# grants before, 0 after. The documented three-step R-5 is unchanged; this makes its step 2
+# impossible to skip silently.
+
+STATE = {"project": "cbdc-p3s-deadbeef", "work": "/nowhere", "suffix": "deadbeef", "port": 1}
+
+
+@pytest.fixture
+def fake_psql(monkeypatch):
+    """Answers the two catalogue queries db_backup.privilege_state asks, and nothing else."""
+    def make(role_rows: str, grant_rows: str):
+        def psql(_state, sql, timeout=120):
+            if "pg_roles" in sql:
+                return role_rows
+            if "role_table_grants" in sql:
+                return grant_rows
+            raise AssertionError(f"unexpected query: {sql}")
+        monkeypatch.setattr(db, "psql", psql)
+    return make
+
+
+def test_the_privilege_state_is_present_when_the_role_holds_table_privileges(fake_psql):
+    fake_psql("1\n", "32\n")
+    assert db.privilege_state(STATE) == {"role": "present", "tables": 32, "verdict": "present"}
+
+
+def test_the_privilege_state_is_lost_when_the_role_exists_with_nothing(fake_psql):
+    fake_psql("1\n", "0\n")
+    assert db.privilege_state(STATE)["verdict"] == "lost"
+
+
+def test_the_privilege_state_is_absent_when_there_is_no_split_to_lose(fake_psql):
+    fake_psql("0\n", "")
+    assert db.privilege_state(STATE) == {"role": "absent", "tables": 0, "verdict": "absent"}
+
+
+def test_an_unreadable_privilege_count_is_not_a_pass(fake_psql):
+    fake_psql("1\n", "NOTICE: nothing\n")
+    assert db.privilege_state(STATE)["tables"] == -1
+
+
+@pytest.fixture
+def restore_with(monkeypatch, tmp_path):
+    """A restore whose pg_restore succeeds, with the privilege answers given."""
+    dump = tmp_path / "d.dump"
+    dump.write_bytes(b"x")
+
+    def make(privileges: dict):
+        monkeypatch.setattr(db, "_compose", lambda *a, **k: 0)
+        monkeypatch.setattr(db, "table_counts", lambda _s, tables=None: {"AuditLog": 7})
+        monkeypatch.setattr(db, "privilege_state", lambda _s: privileges)
+        return dump
+    return make
+
+
+def test_the_restore_refuses_to_report_success_when_the_privileges_are_lost(restore_with):
+    dump = restore_with({"role": "present", "tables": 0, "verdict": "lost"})
+    with pytest.raises(Exception) as caught:
+        db.restore(STATE, dump)
+    message = str(caught.value)
+    assert "R-5 is NOT complete" in message
+    assert "db-roles.sql" in message and "verify-db-roles.mjs" in message
+
+
+def test_an_unreadable_privilege_state_also_refuses(restore_with):
+    dump = restore_with({"role": "present", "tables": -1, "verdict": "lost"})
+    with pytest.raises(Exception):
+        db.restore(STATE, dump)
+
+
+@pytest.mark.parametrize("verdict,tables", [("present", 32), ("absent", 0)])
+def test_the_restore_reports_success_and_the_verdict_when_nothing_was_lost(restore_with, verdict, tables):
+    dump = restore_with({"role": "present" if verdict == "present" else "absent",
+                         "tables": tables, "verdict": verdict})
+    result = db.restore(STATE, dump)
+    assert result["privileges"]["verdict"] == verdict
+    assert result["counts"] == {"AuditLog": 7}
+
+
+def test_the_gate_reads_the_catalogue_and_never_re_applies_the_roles():
+    text = (SCRIPTS / "db_backup.py").read_text(encoding="utf-8")
+    # D-F2 option (iii) was NOT taken: the dump artefact stays privilege-free on both ends.
+    assert "--no-privileges" in db.DUMP_ARGS and "--no-privileges" in db.RESTORE_ARGS
+    for forbidden in ("apply-db-roles.mjs\"", "run\", \"--rm\", \"db-roles"):
+        assert forbidden not in text, "re-applying the roles is the operator's step, not this script's"
+
+
 def test_a_missing_dump_is_refused(tmp_path):
     with pytest.raises(Exception):
         db.restore({"project": "cbdc-p3s-deadbeef", "work": str(tmp_path), "suffix": "deadbeef", "port": 1},

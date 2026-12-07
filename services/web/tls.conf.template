@@ -44,7 +44,11 @@ server {
     # sets has to be restated on this hop: the proxied response's own headers are not
     # passed through as this server's. The set is byte-identical to default.conf's, plus
     # HSTS, which only means anything over TLS.
-    add_header Strict-Transport-Security "max-age=${WEB_HSTS_MAX_AGE}" always;
+    # N-3: the directive is `max-age=<n>` plus whatever WEB_HSTS_EXTRA holds. Unset -- the
+    # private default -- renders byte-identically to what 3.7-L measured, `max-age=60`. A
+    # deployment sets both, and 15-cbdc-hsts-policy.sh refuses to start the container when a
+    # non-loopback origin is configured with a private-length policy.
+    add_header Strict-Transport-Security "max-age=${WEB_HSTS_MAX_AGE}${WEB_HSTS_EXTRA}" always;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy no-referrer always;

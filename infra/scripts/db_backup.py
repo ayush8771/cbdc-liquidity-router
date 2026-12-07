@@ -121,6 +121,48 @@ def backup(state: dict, out_path: Path) -> dict:
     return {"path": str(out_path), "bytes": out_path.stat().st_size, "sha256": digest, "counts": before}
 
 
+def privilege_state(state: dict) -> dict:
+    """Does the restored database still carry AD-11 Part A's table privileges? (D-F2)
+
+    Read from the catalogue as the superuser the container already has. It needs no role
+    password, creates nothing and changes nothing.
+
+    Three verdicts, and the middle one is the measured defect:
+      `absent`  — no `cbdc_app` role, so this database has no privilege split to lose. That is
+                  the drills' disposable stack (3.7-L L-3), where `db-roles.sql` was never
+                  applied.
+      `lost`    — the role exists and holds NO table-level privilege. This is what
+                  `restore_privileges_check.py` measured: both DUMP_ARGS and RESTORE_ARGS carry
+                  `--no-privileges`, so `pg_restore` recreates every table with an empty ACL.
+      `present` — the role exists and holds table-level privileges.
+    """
+    role = psql(state, "select count(*) from pg_roles where rolname = 'cbdc_app'").strip()
+    present = role.splitlines()[0].strip() == "1" if role.strip() else False
+    if not present:
+        return {"role": "absent", "tables": 0, "verdict": "absent"}
+    text = psql(state, "select count(*) from information_schema.role_table_grants "
+                       "where grantee = 'cbdc_app'")
+    try:
+        tables = int(text.strip().splitlines()[0])
+    except (ValueError, IndexError):
+        tables = -1  # unreadable: fail closed, never pass
+    return {"role": "present", "tables": tables,
+            "verdict": "present" if tables > 0 else "lost"}
+
+
+# What an operator must still do when the restore left no privileges (AD-8 §8.3.1, R-5 steps 2
+# and 3). Printed, never run: re-applying the roles is the operator's step, not this script's.
+R5_REMAINING = (
+    "R-5 is NOT complete. The tables are restored and the privileges are not.\n"
+    "  step 2: re-apply the existing, unchanged infra/scripts/db-roles.sql through the shipped\n"
+    "          services/backend/scripts/apply-db-roles.mjs, as the database owner;\n"
+    "  step 3: run services/backend/scripts/verify-db-roles.mjs and see it green BEFORE\n"
+    "          restarting the services. A backend started against a privilege-less database\n"
+    "          fails with `permission denied` at its first query, which reads as an\n"
+    "          application fault rather than an incomplete recovery."
+)
+
+
 def restore(state: dict, from_path: Path) -> dict:
     if not from_path.is_file():
         raise p3.HarnessError(f"no dump at {from_path}")
@@ -130,7 +172,20 @@ def restore(state: dict, from_path: Path) -> dict:
     # have; --if-exists removes that case, so a non-zero status here is a real failure.
     if code != 0:
         raise p3.HarnessError(f"pg_restore failed (exit {code})")
-    return {"path": str(from_path), "counts": table_counts(state)}
+    # D-F2 option (ii), fail closed: the restore does not report success while the privilege
+    # split it was measured to destroy is missing. shortcut: a database whose roles were never
+    # applied reports `absent` and is allowed through, because there is nothing to lose there;
+    # upgrade to a required `--expect-privilege-split` when the pilot has one deployment shape.
+    privileges = privilege_state(state)
+    result = {"path": str(from_path), "counts": table_counts(state), "privileges": privileges}
+    if privileges["verdict"] == "lost":
+        raise p3.HarnessError(
+            f"the restore completed but cbdc_app holds {privileges['tables']} table privileges.\n"
+            + R5_REMAINING)
+    if privileges["verdict"] != "present" and privileges["tables"] < 0:
+        raise p3.HarnessError("the privilege state of the restored database could not be read; "
+                              "refusing to report a successful restore.\n" + R5_REMAINING)
+    return result
 
 
 def main(argv=None) -> int:

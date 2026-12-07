@@ -239,7 +239,18 @@ def main(argv=None) -> int:
         lost = table_privilege_count(state)
         record("the loss is real: the schema is gone, so no grant remains", lost == 0,
                f"{lost} grants")
-        db_backup.restore(backup_state, dump)
+        # D-F2 option (ii) made the restore FAIL CLOSED when the privilege split is missing, so
+        # the refusal is now part of R-5 rather than an error in this check. It is caught here
+        # and asserted, and the measurement below is unchanged.
+        refusal = ""
+        try:
+            db_backup.restore(backup_state, dump)
+        except p3.HarnessError as exc:
+            refusal = str(exc)
+        record("D-F2: the restore REFUSES to report success while cbdc_app holds no table "
+               "privileges, and names R-5's remaining steps",
+               bool(refusal) and "R-5 is NOT complete" in refusal and "db-roles.sql" in refusal,
+               refusal.splitlines()[0] if refusal else "the restore reported success")
         restored_rows = db_backup.table_counts(backup_state)
         record("R-5's pg_restore brought the tables back",
                any(v for v in restored_rows.values() if v), json.dumps(restored_rows)[:140])
