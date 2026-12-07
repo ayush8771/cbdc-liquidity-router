@@ -46,6 +46,41 @@ single prerequisite that unblocks W-4 (PPO-isolation re-proof) and the
 "cite against a real base" problem — the base on *this* branch still holds one
 `verified: false` fact.
 
+### 1.1 Verification performed, 7 December 2026 (throwaway worktree, nothing pushed)
+
+Measured facts about the integration, not assertions:
+
+- **`target-b` carries no KP-1 content**: its `src/memory`, `data/knowledge` and
+  `tests/test_stage1e*` are byte-identical to `main` (empty diff). History is
+  `935b0bb` (KP-1 add) → `6b5408d` (**revert**, Option B); the tree holds only
+  the one `verified: false` placeholder fact.
+- **Naive rebase is UNSAFE.** Because `6b5408d` (the revert) is on `target-b`,
+  rebasing `target-b` onto a `main` that already has KP-1 would **replay the
+  revert and re-delete KP-1**. The re-baseline must not be a blind rebase.
+- **The safe re-add is conflict-free.** In a throwaway worktree off `target-b`,
+  `git revert --no-edit 6b5408d` applied with **zero conflicts** and restored
+  KP-1's **three `verified: true` facts** (RBI LRS, 31 CFR 1010.410(e), EU
+  2023/1113). On that integrated tree: **Stage 1E `test_stage1e.py` 18/18** and
+  **`test_stage1e_knowledge_population.py` 9/9 passed**.
+- **PPO isolation holds structurally** on the integrated tree:
+  `StaticMemoryProvider._decide` reads only `rule_type ==
+  "max_single_transfer_usd"` and `"restricted_corridor"`; it **never reads
+  `informational`**, so an `informational`-only knowledge write cannot affect
+  feasibility (W-4's property, confirmed in code; the 360-grid re-run is still
+  owed once landed).
+- **Caveat found — the re-add must be SURGICAL, not a blanket revert.**
+  `6b5408d` also *added* explanatory docs (e.g. `PHASE3_K7_CALENDAR_SOURCE_RESEARCH.md`),
+  so `git revert 6b5408d` wholesale also **removes those docs**. The real step
+  must re-add only `src/memory/*`, `data/knowledge/*` and `tests/test_stage1e*`
+  (and `scripts/eval_memory_retrieval.py`, `outputs/memory_eval/*`), not touch
+  the docs. This is exactly why D-A is an owner branch decision, not a script.
+
+**Mechanics the owner is being asked to authorize (D-A):** land KP-1's commits
+to `main` (its own Phase 1 PR) → set that `main` as the new T-7 baseline → on
+`target-b`, re-add KP-1 **surgically** (scoped revert or cherry-pick of the
+KP-1 paths only). T-7 then passes because the baseline contains KP-1; no T-7
+exception is added.
+
 ## 2. Consolidated A-1–A-5 decisions — one append-only GOV.UK bank-holiday writer
 
 One bounded slice: **one source `govuk.bank_holidays`, one event type
