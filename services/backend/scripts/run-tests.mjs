@@ -21,17 +21,22 @@ if (all.length === 0) {
 }
 
 const isIntegration = (file) => path.relative(testDir, file).split(path.sep)[0] === "integration";
-const passes = [
-  { files: all.filter((f) => !isIntegration(f)), args: [] },
-  { files: all.filter(isIntegration), args: ["--test-concurrency=1"] },
-];
+const unit = all.filter((f) => !isIntegration(f));
+const integration = all.filter(isIntegration);
+
+const run = (args) =>
+  spawnSync(process.execPath, ["--import", "tsx", "--test", ...args], { stdio: "inherit" }).status ?? 1;
 
 let status = 0;
-for (const pass of passes) {
-  if (pass.files.length === 0) continue;
-  const result = spawnSync(process.execPath, ["--import", "tsx", "--test", ...pass.args, ...pass.files], {
-    stdio: "inherit",
-  });
-  status = status || (result.status ?? 1);
+if (unit.length > 0) status = status || run(unit);
+
+// Each integration file runs in its OWN process. The files share one database and
+// clean per test, but Prisma connection/engine state leaks across suites within a
+// single process: run together, observed-storage's suite left provenance-isolation's
+// conflict assertion seeing a stale "stored" result. They passed in isolation. Node 20
+// has no --test-isolation, so isolate by spawning per file; still serial (one database),
+// and --test-concurrency=1 keeps a file's own tests serial.
+for (const file of integration) {
+  status = status || run(["--test-concurrency=1", file]);
 }
 process.exit(status);

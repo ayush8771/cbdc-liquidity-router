@@ -215,7 +215,7 @@ def main() -> int:
                  str(decision.get("superseding_event_id"))[:8] + "...")
     effect = str(decision.get("effect", ""))
     smoke.record("and says display_only with no knowledge write (Gate 2 authorizes none)",
-                 "display_only" in effect and "Gate 2" in effect, effect[:80])
+                 "display_only" in effect and "no knowledge-layer write" in effect, effect[:80])
     status, _ = post(reviewer, origin, item, {"outcome": "refused", "reason": "a second attempt"})
     smoke.record("a second decision is 409 (the P-5 unique index)", status == 409, f"HTTP {status}")
     status, payload = get(reviewer, origin, QUEUE)

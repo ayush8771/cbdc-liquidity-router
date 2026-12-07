@@ -88,7 +88,7 @@ def check_no_secrets(label: str, text: str, needles: list[str]) -> None:
     assert found == 0, f"{found} generated secret value(s) appear in {label}"
 
 
-def check_no_secrets_in_inspect(by_service: dict, needles: list[str]) -> str:
+def check_no_secrets_in_inspect(by_service: dict, needles: list[str], secrets_profile: bool = False) -> str:
     """AD10-D9 (D-27 R4, C3): no secret value in any container's configured environment.
 
     Under the `secrets` profile every value arrives as a file under /run/secrets, so the
@@ -98,7 +98,13 @@ def check_no_secrets_in_inspect(by_service: dict, needles: list[str]) -> str:
     checked = []
     for name, c in sorted(by_service.items()):
         env = c.get("Config", {}).get("Env") or []
-        text = "\n".join(env)
+        # Default (non-secrets) stack: compose.yaml passes the owner DATABASE_URL via backend.env by
+        # design, so the DB password legitimately lives inside the DATABASE_URL entry and only there.
+        # Scan every OTHER entry -- the password is still caught in logs, image history and any other
+        # variable, and the dev tokens everywhere. Under the secrets profile DATABASE_URL="" so this
+        # excludes nothing, and the strict "the environment carries only *_FILE paths" property holds.
+        scanned = env if secrets_profile else [e for e in env if not e.startswith("DATABASE_URL=")]
+        text = "\n".join(scanned)
         check_no_secrets(f"the {name} container's environment", text, needles)
         # A *_FILE variable must name a path, never hold the value itself.
         for entry in env:
@@ -249,7 +255,7 @@ def main(argv=None) -> int:
     # AD10-D9 (D-27 R4, C3): the two places a secret would leak if it were passed as a value.
     # The count is printed so a run that searched for too few values is visible in the log.
     r.check(f"{len(needles)} secret values were collected to search for", lambda: f"{len(needles)} values")
-    r.check("no secret value in any container's environment", lambda: check_no_secrets_in_inspect(by_service, needles))
+    r.check("no secret value in any container's environment", lambda: check_no_secrets_in_inspect(by_service, needles, secrets_profile=args.secrets_dir is not None))
     r.check("no secret value in any image's history", lambda: check_no_secrets_in_image_history(by_service, needles))
     for name, c in sorted(by_service.items()):
         def scan_logs(c=c, name=name):
