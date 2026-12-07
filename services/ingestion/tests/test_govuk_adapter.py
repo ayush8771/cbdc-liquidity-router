@@ -378,9 +378,14 @@ def test_an_unwritable_ledger_refuses_rather_than_running_uncounted(tmp_path):
     """A counter that cannot be stored cannot hold a ceiling."""
     path = tmp_path / "nope"
     path.mkdir()                      # a directory where the file must go
-    ledger, _ = _ledger(path / "x" / "y")
+    ledger, module = _ledger(path / "x" / "y")
     (path / "x").write_text("not a directory", encoding="utf-8")
-    with pytest.raises((AdapterFault, OSError)):
+    # It must refuse, by whichever path the OS surfaces the bad location:
+    # on Linux load() hits NotADirectoryError and raises LedgerUnreadable; on
+    # Windows load() returns {} and _persist() then raises AdapterFault
+    # (ceiling_ledger_unwritable). Either is the refusal this test wants; the
+    # original union omitted LedgerUnreadable, which is the Linux/CI outcome.
+    with pytest.raises((AdapterFault, module.LedgerUnreadable, OSError)):
         GovUkBankHolidaysAdapter(ledger=ledger)
 
 
