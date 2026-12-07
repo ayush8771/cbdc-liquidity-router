@@ -26,3 +26,6 @@ services:
       REVIEW_OBSERVED: "on"
       REVIEW_READER_DATABASE_URL: ${CBDC_REVIEW_READER_DATABASE_URL:?set CBDC_REVIEW_READER_DATABASE_URL to the cbdc_review_reader_observed connection string}
       REVIEW_REAL_INTAKE: "on"
+      # Phase 3.6-L (A-1): the knowledge writer. OFF unless the driver sets
+      # CBDC_KNOWLEDGE_WRITER_FLAG=on, so the default observed run is unchanged.
+      KNOWLEDGE_WRITER: ${CBDC_KNOWLEDGE_WRITER_FLAG:-off}

@@ -41,6 +41,20 @@ ALL_FEATURES="${CBDC_ALL_FEATURES:-0}"
 # end to end. Opt-in and OFF by default: unset, this script is byte-for-byte the 3.6-S run.
 # No provider request is made - the envelope is a fixture built below.
 REVIEW_OBSERVED_MODE="${CBDC_REVIEW_OBSERVED:-0}"
+
+# Phase 3.6-L (A-1): verify the knowledge writer end to end. Opt-in and OFF by
+# default; requires the observed mode, because the writer only fires on an
+# approval of a real observed bank_holiday. Unset, this script is byte-for-byte
+# the 3.6-S / 3.6-L-partial run. No provider request is made.
+KNOWLEDGE_WRITER_MODE="${CBDC_KNOWLEDGE_WRITER:-0}"
+if [ "$KNOWLEDGE_WRITER_MODE" = "1" ]; then
+  if [ "$REVIEW_OBSERVED_MODE" != "1" ]; then
+    echo "CBDC_KNOWLEDGE_WRITER=1 requires CBDC_REVIEW_OBSERVED=1 (the writer fires only on observed)" >&2
+    exit 2
+  fi
+  export CBDC_KNOWLEDGE_WRITER_FLAG=on
+  echo "== A-1: the KnowledgeUpdate writer ON, backend as cbdc_app"
+fi
 if [ "$ALL_FEATURES" = "1" ]; then
   PROJECT="cbdc-allfeatures-37s"
   COMPOSE=(docker compose -p "$PROJECT"
@@ -258,7 +272,7 @@ check "the approval is recorded" 201 "$(status "$r")"
 body="$(payload "$r")"
 check "the stored reviewer reference is the same opaque id" "$REF" "$(printf '%s' "$body" | jqv reviewer_ref)"
 check "it names a NEW superseding event" ok "$(node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.superseding_event_id && d.superseding_event_id!==process.argv[1]?'ok':'no')" "$EVENT_ID" <<<"$body")"
-check "and says display_only, no knowledge write" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/display_only/.test(d.effect)&&/Gate 2/.test(d.effect)?'ok':'no')")"
+check "and says display_only, no knowledge write" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/display_only/.test(d.effect)&&/no knowledge-layer write/.test(d.effect)?'ok':'no')")"
 r="$(req POST "/api/rt/v1/review/items/$EVENT_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"refused","reason":"a second attempt"}')"
 check "a second decision is 409 (the unique index, on cbdc_app)" 409 "$(status "$r")"
 r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
@@ -358,23 +372,18 @@ body="$(payload "$r")"
 check "and the REAL item is listed -- which only the observed reader can see" "$REAL_ID" "$(printf '%s' "$body" | jqv items.0.event_id)"
 check "it is returned display_only" display_only "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items[0].envelope.usage)")"
 check "with the retrieved basis intact" retrieved "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items[0].envelope.timestamps.source_timestamp_basis)")"
-# C-9 / L-G1, live and through real Nginx (review finding 4 of the first round,
-# ratified 7 December 2026 as an L-G1 safeguard). The observed family's payload
-# is WITHHELD: the provider's own text must not leave the process, and the
-# registry record for this source says `redistribution.permitted: false`.
-check "the real payload is WITHHELD from the response" null "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(d.items[0].envelope.payload))")"
-check "and the response says why" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/^WITHHELD: L-G1/.test(d.items[0].envelope.payload_withheld||'')?'ok':'no')")"
+# L-G1' (owner decision D1-C, 7 December 2026): D-1 is RESOLVED on the OGL v3.0
+# evidence (docs/PHASE3_36L_D1_LICENSING_EVIDENCE.md) and L-G1 is lifted to
+# L-G1'. The observed family's payload is now RELEASED to the AUTHENTICATED
+# REVIEWER -- this queue is reviewer-only -- carrying its binding OGL v3.0
+# attribution, so a reviewer can read the content they cite. The DASHBOARD never
+# uses this path and stays blocked.
+check "the real payload is RELEASED to the authenticated reviewer" "New Years Day" "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log((d.items[0].envelope.payload||{}).name||'MISSING')")"
+check "it carries the exact OGL v3.0 attribution" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log((d.items[0].envelope.licence||{}).attribution==='Contains public sector information licensed under the Open Government Licence v3.0.'?'ok':'no')")"
+check "with a link to the licence" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/open-government-licence\/version\/3/.test((d.items[0].envelope.licence||{}).licence_url||'')?'ok':'no')")"
+check "and the non-endorsement note" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/does not imply official status or endorsement/.test((d.items[0].envelope.licence||{}).non_endorsement||'')?'ok':'no')")"
+check "marked reviewer-only and display-blocked" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const l=d.items[0].envelope.licence||{};console.log(l.reviewer_only===true&&l.display_blocked===true?'ok':'no')")"
 check "the content is still identified by its hash" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/^[0-9a-f]{64}$/.test(d.items[0].payload_sha256)?'ok':'no')")"
-# The strongest form: no payload value of the stored row appears ANYWHERE in
-# what Nginx returned. `subject` legitimately carries the country and the
-# subdivision, so those are excluded by construction, not by exception.
-check "no stored payload value appears anywhere in the served response" ok "$(printf '%s' "$body" | node -e "
-const served = require('fs').readFileSync(0, 'utf8');
-const stored = JSON.parse(process.argv[1]);
-const subject = String(process.argv[2]);
-const leaked = Object.values(stored).filter(v => typeof v === 'string' && !subject.includes(v) && served.includes(v));
-console.log(leaked.length === 0 ? 'ok' : 'LEAKED ' + leaked.length + ' value(s)');
-" "$(sql "SELECT envelope->>'payload' FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")" "$(sql "SELECT subject FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")")"
 
 REF="$(printf '%s' "$body" | jqv reviewer_ref)"
 check "the reviewer reference is an opaque UUID" ok "$(node -e "console.log(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(process.argv[1])?'ok':'no')" "$REF")"
@@ -386,7 +395,11 @@ check "a non-reviewer decision is refused" 403 "$(status "$r")"
 r="$(req POST "/api/rt/v1/review/items/$REAL_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"approved","reason":"S6 end-to-end verification of the observed family"}')"
 check "the approval is recorded" 201 "$(status "$r")"
 body="$(payload "$r")"
-check "it says display_only, no knowledge write" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/display_only/.test(d.effect)&&/Gate 2/.test(d.effect)?'ok':'no')")"
+if [ "$KNOWLEDGE_WRITER_MODE" = "1" ]; then
+  check "the effect says a knowledge_update was appended (A-1)" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/knowledge_update appended/.test(d.effect)&&/W-4/.test(d.effect)?'ok':'no: '+d.effect)")"
+else
+  check "it says display_only, no knowledge write" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/display_only/.test(d.effect)&&/no knowledge-layer write/.test(d.effect)?'ok':'no')")"
+fi
 r="$(req POST "/api/rt/v1/review/items/$REAL_ID/decision" "$REVIEWER_TOKEN" '{"outcome":"refused","reason":"a second attempt"}')"
 check "a second decision is 409 (the unique index)" 409 "$(status "$r")"
 r="$(req GET /api/rt/v1/review/queue "$REVIEWER_TOKEN")"
@@ -404,6 +417,39 @@ check "the review flow wrote NO AuditLog row" 0 "$(sql 'SELECT count(*) FROM "Au
 # downstream received it: no observation row, no knowledge write, no display path.
 check "the approved item is STILL in P-4 (nothing is released)" 1 "$(sql "SELECT count(*) FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")"
 check "and no observation event exists at all" 0 "$(sql 'SELECT count(*) FROM "ObservationEvent"')"
+
+# ------------------------------------------------------------------------------
+# Phase 3.6-L (A-1): the KnowledgeUpdate write, live, on cbdc_app's grants.
+if [ "$KNOWLEDGE_WRITER_MODE" = "1" ]; then
+echo
+echo "== 8c-k. A-1: the approval appended ONE KnowledgeUpdate row (atomic with the decision)"
+check "KnowledgeUpdate holds exactly one row" 1 "$(sql 'SELECT count(*) FROM "KnowledgeUpdate"')"
+check "it names this item" "$REAL_ID" "$(sql "SELECT \"quarantineEventId\" FROM \"KnowledgeUpdate\" WHERE \"quarantineEventId\" = '$REAL_ID'")"
+check "its factId is scoped to the GOV.UK source" ok "$(node -e "console.log(/^govuk\.bank_holidays:/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$(sql 'SELECT "factId" FROM "KnowledgeUpdate"')")"
+check "the citation carries the OGL v3.0 attribution" ok "$(node -e "console.log(/Open Government Licence v3\.0/.test(process.argv[1])?'ok':'no: '+process.argv[1])" "$(sql 'SELECT source FROM "KnowledgeUpdate"')")"
+check "confidence is reviewer_approved" reviewer_approved "$(sql 'SELECT confidence FROM "KnowledgeUpdate"')"
+check "validation status is carried through, not recomputed" quarantined "$(sql 'SELECT "validationStatus" FROM "KnowledgeUpdate"')"
+check "the payload hash matches the reviewed item" "$(sql "SELECT \"payloadHash\" FROM \"QuarantinedEvent\" WHERE \"eventId\" = '$REAL_ID'")" "$(sql 'SELECT "payloadHash" FROM "KnowledgeUpdate"')"
+# Idempotency: the 409 second decision above wrote no second row.
+check "idempotent: still exactly one row after the 409 retry" 1 "$(sql 'SELECT count(*) FROM "KnowledgeUpdate"')"
+
+echo "== 8c-k2. append-only by PRIVILEGE, from cbdc_app's own role"
+check "cbdc_app can SELECT the ledger" 1 "$(appsql 'SELECT count(*) FROM "KnowledgeUpdate"')"
+out="$(appsql 'UPDATE "KnowledgeUpdate" SET confidence = confidence WHERE false')"
+check "cbdc_app cannot UPDATE a knowledge record" ok "$(denied "$out")"
+out="$(appsql 'DELETE FROM "KnowledgeUpdate" WHERE false')"
+check "cbdc_app cannot DELETE a knowledge record" ok "$(denied "$out")"
+
+echo "== 8c-k3. the authorized knowledge-layer read path"
+r="$(req GET /api/rt/v1/review/knowledge "$VIEWER_TOKEN")"
+check "a viewer is refused the knowledge read path" 403 "$(status "$r")"
+r="$(req GET /api/rt/v1/review/knowledge "$REVIEWER_TOKEN")"
+check "the reviewer reads the ledger" 200 "$(status "$r")"
+body="$(payload "$r")"
+check "it returns the one written record" 1 "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.items.length)")"
+check "with the OGL citation on the record" ok "$(printf '%s' "$body" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(/Open Government Licence v3\.0/.test(d.items[0].source)?'ok':'no')")"
+fi
+
 
 echo
 echo "== 8d. AD11-D5 isolation, asserted live from both roles"
