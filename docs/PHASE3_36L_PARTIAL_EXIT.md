@@ -1,12 +1,20 @@
 # Phase 3.6-L-partial — bounded synthetic-plus-one-real-record exit, presented for decision
 
-**Status: `[PRESENTED FOR DECISION. NOT GRANTED. X-1 is UNDECIDED.]` v1.0,
-7 December 2026.** Branch `feature/phase3-target-b`. Prepared under **D-26**:
-**no independent human review exists, and D-20 is NOT satisfied.**
+**Status: `[GRANTED. X-1 and X-2 both APPROVED by the owner on 7 December 2026,
+under D-26, expressly accepting limitations L-1 to L-13. 3.6-L-partial is
+REACHED and CLOSED. v1.1 records the grant and adds X-2's operating
+prohibition at L-3; no evidence figure, scope line, non-claim or limitation
+changed.]` v1.1, 7 December 2026.** Branch `feature/phase3-target-b`. Granted
+under **D-26**: **no independent human review exists, and D-20 is NOT
+satisfied** — solo approval, by the owner's own standing decision.
 
-**This document does not grant anything and the author does not approve it.**
-It is the evidence record for a decision only the owner makes. **3.6-L-partial
-is NOT reached** unless and until **X-1** is granted.
+**3.6-L-partial is a milestone exit, not a gate.** It is **CLOSED TO NEW
+FEATURES**. **Gates 1, 2 and 4 stay CLOSED** in the sense that matters here:
+**no knowledge write is authorized**, nothing is exposed, and `ppoProjected`
+stays disabled. **Full 3.6-L is NOT reached** — **Z-10 / D-11** settled that,
+because full 3.6-L includes the cited knowledge update. The remaining work,
+its authorizations and its dependencies are in
+`docs/PHASE3_36L_COMPLETION_PLAN.md`.
 
 > **The first thing a later milestone should know.** This slice carries the
 > project's **first real GOV.UK content through its own review path**, and
@@ -112,7 +120,7 @@ use real role credentials, because it mints its own on a disposable database.
 |---|---|
 | **L-1** | **Synthetic plus ONE real record.** Real observed data beyond the stored Z-6 response must not be admitted |
 | **L-2** | **A reviewer cannot see the content.** L-G1 withholds it; the second-reviewer rule and `fx_rate` release stay `[OPEN]` |
-| **L-3** | **The daily ceiling is durable ONLY with a ledger configured.** Ledger-less it is process state and a restart hands back the day's request. **Activation restriction: any configuration that can restart the adapter must inject a `CeilingLedger`**, and the ledger itself carries 3.3-L's own recorded shortcut — **no file lock**, so two processes sharing one ledger each overwrite the other's counters. **Do not run this adapter concurrently or on a schedule without an exclusive lock** |
+| **L-3** | **The daily ceiling is durable ONLY with a ledger configured.** Ledger-less it is process state and a restart hands back the day's request. **Activation restriction: any configuration that can restart the adapter must inject a `CeilingLedger`.** **X-2's operating prohibition, a term of the grant (7 December 2026): the ledger carries 3.3-L's own recorded shortcut — no file lock — so CONCURRENT OR SCHEDULED FETCHING IS PROHIBITED until an exclusive lock exists, failing closed on a held lock.** One hand-run process at a time, as `run_single_fetch.py` is. Two processes sharing one ledger each load a snapshot and overwrite the other's counters, which is the restart bypass by another route; a scheduler is the same hazard repeated |
 | **L-4** | **A suspended adapter still reports `running`** (finding 5), in **both** adapters. Bounded by `adapter.state` having no wire or display surface here, and by `suspended_reason` carrying the truth. **Activation restriction: `adapter.state` must not be used as a health signal for this source** until AD-9 gains a state for it |
 | **L-5** | **B-9: the TypeScript canonicalizer is printable-ASCII only** while the Python one is RFC 8785 over full Unicode, and the **cross-language Unicode vectors are unwritten**. Bounded by three things, all asserted: the intake does **not** recompute `payload_sha256`, no review module reaches the canonicalizer, and the canonicalizer **throws** on the provider's own U+2019 rather than producing a different digest. **Activation restriction: nothing on the review path may recompute a payload hash until B-9 is resolved** |
 | **L-6** | **Provenance separation is by privilege for `QuarantinedEvent` and `ObservationEvent` only.** `ReviewRecord` and `ReviewerIdentity` stay unisolated |
@@ -128,8 +136,8 @@ use real role credentials, because it mints its own on a disposable database.
 
 | Ref | Decision | Status |
 |---|---|---|
-| **X-1** | Grant the **bounded 3.6-L-partial exit**, strictly within §1's scope, §5's non-claims and §6's limitations L-1 to L-13, on the evidence of §3 and §4 — **and on the standing constraint that no content-level human review may be claimed while L-G1 withholds the content** | **UNDECIDED** |
-| **X-2** | Ratify the one change that could be read as exceeding the authorization: the **durable ceiling ledger**. It reuses the already-approved `infra/ecb_fetch/ceiling_ledger.py` and makes C-5's *"as 3.3-L's D-G3-7 ceiling is"* literally true, adds **no** default (`ledger=None` keeps today's behaviour) and **no** new mechanism, and the only change to the shared module is an **optional `label`** whose default leaves every existing message byte-for-byte unchanged. **If the owner reads this as scope expansion, revert it and restore L-3 as an open gap** | **UNDECIDED** |
+| **X-1** | Grant the **bounded 3.6-L-partial exit**, strictly within §1's scope, §5's non-claims and §6's limitations L-1 to L-13, on the evidence of §3 and §4 — **and on the standing constraint that no content-level human review may be claimed while L-G1 withholds the content** | **GRANTED**, 7 December 2026, under **D-26**, limitations **L-1 to L-13 expressly accepted** |
+| **X-2** | Ratify the one change that could be read as exceeding the authorization: the **durable ceiling ledger**. It reuses the already-approved `infra/ecb_fetch/ceiling_ledger.py` and makes C-5's *"as 3.3-L's D-G3-7 ceiling is"* literally true, adds **no** default (`ledger=None` keeps today's behaviour) and **no** new mechanism, and the only change to the shared module is an **optional `label`** whose default leaves every existing message byte-for-byte unchanged. **If the owner reads this as scope expansion, revert it and restore L-3 as an open gap** | **GRANTED — the ledger is RETAINED**, 7 December 2026, with the **operating prohibition** now recorded at **L-3**: no concurrent and no scheduled fetching without locking |
 
 **What this exit would NOT be.** It is a **milestone exit, not a gate**.
 **Gates 1, 2 and 4 stay CLOSED**; **Gate 3** stays approved for **two sources

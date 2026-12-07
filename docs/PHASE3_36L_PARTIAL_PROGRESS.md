@@ -1900,3 +1900,56 @@ re-reading:
 **All twelve are met, which is not an exit.** The exit is **X-1** in
 `PHASE3_36L_PARTIAL_EXIT.md`, and it is **UNDECIDED**. The author does not
 approve it.
+
+---
+
+## 18. 3.6-L-partial is CLOSED — the owner's grant of 7 December 2026
+
+**X-1 and X-2 are both APPROVED**, under **D-26**, **expressly accepting
+limitations L-1 to L-13**. `PHASE3_36L_PARTIAL_EXIT.md` is **v1.1 GRANTED** and
+**3.6-L-partial is REACHED and CLOSED TO NEW FEATURES**.
+
+**X-2: the durable ledger is RETAINED**, with an **operating prohibition** that
+is now a term of the grant and is recorded at **L-3**:
+
+> **Concurrent or scheduled fetching is PROHIBITED** until an exclusive lock
+> exists that fails closed on a held lock. One hand-run process at a time, as
+> `run_single_fetch.py` is.
+
+**That prohibition is recorded where an implementer meets it**, not only in a
+document: it is in the adapter's own module docstring, and two tests assert it.
+
+**The second of those tests found that the prohibition's stated basis was
+wrong, and the truth is stronger.** §17.3 said "nothing in the service
+schedules this adapter". The service's tick loop **is** a scheduler —
+`_tick_adapters` calls `produce()` on every started adapter once a cycle — so
+the claim held only by accident of wording. What actually holds is a **refusal**:
+`_start_adapters` raises `RegistryInvalid` on **every non-synthetic record**, a
+start-up failure whose message names 3.6-L-partial, so selecting this source can
+never put it on that loop. **That refusal is the control behind X-2's
+prohibition**, and the test now asserts *it*, so the prohibition's basis fails
+loudly if the refusal is ever relaxed. The first version of that test — a scan
+for the string `govuk` across the package — was a **false negative**: it failed
+on `service.py` and `settings.py`, which name the source for selection and
+refusal, and would have been "fixed" by excluding exactly the file that
+mattered.
+
+**Full 3.6-L is NOT reached** (**Z-10 / D-11**). What remains, which
+authorizations it needs and which dependencies are not Phase 3's to resolve are
+in **`docs/PHASE3_36L_COMPLETION_PLAN.md`**. The single hard blocker, stated
+plainly: **Gate 2 is APPROVED but its O-2 authorizes no implementation**, so a
+knowledge write still needs **its own authorization, which does not exist**.
+
+### 18.1 Targeted evidence for the grant's changes
+
+Only the changed code was re-tested; §§16–17's figures stand for everything else.
+
+| Check | Result |
+|---|---|
+| `test_govuk_adapter.py` | **44 passed** |
+| `govuk` + boundary + ECB adapter + service suites | **225 passed** |
+
+**No change to behaviour** was made in this step: the docstring carries the
+prohibition and the two tests assert it. No full-suite rerun was taken, by the
+owner's instruction, and §§16–17's figures are reused as the evidence for
+everything else.

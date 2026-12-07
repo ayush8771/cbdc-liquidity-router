@@ -436,3 +436,55 @@ def test_a_suspended_adapter_still_reports_running_which_is_the_LIMITATION():
     assert adapter.produce() == ()
     assert adapter.deferrals[DEFERRED_SUSPENDED] == 1
     assert transport.calls == [RESOURCE_PATH], "a suspended adapter made a second request"
+
+
+def test_the_no_concurrency_prohibition_is_recorded_where_an_implementer_hits_it():
+    """X-2's operating prohibition, 7 December 2026 (exit record L-3).
+
+    The ledger has no file lock, so concurrent or scheduled fetching is
+    PROHIBITED until one exists. A prohibition only in a document is a
+    prohibition nobody reads, so it lives in the adapter's own docstring too,
+    and this asserts it is still there -- and that the ledger module still
+    carries the shortcut the prohibition exists for.
+    """
+    from pathlib import Path
+
+    import cbdc_ingestion.adapters.govuk_bank_holidays as module
+
+    doc = module.__doc__ or ""
+    assert "PROHIBITED" in doc and "CONCURRENT OR SCHEDULED FETCHING" in doc
+    assert "no file lock" in doc
+    assert "exclusive lock" in doc
+
+    ledger_source = (Path(__file__).resolve().parents[3] / "infra" / "ecb_fetch"
+                     / "ceiling_ledger.py").read_text(encoding="utf-8")
+    assert "shortcut: no file lock" in ledger_source, \
+        "the ledger's no-lock shortcut is gone: if a lock now exists, lift the prohibition"
+
+
+def test_the_service_REFUSES_to_schedule_this_adapter_which_is_the_real_control():
+    """The prohibition's factual basis, asserted rather than written in prose.
+
+    The service's tick loop IS a scheduler: `_tick_adapters` calls `produce()`
+    on every started adapter once a cycle. So "nothing schedules it" is true
+    only because `_start_adapters` REFUSES every non-synthetic record outright
+    -- a start-up failure that names 3.6-L-partial -- so selecting this source
+    can never put it on that loop. That refusal is the control behind X-2's
+    prohibition, and this test is what notices if it is relaxed.
+
+    Source level deliberately: reaching the refusal for real needs a registry,
+    a store and a clock, and the refusal is one `raise` whose condition is what
+    matters.
+    """
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "cbdc_ingestion"
+              / "service.py").read_text(encoding="utf-8")
+    plain = [line for line in source.splitlines()
+             if not line.strip().startswith("#")]
+    code = chr(10).join(plain)
+    assert "if not record.is_synthetic:" in code, (
+        "the service no longer refuses real records: X-2's prohibition now needs a lock")
+    assert "no real source runs in this service" in code
+    assert "def _tick_adapters" in code
+    assert "for adapter, pipeline in self._pipelines" in code

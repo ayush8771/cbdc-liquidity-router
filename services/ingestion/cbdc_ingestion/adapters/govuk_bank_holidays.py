@@ -41,12 +41,22 @@ against a single literal), so `cbdc_ingestion/govuk_intake.py` can build a real
 envelope from these observations; **nothing in the running service calls it**,
 and a person submits what it writes to stdout.
 
-**The daily ceiling is per process, not durable.** `requests_today` is adapter
-state, so a restart resets it: the `MAX_REQUESTS_PER_DAY` ceiling bounds one
-long-lived adapter and not a loop of short-lived ones. Nothing here is
-scheduled, and the provider is reached only under a named permission the
-Compose overlay and `infra/govuk_fetch/permission.py` both require, which is
-what actually bounds requests today.
+**The daily ceiling is durable only with a ledger.** With a `CeilingLedger`
+injected (see `__init__`) `requests_today` survives a restart, so a crash loop
+cannot hand back the day's single request. With `ledger=None` it is process
+state, which every test and every synthetic path uses, and which is the
+limitation the 7 December 2026 review recorded as finding 3.
+
+**PROHIBITED, a term of the owner's X-2 grant of 7 December 2026
+(`docs/PHASE3_36L_PARTIAL_EXIT.md` L-3): CONCURRENT OR SCHEDULED FETCHING.**
+The ledger carries 3.3-L's own recorded shortcut — **no file lock** — so two
+processes sharing one ledger each load a snapshot and overwrite the other's
+counters, which is the restart bypass by another route; a scheduler repeats the
+same hazard. **One hand-run process at a time**, as `run_single_fetch.py` is,
+**until an exclusive lock exists that fails closed on a held lock.** Nothing in
+the service schedules this adapter today, and the provider is reached only under
+a named permission that the Compose overlay and
+`infra/govuk_fetch/permission.py` both require.
 """
 from __future__ import annotations
 
