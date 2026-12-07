@@ -12,7 +12,17 @@ append-only GOV.UK bank-holiday knowledge writer (§2), with the exact owner
 authorizations still required listed in §3. It **reopens nothing** and **merges
 nothing**.
 
-## 1. KP-1 (`5d8af33`) integration with Target B — safest path, not yet taken
+## 1. KP-1 integration with Target B — EXECUTED 7 December 2026 (owner D-A)
+
+> **Status update.** D-A was granted and executed. PR #44 (KP-1-only, Phase-1
+> paths, CI-green) was **merged to `main`** (merge `528878e`); the T-7 baseline
+> in `e2e/p3_safeguards.py` was **advanced `28da68f` → `528878e`**; and KP-1 was
+> integrated into Target B by **merging `origin/main`** (merge `80bb852`), which
+> is not a rebase and not a blanket revert. The protected KP files are
+> byte-identical to `main`, **T-7 PASSES** against the new baseline, and
+> **Stage 1E 18/18 + 33/33** pass. The analysis below is retained as the record
+> of why this path was chosen.
+
 
 **Measured fact.** `git merge-base feature/phase3-target-b 5d8af33` is `935b0bb`
 (KP-1 itself, once on this branch, reverted under Option B). The only delta
@@ -94,6 +104,46 @@ a second Gate 3 source and ScrapeGraphAI are **excluded** (A-6/A-7).
 | **A-3 reviewer visibility** | **DONE** — L-G1' is implemented reviewer-only (`reviewerObservedPayload`), exact OGL attribution + licence link + non-endorsement, fail-closed, dashboard still blocked | Landed this session |
 | **A-4 import boundaries** | **Narrow, not delete**, C-10 and the ingestion `test_boundary.py`: allow the *one named writer* to reach the knowledge seam, keep the prohibition for every other `src/review/` and ingestion path. A relaxed control is the owner's, never a silent refactor | Needs A-3-of-completion-plan approval to narrow the two boundaries |
 | **A-5 PPO isolation** | Re-prove "nothing unverified affects routing" on the integrated branch (the 360-decision differential grid lives only on `feature/phase1-kp1-knowledge`). The `informational` rule type is the structural guarantee; the write adds only `informational` records, which `_decide` does not read | Depends on §1 landing first; then a re-run of the grid, no new decision |
+
+## 2.1 Finalized A-1/A-2/A-4 — storage and minimum privileges
+
+**A-2 storage — an append-only table, not a file edit, and not the feasibility KB.**
+- The deterministic feasibility base `data/knowledge/regulatory_facts.json` stays a
+  **read-only file** that `StaticMemoryProvider` loads; the Phase-3 writer **never**
+  edits it. (Editing it at runtime would collide with T-7 and the ingestion
+  no-file-write boundary, and could reach feasibility.)
+- The writer appends to a **new append-only table `KnowledgeUpdate`** (one additive
+  migration), mirroring the review tables. Minimum columns: `id`, `fact_id`,
+  `payload_sha256`, `source` (the citation), `source_timestamp`, `confidence`,
+  `validation_status`, `review_record_id` (the approving P-5 decision), `created_at`.
+  **Append-only by privilege.**
+- **It is a separate store the feasibility path never reads.** `_decide` reads the
+  file KB's `max_single_transfer_usd` / `restricted_corridor` facts only; it does
+  not query `KnowledgeUpdate`. That is the structural PPO-isolation guarantee for
+  the write (W-4), the same shape as KP-1's `informational` rule type.
+
+**Minimum privileges (exact grant, mirroring `infra/scripts/db-roles.sql`):**
+```sql
+GRANT SELECT, INSERT ON "KnowledgeUpdate" TO cbdc_app;   -- nothing else
+-- NO UPDATE, NO DELETE, NO TRUNCATE; cbdc_retention granted nothing.
+```
+No new role, no change to any existing grant, no change to the feasibility file's
+provenance. This is a **schema addition + one INSERT grant**, the same class the
+owner ratified for 3.6-S's P-4/P-5 and 3.5-S's `ContextClaim`.
+
+**A-1 writer — the only code permitted to write knowledge.** Fires solely inside
+the existing approved-review-decision path (the P-5 write), in the same transaction,
+behind an **off-by-default flag**. It writes one `KnowledgeUpdate` row carrying the
+scope's four fields (source, timestamp, confidence, validation status). On any
+write failure the review decision **rolls back** (no silent partial state). It
+emits nothing onto a stream and touches no feasibility input.
+
+**A-4 import boundary — narrow to one named writer.** `src/review/` and the
+ingestion package currently must not name a knowledge/memory path (C-10,
+`test_boundary.py`). Narrow both to permit **exactly one** new module (the writer)
+to import the `KnowledgeUpdate` store seam; every other path keeps the prohibition,
+asserted at source level. `src/envs`, `src/training`, `src/models` keep the total
+ban (the pre-1E invariant).
 
 ## 3. Exact owner authorizations still required before any A-1/A-2/A-4 code
 
