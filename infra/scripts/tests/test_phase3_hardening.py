@@ -34,7 +34,8 @@ import hardening_summary as hs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "phase3-hardening.yml"
 # Kept in step with hardening_summary.JOBS deliberately: the summary's judgement and this
 # file's expectations must never disagree about what a run contains.
-CHECK_JOBS = ("tls", "faults", "egress", "drills", "restore", "inference_egress", "retention")
+CHECK_JOBS = ("tls", "faults", "egress", "drills", "restore", "inference_egress",
+              "retention", "tls_load")
 ALL_PASS = {job: "success" for job in CHECK_JOBS}
 
 
@@ -392,3 +393,17 @@ def test_both_new_jobs_are_pinned_and_upload_their_evidence(jobs: dict):
         assert jobs[name]["runs-on"] == "ubuntu-24.04", name
         upload = [s for s in jobs[name]["steps"] if "upload-artifact" in (s.get("uses") or "")]
         assert upload and all(s.get("if") == "always()" for s in upload), name
+
+
+def test_the_tls_load_job_provisions_openssl_and_uses_only_the_authorized_load_mode(jobs: dict):
+    steps = jobs["tls_load"]["steps"]
+    gate = next(s for s in steps if "openssl" in (s.get("name") or "").lower())
+    assert "exit 1" in gate["run"], "it generates a certificate, so the prerequisite must fail closed"
+    run = next(s for s in steps if "p3_tls_load.py" in (s.get("run") or ""))
+    assert "if" not in run
+    driver = (ROOT / "e2e" / "p3_tls_load.py").read_text(encoding="utf-8")
+    assert '"sustained"' in driver, "the authorized synthetic mode"
+    for forbidden in ('"peak_a"', '"peak_b"'):
+        assert forbidden not in driver, f"{forbidden} is not authorized here"
+    # And it must disclaim criterion 9 rather than imply it.
+    assert "NOT criterion 9" in driver

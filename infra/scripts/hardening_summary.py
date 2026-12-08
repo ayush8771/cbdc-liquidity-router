@@ -37,7 +37,7 @@ JOBS: tuple[str, ...] = ("tls", "faults", "egress", "drills", "restore",
                          # N-4/E-2: the inference-isolation harness, with its positive
                          # AND negative controls. N-8: the retention maintenance path,
                          # which runs only against a disposable database.
-                         "inference_egress", "retention")
+                         "inference_egress", "retention", "tls_load")
 
 PASS = "success"
 
