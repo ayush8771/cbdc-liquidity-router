@@ -100,13 +100,24 @@ report(resolves("localhost"), "control: the resolver works")
 # --- the container itself -----------------------------------------------------------------------------------------------
 uid = os.getuid() if hasattr(os, "getuid") else -1  # -1 only off Linux, where the probe is exercised by tests
 report(uid != 0, "runs as a non-root user", f"uid {uid}")
-try:
-    with open("/app/.write-test", "w"):
-        pass
-    os.remove("/app/.write-test")
-    report(False, "root filesystem is read-only", "a file could be created")
-except OSError:
-    report(True, "root filesystem is read-only")
+# PROBE_WRITE_PATH is the file this tries to create; its PARENT must exist, or the check would
+# pass for the wrong reason. The ingestion container's default is /app; the inference container's
+# work directory is /repo/services/inference, so the harness supplies it there. Found while
+# reusing this probe for T-13: against a missing directory the open() below raises OSError and
+# the check reported a read-only filesystem WITHOUT HAVING TESTED ONE.
+write_path = os.environ.get("PROBE_WRITE_PATH", "/app/.write-test")
+if not os.path.isdir(os.path.dirname(write_path) or "/"):
+    report(False, "root filesystem is read-only",
+           f"the parent of PROBE_WRITE_PATH={write_path} does not exist, so this check could not "
+           "be made: a missing directory is not a read-only filesystem")
+else:
+    try:
+        with open(write_path, "w"):
+            pass
+        os.remove(write_path)
+        report(False, "root filesystem is read-only", f"{write_path} could be created")
+    except OSError:
+        report(True, "root filesystem is read-only", write_path)
 secret = re.compile(r"(PASSWORD|PASSWD|TOKEN|SECRET|CREDENTIAL|DATABASE_URL|PRIVATE_KEY|API_KEY|ACCESS_KEY)", re.I)
 names = sorted(k for k in os.environ if secret.search(k))
 report(not names, "no credential-like environment variable", ", ".join(names))

@@ -154,3 +154,32 @@ def test_a_missing_ipv6_table_means_no_ipv6(tmp_path):
         code, out = run_probe({"PROBE_BLOCKED": f"inference=127.0.0.1:{closed_port()}", "PROBE_GATEWAY": f"127.0.0.1:{closed_port()}",
                                "PROBE_SELF_PORT": str(own), "PROBE_IF_INET6_PATH": str(tmp_path / "does-not-exist")})
     assert lines(out, "PASS", "IPv6 is disabled for this container")
+
+
+# ---- the read-only-filesystem check must not pass for the wrong reason (found reusing this
+# probe for T-13: the inference container has no /app, so the write simply raised OSError and the
+# check reported a read-only filesystem without having tested one) -----------------------------
+
+def base_env(own_port, **extra):
+    env = {"PROBE_BLOCKED": f"inference=127.0.0.1:{closed_port()}",
+           "PROBE_GATEWAY": f"127.0.0.1:{closed_port()}",
+           "PROBE_SELF_PORT": str(own_port)}
+    env.update(extra)
+    return env
+
+
+def test_a_write_path_whose_parent_is_missing_is_a_failure_not_a_pass(tmp_path):
+    with listener() as own:
+        code, out = run_probe(base_env(own, PROBE_WRITE_PATH=str(tmp_path / "absent" / ".w")))
+    assert code == 1
+    assert lines(out, "FAIL", "root filesystem is read-only")
+    assert "is not a read-only filesystem" in out
+
+
+def test_a_writable_directory_is_reported_as_writable(tmp_path):
+    with listener() as own:
+        code, out = run_probe(base_env(own, PROBE_WRITE_PATH=str(tmp_path / ".w")))
+    assert code == 1
+    assert lines(out, "FAIL", "root filesystem is read-only")
+    assert "could be created" in out
+    assert not (tmp_path / ".w").exists(), "the probe must clean up the file it created"
