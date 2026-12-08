@@ -1,10 +1,39 @@
 # Consolidated owner decisions for Option B
 
-**Status: `[PREPARED FOR DECISION. Five decisions, each with a recommendation
-and the exact text to record. NOTHING HERE IS DECIDED, and nothing in it
-approves, activates, exposes or changes anything.]` v1.0, 8 December 2026.**
-Prepared against **`origin/main` = `5e243ac`**, on branch
-`release/option-b-finalization`.
+**Status: `[DECIDED. On 8 December 2026 the project owner recorded decisions on
+all five items below, plus R-1 to R-4, B-4/E-2 and G4-B/C/D. §0 records each one
+with its exact scope and its evidence. Gate 4 is NOT approved, no gated feature
+is activated, nothing is exposed and nothing is deployed.]` v2.0,
+8 December 2026.** Prepared against `origin/main` = `5e243ac`, decided against
+**`cfc699e`**, on branch `release/option-b-finalization-2`.
+
+---
+
+## 0. The decisions as recorded, with their scope and evidence
+
+**Every one was taken by the project owner alone under D-26. No independent
+human review exists for any of them, and D-20 is NOT satisfied.** Where an item
+required work, the evidence is named; where it remains open, it says so.
+
+| # | Decision | Exact scope | Evidence / where recorded | Still open |
+|---|---|---|---|---|
+| **D-F9** | **Gate 1 DECIDED-CLOSED** | `G1-A` **declined**, `G1-B` and `G1-C` **moot**; PPO stays disabled; **future activation preserved through a fresh `G1-A` plus the separate `G1-C`** | `PHASE3_GATE1_APPROVAL.md` v1.1. Verified on the tree: `approved_checkpoints.json` is `{"approved": []}`, no checkpoint mounted, `enabled: false`, analyst `409 POLICY_DISABLED` | **D-19** would still have to be satisfied before any re-opening (**G1-8**) |
+| **D-F7** | **OpenAPI = the owner's NORMATIVE CANDIDATES** | accepted **subject to all mandatory independent sign-offs**, which **have NOT occurred and are not claimed**; contract v0.4 still authoritative where they differ | `PHASE3_OPENAPI_APPROVAL.md` v1.1, `contracts/README.md`, `PHASE2_STATUS.md`. `check_contracts.py` `89 fixtures, 2 OpenAPI documents: OK`; the surface equals the backend's own `API_ROUTES`/`AUTH_ROUTES` | **Phase 2 M0 stays OPEN**: the Dev A/B/C sign-offs are an **independent-review blocker** |
+| **R-1** | **Retention periods adopted** | SecurityEvent **90 d**; Session, AuditLog, ContextClaim **365 d**; User and ReviewerIdentity **active + 365 d**; review, knowledge and research records **pilot + 365 d**. Every family carries a period | `PHASE3_RETENTION_POLICY.md` v2.0 §3, with conflicts **C-1 to C-7** flagged | **C-1** (`User` has no deactivation timestamp — a schema change) and **C-2** ordering stay open; nothing is enforced |
+| **R-2 / R-3 / R-4** | **A separate owner-controlled, least-privileged maintenance implementation** | dry-run by default; disposable projects only; pre-deletion dump; audit record; verification against the plan; **`cbdc_app` never granted deletion**; append-only protections untouched; **no existing data deleted** | `infra/scripts/retention_maintenance.py`; **live evidence 22/22, `RESULT: OK`** (`retention_maintenance_check.py`); the privilege prepared **statement by statement and UNAPPLIED** in `PHASE3_RETENTION_GRANT_PROPOSAL.md` | **R-5 is NEW and UNDECIDED** (the pre-existing `cbdc_retention` grants, §1.1 of the policy). **N-8 stays MANDATORY and UNMET** |
+| **B-4 / E-2** | **The default-deny design approved for PRIVATE VERIFICATION — not automatic closure** | T-13 and AD-10 §3.6 probes 1 to 8 evidenced, with positive **and** a working negative control | `PHASE3_B4_INFERENCE_EGRESS_EVIDENCE.md`; `e2e/p3_inference_egress.py`, **23/23 `RESULT: OK`** | **Stage 4 NOT recorded, so `E-2` is OPEN**: the evidence is not in CI, the overlay is **off by default**, and stage 2's named reviewers do not exist. Recorded as **G4-E** |
+| **G4-B** | **N-3 and N-4 REQUIRED, no waivers** | N-3's failure mode enforced at container start; N-4's stages 1 to 3 evidenced | `PHASE3_GATE4_DECISION_PACK.md` §7 | the HSTS **value** is the deployer's and E-8's to confirm; stage 4 open |
+| **G4-C** | **Research-only wording adopted** | §4.2's permitted and forbidden wording is the limit for the exposed pilot | same | — |
+| **G4-D** | **Neither `/metrics` nor `/ready` on the exposed origin** | enforced in the served configuration, verified live and mutation-checked; `/ready` stays open on the container-loopback listener | same | publishing the metrics surface remains a Gate 4 capability and is **not sought** |
+| **D-F2** | **Option (ii), fail closed** (recorded 8 December, implemented) | the restore refuses to report success while the privilege split is missing | `infra/scripts/db_backup.py`; **live 9/9 `RESULT: OK`** | — |
+| **D-F3** | **Superseded by R-1 to R-4** | — | — | — |
+| **D-F5** | **Unchanged privately; not exposed** | = **G4-D** | — | — |
+
+**None of these approves `G4-A`, opens a gate, activates a gated feature,
+exposes a service or authorizes a deployment.** `G4-A` needs **E-8**, which
+**D-26 §1.1** says solo approval cannot substitute for.
+
+---
 **Prepared under D-26: no independent human review exists, and D-20 is NOT
 satisfied.**
 

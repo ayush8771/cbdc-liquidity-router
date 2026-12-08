@@ -395,6 +395,58 @@ sentences are not. They had not been run before being committed.
 `2c245f1`. This section was written afterwards, so the commit carrying it has
 its own CI run, which this text cannot report.
 
+## 12.2 The corrected hardening run — 5 of 5 GREEN on a runner, and what that is NOT
+
+**Run 47997106240**, `workflow_dispatch` on `release/option-b-finalization-2`
+(the ref carries the fixes; `main` does not yet), input `checks: all`.
+**Conclusion: success. All six jobs green, attempt 1, no rerun.** Every figure
+below is the script's own summary line, read from the run's log — not a job
+status.
+
+| Job | Time | What it actually asserted |
+|---|---|---|
+| **tls** | 2m36s | **`24/24 TLS checks as specified, RESULT: OK`**. `host openssl: 3.0.13` → `image openssl: 3.5.10 (alpine/openssl@sha256:397a2744…f86b0)` → *"certificate generation is delegated to the pinned image"*. **The TLS and HSTS checks have never run in CI before** |
+| **faults** | 20s | **`32/32 live-transport checks as specified, RESULT: OK`** — real TLS handshake failures against expired, wrong-host and untrusted-CA certificates, a real resolver failure, a real RST mid-body, a real `302` and a real CONNECT refusal. Fast because every endpoint is loopback and the check starts them itself |
+| **egress** | 1m15s | **`27/27`** from inside the service container and **`26/26`** fetcher-side, both `RESULT: OK` |
+| **drills** | 3m25s | **`58 passed, 0 failed, 0 skipped`** — R-1 to R-7 and the PostgreSQL-consistent backup and restore on the TLS configuration. 58, not 57, because D-F2 added the privilege-verdict assertion |
+| **restore** | 1m16s | **`9/9 restore-privilege checks as specified, RESULT: OK`**, with the **baseline green** (`verify-db-roles.mjs RESULT: OK`) — the thing that failed before |
+| **verdict** | 18s | **`RESULT: OK`**, all five reported `success` / **PASS**. H-3 working: a skipped selected job would have been a FAILURE here |
+
+**What this is not, stated because the temptation is obvious.**
+
+- **It is not release-security acceptance evidence**, and the workflow says so
+  itself in every run summary (**H-5**). The owner's instruction was explicit on
+  this point and it is honoured.
+- **It does not retrospectively change how 3.7-L's figures were measured.**
+  Those remain developer-machine evidence; what has changed is that the checks
+  are now **reproducible on a runner**, which is what **L-13** asked for.
+- **Criterion 9's figures are still 3.7-S's, measured WITHOUT TLS.** There is
+  still **no capacity or latency evidence under TLS** (**N-5**).
+- **The T-13 inference-egress harness is still not in any workflow**, so **N-4**
+  and **B-4 stage 3's "in CI on the merged commit"** are not satisfied by this
+  run.
+- **A shared runner has unknown contention**, and nothing here is a timing
+  claim.
+
+## 12.3 T-13 with a working negative control
+
+`python e2e/p3_inference_egress.py --up`, this developer machine, 8 December
+2026: **23/23 checks, `RESULT: OK`**, up from 21/21, the two new checks being
+the negative control the first attempt lacked.
+
+**The negative control, which is the point**: the **same probe**, with the
+**same targets**, in a container from the **same inference image** on the
+**ordinary** sentinel network — **exit 1 with 9 FAIL lines**, failing on the
+isolation assertions themselves (an external name resolves; the sentinels are
+reachable) **while its own positive controls still pass**, so the failure cannot
+be read as a broken probe. The earlier approach — mutating the overlay — is
+recorded in §5 as having produced no clean negative, and is superseded by this.
+
+**`PHASE3_B4_INFERENCE_EGRESS_EVIDENCE.md` is the full AD-10 §3.6 record**, and
+its §6 is why **stage 4 is not recorded**: the evidence is not in CI, the
+overlay is **off by default** so the control is not in force, and stage 2's
+named reviewers do not exist. **`E-2` stays OPEN.**
+
 ## 12.1 The first ever `phase3-hardening` dispatch — 4 of 5 checks FAILED
 
 **This is not release-security acceptance evidence, and must never be cited as

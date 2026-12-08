@@ -234,6 +234,55 @@ def remove_sentinels(rig: dict) -> None:
 
 # ---- T-13 itself -------------------------------------------------------------------------------
 
+def negative_control(state: dict, rig: dict) -> None:
+    """The control that was MISSING: prove the probe FAILS when the isolation is absent.
+
+    The first version of this harness tried to mutate the overlay instead — removing
+    `internal: true`, and separately putting the engine back on the default network — and
+    **neither produced a clean negative**: each made `docker compose up` fail to start the
+    stack, so no run ever reached a check, and "a weakened overlay makes this harness fail"
+    could not be claimed.
+
+    This does it properly and repeatably. The SAME probe, with the SAME targets, runs inside a
+    container built from the SAME inference image on the ORDINARY sentinel network — which has
+    a gateway and a route out. It must FAIL, and it must fail on the isolation assertions
+    specifically, not on a missing variable or a broken positive control.
+    """
+    image = p3.image_tag("inference", state["suffix"])
+    done = subprocess.run(
+        ["docker", "run", "--rm", "-i", "--network", rig["network"],
+         "-e", f"PROBE_BLOCKED={rig['blocked']}", "-e", f"PROBE_GATEWAY={rig['gateway']}",
+         "-e", f"PROBE_SELF_PORT={SENTINEL_PORT}",
+         "-e", f"PROBE_WRITE_PATH={ENGINE_WRITE_PATH}",
+         # A listener on its OWN port first, so the probe's own-port positive control PASSES
+         # here too. Without it the negative control failed partly because the probe could not
+         # reach itself, which a reader could fairly read as "the probe was broken" rather than
+         # "the isolation was absent". `exec` so the probe inherits stdin.
+         "--entrypoint", "sh", image, "-c",
+         f"python -m http.server {SENTINEL_PORT} --bind 127.0.0.1 >/dev/null 2>&1 & "
+         "sleep 2; exec python -"],
+        stdin=PROBE.open("rb"), capture_output=True, text=True, timeout=600)
+    output = (done.stdout or "") + (done.stderr or "")
+    failures = [line for line in output.splitlines() if line.startswith("FAIL")]
+    record("NEGATIVE CONTROL: the same probe, with the same targets, FAILS in a container on an "
+           "ordinary network — so a pass inside the engine is a property of the isolation and "
+           "not of the probe",
+           done.returncode != 0 and bool(failures),
+           f"exit {done.returncode}, {len(failures)} FAIL line(s)")
+    # And it must fail for the right reasons. An external name resolving is the single most
+    # direct refutation of "no route out"; the sentinels being reachable refutes probe 4.
+    text = chr(10).join(failures)
+    passes = [line for line in output.splitlines() if line.startswith("PASS")]
+    record("and it fails on the isolation assertions themselves — an external name resolves and "
+           "the sentinels are reachable — while its OWN positive controls still pass, so the "
+           "failure cannot be read as a broken probe",
+           "an external name does not resolve" in text
+           and any(f"no connection to {n}" in text for n in SENTINELS)
+           and any("control: the probe can connect to its own service" in p for p in passes)
+           and any("control: the resolver works" in p for p in passes),
+           "; ".join(failures)[:200])
+
+
 def run_checks(state: dict) -> None:
     engine_network = check_settings(state)
 
@@ -253,6 +302,7 @@ def run_checks(state: dict) -> None:
 
     rig = create_sentinels(state, engine_network)
     try:
+        negative_control(state, rig)
         probe = exec_in(state, "inference", ["python", "-"], env={
             "PROBE_BLOCKED": rig["blocked"],
             "PROBE_GATEWAY": rig["gateway"],

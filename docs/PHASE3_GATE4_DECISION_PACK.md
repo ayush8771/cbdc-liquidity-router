@@ -148,6 +148,51 @@ the owner, must sign.
 
 ---
 
+### 4.1 Every remaining prerequisite, classified — 8 December 2026
+
+The owner asked for the remainder to be assessed with the three kinds
+**distinguished**, because they need different things: an **implementation gap**
+is work this project can do; an **external-review requirement** cannot be
+closed by any amount of implementation; an **accepted limitation** is carried
+into the release with its disclosure.
+
+| # | Prerequisite | Kind | State and what would close it |
+|---|---|---|---|
+| **N-1** | **E-8**, an external security review | **EXTERNAL REVIEW** | **Blocks `G4-A` outright.** D-26 §1.1 forecloses substituting the owner's approval. One competent second person |
+| **N-2** | **D-20** on every grant | **EXTERNAL REVIEW** | Upgrades the standing of everything on record; blocks nothing technical |
+| **N-3** | HSTS for a named origin | **IMPLEMENTATION GAP — now CLOSED as a mechanism** | The wrong combination **cannot start the container**. What remains is a **value judgement** for the deployer and E-8: the chosen `max-age`, and whether `preload` is wanted (deliberately not required) |
+| **N-4** | B-4 / T-13 | **IMPLEMENTATION GAP, partly closed** | Probes 1 to 8 pass with a working negative control (**23/23**). Three things remain, all this project's own work: the evidence must run **in CI on the merged commit**; the overlay is **off by default**, so the control is not in force; and AD-10 §3.6 stage 2's named reviewers do not exist (**that part is an EXTERNAL REVIEW requirement**). Recorded as **G4-E**, undecided |
+| **N-5** | No capacity or latency evidence **under TLS** | **IMPLEMENTATION GAP** | Criterion 9's figures are 3.7-S's, measured without TLS. Re-running the load modes on the TLS configuration would close it; it is not authorized and is not sought here |
+| **N-6** | `E-9` rate limits in Gate 4's sense | **ACCEPTED LIMITATION, pending E-8's view** | The TLS hop collapses AD10-D7's per-IP zones into one bucket, which was already weak behind Docker's published ports. The backend's per-user limit is the real control. **An E-8 reviewer should decide whether that suffices** |
+| **N-7** | `/ready` unauthenticated, `/metrics` behind a token | **CLOSED as a decision (G4-D)** | Neither is served on the exposed origin, enforced and mutation-checked. `/ready` stays open on the loopback listener deliberately |
+| **N-8** | Retention unenforced | **IMPLEMENTATION GAP, partly closed; MANDATORY and UNMET** | **R-1 is decided** and the schedule is complete; the maintenance path is implemented and evidenced **on disposable databases only**. Before exposure: **R-3** (if a non-superuser path is wanted), **R-5** (the pre-existing `cbdc_retention` grants), **C-1** (a `User` deactivation timestamp — a schema change), and enforcement running on something that is not disposable |
+| **N-9** | `E-12`, `E-13`, `E-5`, `E-14` — designs described as controls | **ACCEPTED LIMITATION** | AD-11's separate schema, `cbdc_obs_writer`, the definer functions and append-only **triggers** are proposals; AD-6 is **not enforced on either half**. Each needs its own authorization; none is sought |
+| **N-10** | AD11-D5 closed for `ObservationEvent` only | **ACCEPTED LIMITATION** | Elsewhere synthetic and observed are separated **by query and a CHECK constraint, not by privilege**, and **real observed data must not be admitted** on those paths |
+| **N-11** | `L-13` — the hardening checks were developer-machine evidence | **IMPLEMENTATION GAP, substantially closed** | `phase3-hardening.yml` now runs on a runner: see §4.2. **It does not retrospectively change how §3 was measured**, and the T-13 harness is still **not** dispatched by any workflow |
+| **N-12** | `BL-5` — three alert windows no test can cover | **ACCEPTED LIMITATION** | Q-1's 15 min, F-1's 24 h, L-1/L-2's 5 min. They rest on `metricsAlerts.test.ts` |
+| **N-13** | `P-12` — no drain headroom at the 100/s burst | **ACCEPTED LIMITATION** | Harmless inside §6.2's 10 s burst; an exposed system has no such guarantee |
+| **N-14** | No deployment has ever been performed | **BLOCKED BY N-1** | §3 is evidence about a private stack |
+| **N-15** | The research findings do not support a product claim | **ACCEPTED LIMITATION, and now bounded by a decision** | **G4-C adopts research-only wording**, and **D-F9 removes the `ppo_projected` surface entirely** |
+
+**Count:** **2 external-review requirements** (N-1, N-2, plus N-4's stage-2
+review), **5 implementation gaps** of which 3 are now wholly or substantially
+closed (N-3, N-4, N-8, and N-5 and N-11 remaining), **6 accepted limitations**,
+and **2 closed by decision** (N-7, and N-15 bounded).
+
+**The shape of the remainder has not changed: `G4-A` is blocked on one external
+review, and no implementation moves it.**
+
+### 4.2 `phase3-hardening` on a runner — the record
+
+The workflow's **first ever** dispatch (run **47993494354**, on `main`) failed
+**4 of 5** checks: the runner ships OpenSSL 3.0.13 so `tls` refused as designed
+and `faults` crashed unguarded, `drills` failed on an uninstalled declared
+dependency, and `restore` failed at its own baseline for a missing third role
+URL. All four are fixed, and the corrected run is recorded in
+`PHASE3_OPTION_B_FINALIZATION_ROUND2.md` §12.2. **A green hardening run is not
+release-security acceptance evidence and must not be cited as such** (its own
+**H-5** says so in every run summary).
+
 ## 5. Waivers
 
 **None are sought, and none should be granted.** Two candidates were considered
