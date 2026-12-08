@@ -395,6 +395,51 @@ sentences are not. They had not been run before being committed.
 `2c245f1`. This section was written afterwards, so the commit carrying it has
 its own CI run, which this text cannot report.
 
+## 12.1 The first ever `phase3-hardening` dispatch — 4 of 5 checks FAILED
+
+**This is not release-security acceptance evidence, and must never be cited as
+such.** It is the first execution of the **corrected** workflow PR #49
+delivered (**H-1 to H-6**), run to find out whether those checks can run on a
+runner at all. They largely cannot yet.
+
+**PR #49's corrections are confirmed on `main`.** Merge commit **`cfc699e`**;
+`.github/workflows/phase3-hardening.yml` is present and **`continue-on-error`
+appears only inside comments**, so **H-1 holds** — no job or step masks a
+failure. Its 32 tests (`infra/scripts/tests/test_phase3_hardening.py`) pass.
+**It had never been executed: zero runs existed before this one.**
+
+**Run 47993494354**, `workflow_dispatch` on **`main` = `cfc699e`**, input
+`checks: all`. **Conclusion: failure.**
+
+| Job | Result | The actual cause |
+|---|---|---|
+| **egress** | **success** | the only check that ran green: `egress-check` and `egress-check-service` on a runner |
+| **tls** | **failure** | **the OpenSSL prerequisite failed closed, exactly as H-2 intends**: `openssl version: 3.0.13`, and `gen_tls_cert.sh` needs **≥ 3.5** (3.7-L **L-12**). The job refuses rather than reporting `success` with nothing asserted. **This is the correction working, not a new defect** |
+| **faults** | **failure** | the same missing OpenSSL, but **unguarded**: `live_fault_check.py` crashed in `make_certs` with `CalledProcessError` on `gen_tls_cert.sh`. **A workflow defect**: this job needs H-2's prerequisite step too, or it fails with a traceback instead of a reason |
+| **drills** | **failure** | `ModuleNotFoundError: No module named 'rfc8785'` at import, from `infra/scripts/check_event_contracts.py`. **A workflow defect**: the job does not install the harness's Python requirements |
+| **restore** | **failure** | it reached a real measurement and stopped at its own **baseline**: `34` table grants applied, then `verify-db-roles.mjs` → **`RESULT: FAIL (14 mismatched or not run)`**, first problem *"FAIL R-Q7 rev observed view expected allowed got not run (no `CBDC_REVIEW_READER_DATABASE_URL`)"*. **`restore_privileges_check.py` is stale against the current role set**: it supplies only `CBDC_APP_DATABASE_URL` and `CBDC_OBS_READER_DATABASE_URL`, and the 3.6-L review-reader role added a third. Its recorded **8/8** predates that role |
+| **verdict** | **failure** | **correct, and the point of H-3**: the run fails unless every selected check passed. The old blanket `continue-on-error` would have reported this same run as **`success`** |
+
+**What this does and does not tell us.**
+
+- It **confirms H-1, H-2 and H-3 behave as designed** on a real runner: nothing
+  is masked, an unmet prerequisite refuses, and a run with four failing jobs is
+  reported as a failure.
+- It **produces no security evidence whatsoever.** 3.7-L's TLS, live-fault,
+  drill and restore figures remain **developer-machine evidence** and **L-13
+  stands**; the one green job, `egress`, is not a substitute for the rest.
+- **The restore result is a finding about the check, not about the database.**
+  `verify-db-roles.mjs` is green in the stacks that supply all three role URLs
+  (3.6-L's 43/43 and 3.7-S's live assertions); what failed is this harness's
+  environment. **No privilege is known to be wrong, and none was changed.**
+
+**Three bounded fixes are implied and NOT authorized here**: giving `faults`
+the same fail-closed OpenSSL prerequisite as `tls`; installing the harness
+requirements in `drills`; and passing `CBDC_REVIEW_READER_DATABASE_URL` in
+`restore_privileges_check.py`. Whether the runners should carry **OpenSSL ≥
+3.5** at all — by installing it in the job or by pinning a different image — is
+an owner decision, because it changes what the TLS evidence is measured on.
+
 ## 13. What this round does not claim
 
 - **No gate passed.** Gates 1, 2 and 4 are unchanged by it — Gate 1 and Gate 4
