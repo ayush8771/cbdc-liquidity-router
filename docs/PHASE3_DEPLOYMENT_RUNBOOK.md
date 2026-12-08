@@ -6,7 +6,10 @@ deployment, any exposure beyond host loopback, or the activation of any gated or
 default-off feature. Every "how to enable" entry below records the authorization
 that would be required and states that it has not been granted.]` v1.0,
 8 December 2026.**
-Prepared under **D-F8**, against **`origin/main` = `5e243ac`**.
+Prepared under **D-F8**, against **`origin/main` = `5e243ac`**; §5 updated
+8 December 2026 against **`cfc699e`** for the round-2 work recorded in
+`PHASE3_OPTION_B_FINALIZATION_ROUND2.md`. **Nothing in that round authorizes a
+deployment or any exposure.**
 **Prepared under D-26: no independent human review exists, and D-20 is NOT
 satisfied.**
 
@@ -182,10 +185,12 @@ two are different acts and must be recorded differently.
 |---|---|---|
 | 1 | A release commit on `main` with **its own green CI** | **`tests` and `phase2-integration` are now dispatchable (D-F1)**; dispatch both on the release commit and record the run ids |
 | 2 | `verify-db-roles.mjs` green on the target database | procedure in §2.4 |
-| 3 | R-5 rehearsed as **three** steps, step 3 green | §3 |
+| 3 | R-5 rehearsed as **three** steps, step 3 green | §3. **Since 8 December 2026 (D-F2) the restore itself FAILS CLOSED**: `infra/scripts/db_backup.py restore` refuses to report success while `cbdc_app` exists and holds no table privilege, and prints steps 2 and 3. It still does not *perform* step 2 — re-applying `db-roles.sql` is the operator's act |
 | 4 | Flag register reviewed; every gated flag **off** | §4 |
-| 5 | **N-3** — a real HSTS max-age for the exposed origin | **OPEN.** Gate 4 prerequisite, **not** a waiver |
-| 6 | **N-4** — B-4 / **T-13** positively tested, AD-10 §3.6 stages 1 to 4 | **OPEN** (`E-2`) |
+| 5 | **N-3** — a real HSTS max-age for the exposed origin | **ENFORCED, 8 December 2026.** Set `WEB_HSTS_ORIGIN` to the exposed origin, `WEB_HSTS_MAX_AGE=31536000` and `WEB_HSTS_EXTRA="; includeSubDomains"`. The shipped guard `services/web/15-cbdc-hsts-policy.sh` **refuses to start the web container** on any weaker combination, so this item cannot be skipped silently. The *value* is still the deployer's and the external reviewer's to confirm; `preload` is deliberately not required |
+| 6 | **N-4** — B-4 / **T-13** positively tested, AD-10 §3.6 stages 1 to 4 | **Stages 1 to 3 SATISFIED, 8 December 2026** (`e2e/p3_inference_egress.py`, 21/21, `RESULT: OK`, with the default-deny overlay `infra/compose.engine-isolation.yaml`). **Stage 4 — the owner recording B-4 closed and retiring D-25 — is OPEN, so `E-2` stays OPEN.** For a deployment the overlay must be named explicitly as a further `-f`: it is **off by default** |
+| 6a | **Retention** — Gate 4 prerequisite **N-8** | **POSITION RECORDED**, `PHASE3_RETENTION_POLICY.md`. **R-1 (periods), R-2 (deletion authority) and R-3 (any privilege) are UNDECIDED** and must be decided before an exposed pilot runs. No permission exists or is sought |
+| 6b | `/metrics` and `/ready` **not served on the exposed origin** | **ENFORCED, 8 December 2026** (**D-F5**): both exact paths answer 404 at the origin, verified live and mutation-checked. The surface stays a backend-container-loopback listener behind `OBSERVABILITY_TOKEN`. **G4-D**'s restrictive answer is implemented |
 | 7 | Release notes carrying the accepted limitations, the OpenAPI DRAFT status and the **D-20 unsatisfied** disclosure | **OPEN** — drafting only |
 | 8 | **E-8** external security review | **BLOCKED** — needs a person who is not the owner |
 | 9 | **G4-A** recorded | **BLOCKED** on 8 |

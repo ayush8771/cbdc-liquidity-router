@@ -29,6 +29,23 @@ person. The pilot is technically complete and governance-blocked.
 > licensing decision as RESOLVED** (**L-G1′**). The post-merge CI record in the
 > release gate is also final.
 
+> **Dated addendum, 8 December 2026 — NO VERDICT CHANGES.** The consolidated
+> round-2 finalization work (`PHASE3_OPTION_B_FINALIZATION_ROUND2.md`, branch
+> `release/option-b-finalization-2` from `cfc699e`) closed implementation gaps
+> that several criteria *mention* without changing what any criterion requires:
+> **D-F2**'s fail-closed restore (criterion 5's recovery half), **N-3**'s HSTS
+> start-up guard, **T-13** and the engine-isolation overlay (criterion 5's
+> isolation half, **stages 1 to 3 only**), **D-F5**'s origin refusal of
+> `/metrics` and `/ready`, the retention position (**N-8**), and the OpenAPI
+> reconciliation (criterion 8's neighbourhood, Phase 2 **M0**).
+>
+> **Criterion 5 stays NOT MET** — its exposed half needs **Gate 4** and
+> **E-8**, which **D-26 §1.1** says solo approval cannot substitute for — and
+> **criterion 10 stays PARTIAL**, two of four gates decided, until **Gate 1** is
+> recorded (**D-F9**, free, recommended: DECIDED-CLOSED). **The tally is
+> unchanged: 10 MET, 1 PARTIAL, 1 NOT MET.** No criterion was raised on the
+> strength of self-certified developer-machine evidence, and none may be.
+
 | # | Criterion | Verdict |
 |---|---|---|
 | 1 | Approved live sources integrated, with limitations and provenance | **MET**, for **two** sources |
