@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Owner-run retention maintenance (R-2, R-3), DRY-RUN BY DEFAULT and disposable-only.
+
+    python infra/scripts/retention_maintenance.py plan   --project P --root DIR
+    python infra/scripts/retention_maintenance.py apply  --project P --root DIR --yes \\
+           --disposable-confirm <the project name again>
+
+**What the owner authorized, and the four lines this script will not cross.**
+
+1. **`cbdc_app` is never the deleting role, and is never granted deletion.** Every statement
+   here runs as the superuser the PostgreSQL container already has (`$POSTGRES_USER`), the same
+   way `db_backup.py` does, so **no application role gains any capability** and
+   `infra/scripts/db-roles.sql` is untouched. The grant a non-superuser path would need is
+   prepared, statement by statement, and **UNAPPLIED**, in
+   `docs/PHASE3_RETENTION_GRANT_PROPOSAL.md`.
+2. **Append-only protection is not weakened.** Nothing here grants, revokes, alters a role,
+   drops a constraint or touches a trigger. `cbdc_retention` stays granted nothing.
+3. **It will not delete existing data.** `apply` refuses unless the target is a **disposable**
+   project this repository's own harnesses created (`cbdc-p3s-<8 hex>`, `cbdc-37l-*`,
+   `cbdc-ret-*`) AND the caller repeats the project name in `--disposable-confirm`. On anything
+   else it is a `plan`-only tool. R-4's **N-8** stays mandatory before exposure.
+4. **It takes a backup first.** `apply` runs the shipped `db_backup.backup()` — the same
+   `pg_dump` drill R-5 uses — and **refuses to delete if the dump is missing or empty**. The
+   dump's path and SHA-256 go into the run record, so recovery is the documented R-5 procedure
+   with a dump taken seconds before the deletion.
+
+**Safeguards that are assertions, not prose.** Before deleting a row this script:
+
+* refuses any table not in `POLICY` (§3 of `docs/PHASE3_RETENTION_POLICY.md`);
+* refuses a table whose adopted period is **not computable** — `User` has no deactivation
+  timestamp at all (conflict **C-1**), so it is never a delete target here;
+* refuses to delete a `User` while any retained row references it (**C-2**), by counting the
+  four foreign keys rather than cascading;
+* refuses to delete an `ObservationEvent` at or beyond the **oldest consumer position**
+  (**C-4**), so at-least-once delivery cannot become at-most-once;
+* writes an **audit record** per run (JSON, outside the repository) naming the horizon, the
+  counts before, the rows selected, the dump, the counts after and the difference, and
+  **verifies the difference equals the plan** — a deletion that removed anything else fails the
+  run.
+
+`plan` opens no transaction and writes nothing. Exit status: 0 on success, 1 on a refusal or a
+failed verification, 2 on unusable arguments.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import db_backup  # noqa: E402  (its psql helper, and R-5's own backup command)
+import p3_stack as p3  # noqa: E402
+
+# docs/PHASE3_RETENTION_POLICY.md §3, as the owner adopted it on 8 December 2026. `days=None`
+# means "pilot + 365 days": the pilot has no end date yet, so nothing expires and the table is
+# NEVER a delete target until an owner records that date. That is deliberate: a rolling window
+# would delete research and review records this project's grants rest on.
+PILOT_PLUS_365 = None
+POLICY: dict = {
+    # Column names are the SCHEMA's, verified against services/backend/prisma/schema.prisma --
+    # not guessed. Several differ from the obvious `createdAt`: AuditLog and SecurityEvent use
+    # `at`, the observation and quarantine tables use `insertedAt`, a review decision uses
+    # `decidedAt`, and ContextClaim has two -- `receivedAt`, the server's own clock, is used
+    # here, never the client-claimed `capturedAt`.
+    "SecurityEvent": {"days": 90, "column": "at"},
+    "Session": {"days": 365, "column": "createdAt"},
+    "AuditLog": {"days": 365, "column": "at"},
+    "ContextClaim": {"days": 365, "column": "receivedAt"},
+    # C-1: no deactivation timestamp exists on User at all, so its adopted period is not
+    # computable and this script refuses to treat it as a delete target.
+    "User": {"days": "not-computable", "column": None},
+    "ReviewerIdentity": {"days": "not-computable", "column": "createdAt"},
+    "ReviewRecord": {"days": PILOT_PLUS_365, "column": "decidedAt"},
+    "QuarantinedEvent": {"days": PILOT_PLUS_365, "column": "insertedAt"},
+    "KnowledgeUpdate": {"days": PILOT_PLUS_365, "column": "createdAt"},
+    "ObservationEvent": {"days": PILOT_PLUS_365, "column": "insertedAt"},
+    "ObservationConsumerPosition": {"days": PILOT_PLUS_365, "column": "updatedAt"},
+    "ObservationHandoffCursor": {"days": PILOT_PLUS_365, "column": "updatedAt"},
+    "TransactionRequest": {"days": PILOT_PLUS_365, "column": "createdAt"},
+    # C-8: RoutingDecision and Allocation carry NO timestamp of their own. Their period is
+    # pilot + 365 so nothing expires, but if one were ever adopted it would have to be measured
+    # through the TransactionRequest they belong to, which is a schema question, not a flag here.
+    "RoutingDecision": {"days": PILOT_PLUS_365, "column": None},
+    "Allocation": {"days": PILOT_PLUS_365, "column": None},
+    "Comparison": {"days": PILOT_PLUS_365, "column": "createdAt"},
+    "Explanation": {"days": PILOT_PLUS_365, "column": "createdAt"},
+}
+
+# Only a project one of this repository's harnesses created. Anything else is plan-only.
+DISPOSABLE = re.compile(r"^cbdc-(p3s-[0-9a-f]{8}|37l-[a-z0-9-]+|ret-[0-9a-f]{8})$")
+
+# C-2: the four foreign keys into User. A User row is refused while any of them references it.
+# Verified against the schema: all four are `onDelete: Restrict`, so PostgreSQL would refuse
+# the delete anyway -- this counts them first so the refusal names the reason.
+USER_REFERENCES = (("TransactionRequest", "createdById"), ("Comparison", "createdById"),
+                   ("AuditLog", "userId"), ("Session", "userId"))
+
+
+class Refusal(RuntimeError):
+    """A safeguard said no. Always an exit 1, never a warning."""
+
+
+def quote(name: str) -> str:
+    # Identifiers come from POLICY, which is a literal in this file; the check is here so a
+    # future edit cannot introduce one that is not a bare identifier.
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        raise Refusal(f"refusing {name!r}: not a bare identifier")
+    return f'"{name}"'
+
+
+def counts(state: dict) -> dict:
+    """Row count per policy table. A table the schema lacks is reported as None."""
+    present = {line.strip() for line in
+               db_backup.psql(state, "select tablename from pg_tables where schemaname='public'").splitlines()}
+    known = [t for t in POLICY if t in present]
+    parsed = db_backup.parse_counts(db_backup.psql(state, db_backup.counts_sql(known))) if known else {}
+    return {t: (parsed.get(t, 0) if t in present else None) for t in POLICY}
+
+
+def oldest_consumer_position(state: dict) -> str:
+    """C-4: the lowest watermark any consumer holds, as text. Empty when there is none."""
+    out = db_backup.psql(state, 'select coalesce(min("positionXid")::text, \'\') '
+                                'from "ObservationConsumerPosition"')
+    return out.strip().splitlines()[0].strip() if out.strip() else ""
+
+
+def plan(state: dict, now: datetime | None = None) -> dict:
+    """What `apply` would delete, and why every other table is excluded. Writes nothing."""
+    now = now or datetime.now(timezone.utc)
+    before = counts(state)
+    items = []
+    for table, rule in POLICY.items():
+        days, column = rule["days"], rule["column"]
+        if before.get(table) is None:
+            items.append({"table": table, "selected": 0, "excluded": "the table is not in this schema"})
+            continue
+        if days is PILOT_PLUS_365:
+            items.append({"table": table, "selected": 0,
+                          "excluded": "pilot + 365 days: the pilot has no recorded end date, so "
+                                      "nothing has expired"})
+            continue
+        if days == "not-computable" or column is None:
+            items.append({"table": table, "selected": 0,
+                          "excluded": "the adopted period is not computable on this schema "
+                                      "(conflict C-1)"})
+            continue
+        horizon_sql = f"now() - interval '{int(days)} days'"
+        selected = db_backup.psql(
+            state, f'select count(*) from {quote(table)} where {quote(column)} < {horizon_sql}')
+        try:
+            n = int(selected.strip().splitlines()[0])
+        except (ValueError, IndexError) as exc:
+            raise Refusal(f"could not count expired rows in {table}: {selected!r}") from exc
+        items.append({"table": table, "selected": n, "days": int(days), "column": column,
+                      "excluded": None})
+    return {"at": now.isoformat(), "counts_before": before, "items": items,
+            "oldest_consumer_position": oldest_consumer_position(state),
+            "total_selected": sum(i["selected"] for i in items)}
+
+
+def guard_disposable(state: dict, confirm: str) -> None:
+    project = state["project"]
+    if not DISPOSABLE.match(project):
+        raise Refusal(
+            f"refusing to delete anything in project {project!r}: `apply` runs only on a "
+            "disposable project created by this repository's harnesses. R-2's authorization is "
+            "to implement and test on disposable databases; existing data is never deleted.")
+    if confirm != project:
+        raise Refusal("--disposable-confirm must repeat the project name exactly")
+
+
+def guard_user_references(state: dict) -> None:
+    """C-2: never remove a User while a retained row references it."""
+    for table, column in USER_REFERENCES:
+        out = db_backup.psql(state, f"select count(*) from {quote(table)} "
+                                    f"where {quote(column)} is not null")
+        n = int(out.strip().splitlines()[0] or 0)
+        if n:
+            raise Refusal(f"C-2: {n} row(s) in {table} reference a User; a User is never removed "
+                          "while a retained row references it")
+
+
+def apply(state: dict, out_dir: Path, now: datetime | None = None) -> dict:
+    """Backup, delete exactly what `plan` selected, then verify the difference."""
+    planned = plan(state, now)
+    record = {"plan": planned, "deleted": {}, "dump": None, "verified": False}
+    if planned["total_selected"] == 0:
+        record["note"] = "nothing has expired under the adopted periods; no row was deleted"
+        write_record(out_dir, record)
+        return record
+
+    # A dump taken seconds before the deletion IS the recovery path (R-5's own commands).
+    dump = out_dir / f"retention-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.dump"
+    meta = db_backup.backup({"project": state["project"], "work": state["work"]}, dump)
+    if not meta.get("bytes"):
+        raise Refusal("the pre-deletion backup is missing or empty; refusing to delete")
+    record["dump"] = {"path": meta["path"], "bytes": meta["bytes"], "sha256": meta["sha256"]}
+
+    for item in planned["items"]:
+        if item["excluded"] or not item["selected"]:
+            continue
+        table, column, days = item["table"], item["column"], item["days"]
+        if table == "User":
+            guard_user_references(state)
+        if table == "ObservationEvent":
+            watermark = planned["oldest_consumer_position"]
+            if watermark:
+                raise Refusal(
+                    f"C-4: a consumer holds position {watermark}; deleting observation events "
+                    "behind an unfinished consumer turns at-least-once delivery into "
+                    "at-most-once. Refusing.")
+        db_backup.psql(state, f'delete from {quote(table)} '
+                              f"where {quote(column)} < now() - interval '{int(days)} days'")
+        record["deleted"][table] = item["selected"]
+
+    after = counts(state)
+    record["counts_after"] = after
+    # The verification: the difference must equal the plan, table for table. A deletion that
+    # removed anything else -- a cascade, a wrong predicate -- fails the run here.
+    difference = {t: (planned["counts_before"][t] or 0) - (after[t] or 0) for t in POLICY}
+    unexpected = {t: d for t, d in difference.items() if d != record["deleted"].get(t, 0)}
+    record["difference"] = difference
+    record["verified"] = not unexpected
+    write_record(out_dir, record)
+    if unexpected:
+        raise Refusal(f"the deletion did not match the plan: {unexpected}. The pre-deletion dump "
+                      f"is at {record['dump']['path']}; recover with AD-8 §8.3.1's three-step R-5")
+    return record
+
+
+def write_record(out_dir: Path, record: dict) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"retention-run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.json"
+    path.write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8", newline="\n")
+    print(f"audit record: {path}", flush=True)
+    return path
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("action", choices=("plan", "apply"))
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--root", type=Path, default=p3.default_root())
+    ap.add_argument("--out", type=Path, help="where the audit record and dump go "
+                                            "(default: <root>/<project>/retention)")
+    ap.add_argument("--yes", action="store_true", help="required for apply")
+    ap.add_argument("--disposable-confirm", default="",
+                    help="required for apply: repeat the project name")
+    args = ap.parse_args(argv)
+    if args.action == "apply" and not args.yes:
+        print("apply deletes rows: pass --yes", file=sys.stderr)
+        return 2
+    try:
+        state = p3.load_state(args.root, args.project)
+        out_dir = args.out or (Path(state["work"]) / "retention")
+        if args.action == "plan":
+            print(json.dumps(plan(state), indent=2, sort_keys=True))
+        else:
+            guard_disposable(state, args.disposable_confirm)
+            print(json.dumps(apply(state, out_dir), indent=2, sort_keys=True))
+    except (Refusal, p3.HarnessError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

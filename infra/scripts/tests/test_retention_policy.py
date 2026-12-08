@@ -35,32 +35,51 @@ def prose() -> str:
 
 
 def test_the_document_grants_nothing_and_deletes_nothing():
-    # SQL-SHAPED statements, not the words: the document has to be able to SAY "must not grant
-    # DELETE to cbdc_app", which a bare word check forbids. These patterns are what a statement
-    # that actually changed something would look like.
-    text = prose().upper().replace("`", "")
-    for pattern in (r"\bGRANT\s+\w+(\s*\([^)]*\))?\s+ON\b", r"\bCREATE\s+ROLE\b",
-                    r"\bALTER\s+ROLE\b", r"\bDELETE\s+FROM\b", r"\bTRUNCATE\s+TABLE\b",
-                    r"\bCREATE\s+TRIGGER\b", r"\bREVOKE\s+\w+\s+ON\b"):
+    """It must introduce no permission. It MAY quote the grants that already exist.
+
+    §1.1 records a measured finding by quoting `db-roles.sql:293` verbatim, so the check is
+    scoped to lines that are not quoting the shipped file.
+    """
+    lines = [line for line in POLICY.read_text(encoding="utf-8").splitlines()
+             if "db-roles.sql" not in line]
+    text = re.sub(r"\s+", " ", " ".join(lines)).upper().replace("`", "")
+    for pattern in (r"GRANT\s+\w+(\s*\([^)]*\))?\s+ON", r"CREATE\s+ROLE",
+                    r"ALTER\s+ROLE", r"DELETE\s+FROM", r"TRUNCATE\s+TABLE",
+                    r"CREATE\s+TRIGGER", r"REVOKE\s+\w+\s+ON"):
         found = re.search(pattern, text)
-        assert found is None, (f"{found.group(0) if found else pattern}: this document "
-                               "introduces no permission and no mechanism")
+        assert found is None, (f"{found.group(0)}: this document introduces no permission "
+                               "and no mechanism")
 
 
-def test_it_keeps_cbdc_retention_granted_nothing_and_refuses_delete_to_cbdc_app():
+def test_it_records_the_measured_grant_state_rather_than_the_blanket_claim():
+    """The correction of 8 December 2026: `cbdc_retention` is NOT granted nothing.
+
+    Measured live: `db-roles.sql:293` grants it SELECT and DELETE on Session and
+    SecurityEvent. The document must say so, because a dozen records say the opposite.
+    """
     text = prose()
-    assert "`cbdc_retention` stays **granted nothing**" in text
+    assert "NOT granted nothing" in text
+    assert 'GRANT SELECT, DELETE ON "Session", "SecurityEvent" TO cbdc_retention' in text
+    # And the property that does hold must be stated as what it is: per-table, measured.
+    assert "No application role holds `DELETE` or `TRUNCATE`" in text
     assert "must not grant `DELETE` to `cbdc_app`" in text
 
 
-def test_the_undecided_parts_are_marked_as_undecided():
+def test_the_adopted_periods_are_recorded_and_the_rest_stays_undecided():
     text = prose()
-    # The periods must stay visibly blank until R-1 is decided: a plausible-looking number in
-    # that column would read as a policy in force.
-    assert text.count("`[R-1]`") >= 10
-    for decision in ("R-1", "R-2", "R-3", "R-4"):
-        assert f"**{decision} —" in text, f"{decision} must be stated as an exact owner decision"
-    assert "aspirational and NOT in effect" in text, \
-        "AD-10 §6's 90 days must not read as enforced"
-    assert "`[R-1]`" in text and "__________" in text, \
-        "R-1 and R-2 must leave a visible blank, not a plausible-looking value"
+    # R-1 is DECIDED: the periods are in the table, and no blank remains.
+    assert "`[R-1]`" not in text, "R-1 is decided; no period may still be a placeholder"
+    assert "**90 days**" in text and "**365 days**" in text
+    assert "pilot + 365" in text.lower() or "pilot + 365 days" in text
+    # R-2 to R-5 and the conflicts stay open.
+    for decision in ("R-2", "R-3", "R-4", "R-5"):
+        assert decision in text, f"{decision} must be stated"
+    assert "UNDECIDED" in text
+    assert "aspirational and NOT in effect" in text, "AD-10 §6's 90 days must not read as enforced"
+
+
+def test_every_flagged_conflict_is_numbered_and_explained():
+    text = prose()
+    for conflict in ("C-1", "C-2", "C-3", "C-4", "C-5", "C-6", "C-7"):
+        assert f"**{conflict}**" in text, f"{conflict} must be flagged"
+    assert "not computable" in text, "C-1: User has no deactivation timestamp"
