@@ -590,6 +590,11 @@ components:
       type: number
       minimum: 0
       maximum: 1
+    CompletionRatio:
+      description: Executed amount divided by requested transaction amount, with the 1e-6 comparison tolerance for float32 rounding in contract v0.4 §2.8.
+      type: number
+      minimum: 0
+      maximum: 1.000001
     Date:
       type: string
       format: date
@@ -1026,7 +1031,7 @@ components:
             executedUsd: {$ref: '#/components/schemas/NonNegMoney'}
             unroutedEnvUsd: {$ref: '#/components/schemas/NonNegMoney'}
             unroutedAmountBasedUsd: {$ref: '#/components/schemas/NonNegMoney'}
-            completionRatio: {$ref: '#/components/schemas/Share'}
+            completionRatio: {$ref: '#/components/schemas/CompletionRatio'}
             completed: {type: boolean}
             bridgesUsed: {type: integer, minimum: 0}
         metrics:
@@ -1125,7 +1130,8 @@ components:
         status: {type: string, enum: [routed, failed]}
         allowed: {type: ['boolean', 'null']}
         completed: {type: ['boolean', 'null']}
-        completionRatio: {type: ['number', 'null']}
+        completionRatio:
+          oneOf: [{type: 'null'}, {$ref: '#/components/schemas/CompletionRatio'}]
         executedUsd: {type: ['number', 'null']}
         rewardAmountBased: {type: ['number', 'null']}
 

@@ -44,6 +44,46 @@ def test_repository_contracts_conform():
     assert check_contracts.Checker(REPO).run() == []
 
 
+@pytest.fixture(scope="module")
+def contract_schemas():
+    checker = check_contracts.Checker(REPO)
+    checker.load()
+    assert checker.problems == []
+    return checker
+
+
+@pytest.mark.parametrize(("api", "path", "nullable"), [
+    ("inference", "Totals/properties/completion_ratio", False),
+    ("app", "Decision/properties/totals/properties/completionRatio", False),
+    ("app", "TransactionSummary/properties/completionRatio", True),
+])
+def test_completion_ratio_float32_tolerance(contract_schemas, api, path, nullable):
+    schema = contract_schemas.specs[api]["components"]["schemas"]
+    for key in path.split("/"):
+        schema = schema[key]
+    validator = contract_schemas.validator(api, schema)
+    for value in (0, 1, 1.000000011175871, 1.0000002, 1.000001):
+        assert validator.is_valid(value), value
+    for value in (-0.0000001, 1.0000011, 1.01, "1.0", True):
+        assert not validator.is_valid(value), value
+    assert validator.is_valid(None) is nullable
+
+
+@pytest.mark.parametrize(("api", "path", "fields"), [
+    ("inference", "Allocation/properties", ("share_requested", "share_before_projection")),
+    ("app", "Decision/properties/allocations/items/properties",
+     ("shareRequested", "shareBeforeProjection")),
+])
+def test_allocation_shares_keep_unit_bound(contract_schemas, api, path, fields):
+    properties = contract_schemas.specs[api]["components"]["schemas"]
+    for key in path.split("/"):
+        properties = properties[key]
+    for field in fields:
+        validator = contract_schemas.validator(api, properties[field])
+        assert validator.is_valid(1), field
+        assert not validator.is_valid(1.000000011175871), field
+
+
 def test_main_exit_status(root, capsys):
     assert check_contracts.main(["--root", str(REPO)]) == 0
     edit(root, "inference/route/200_waterfall_replay.json", lambda d: d["response"]["body"].update(policy="nonsense"))
