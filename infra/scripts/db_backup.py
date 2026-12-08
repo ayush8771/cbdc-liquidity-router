@@ -177,15 +177,12 @@ def restore(state: dict, from_path: Path) -> dict:
     # applied reports `absent` and is allowed through, because there is nothing to lose there;
     # upgrade to a required `--expect-privilege-split` when the pilot has one deployment shape.
     privileges = privilege_state(state)
-    result = {"path": str(from_path), "counts": table_counts(state), "privileges": privileges}
-    if privileges["verdict"] == "lost":
+    # Anything but `present` or `absent` — including a count that could not be read — refuses.
+    if privileges["verdict"] not in ("present", "absent") or privileges["tables"] < 0:
         raise p3.HarnessError(
             f"the restore completed but cbdc_app holds {privileges['tables']} table privileges.\n"
             + R5_REMAINING)
-    if privileges["verdict"] != "present" and privileges["tables"] < 0:
-        raise p3.HarnessError("the privilege state of the restored database could not be read; "
-                              "refusing to report a successful restore.\n" + R5_REMAINING)
-    return result
+    return {"path": str(from_path), "counts": table_counts(state), "privileges": privileges}
 
 
 def main(argv=None) -> int:
