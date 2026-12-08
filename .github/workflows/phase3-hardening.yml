@@ -88,24 +88,42 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
-      # H-2, fail closed. infra/scripts/gen_tls_cert.sh needs OpenSSL >= 3.5 (3.7-L L-12).
-      # The first version guarded the only substantive step on this check's outcome, so an
-      # older runner produced a `success` job with nothing asserted. A missing required
-      # capability now fails.
-      - name: OpenSSL >= 3.5 is required (3.7-L L-12) — fails closed
+      # H-2, fail closed, with the reproducible environment the first dispatch proved was
+      # missing (run 47993494354: the runner ships OpenSSL 3.0.13 and this check refused).
+      #
+      # infra/scripts/gen_tls_cert.sh needs OpenSSL >= 3.5 for `x509 -not_before/-not_after`,
+      # which only its `expired` certificate uses (3.7-L L-12). The host's openssl is used when
+      # it is new enough; otherwise the generator is pointed at a PINNED container image through
+      # CBDC_OPENSSL_IMAGE, and the version INSIDE that image is verified here before any check
+      # runs. If neither route yields >= 3.5 this step EXITS 1: an unexecuted TLS check is never
+      # reported as a pass, and no certificate is produced by a weaker route.
+      #
+      # The image is pinned by digest and is used ONLY to make test material. No service path,
+      # image or runtime depends on it, and the container runs with --network none.
+      - name: OpenSSL >= 3.5, from the host or a pinned image — fails closed
         run: |
           set -euo pipefail
-          v="$(openssl version | awk '{print $2}')"
-          echo "openssl version: $v"
-          major="${v%%.*}"; rest="${v#*.}"; minor="${rest%%.*}"
-          # Strip any non-numeric suffix (3.5.0a -> 0a -> 0 is not needed; minor suffices).
-          minor="${minor%%[!0-9]*}"
-          if [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 5 ]; }; then
-            echo "OK: OpenSSL $v satisfies the >= 3.5 requirement"
-          else
-            echo "::error::OpenSSL $v is older than 3.5, which infra/scripts/gen_tls_cert.sh requires (3.7-L L-12). Failing closed: an unexecuted TLS check must never be reported as a pass."
+          image='alpine/openssl@sha256:397a274428e17bcddd5c4b3a9d8d7ae8c37fe478ccba90456c4e2354153f86b0'
+          at_least_35() {
+            v="$1"; major="${v%%.*}"; rest="${v#*.}"; minor="${rest%%.*}"; minor="${minor%%[!0-9]*}"
+            [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 5 ]; }
+          }
+          host="$(openssl version | awk '{print $2}')"
+          echo "host openssl: $host"
+          if at_least_35 "$host"; then
+            echo "OK: the host's OpenSSL $host satisfies >= 3.5; no container is used"
+            exit 0
+          fi
+          echo "the host's OpenSSL $host is older than 3.5; verifying the pinned image instead"
+          docker pull --quiet "$image"
+          in_image="$(docker run --rm --network none "$image" version | awk '{print $2}')"
+          echo "image openssl: $in_image ($image)"
+          if ! at_least_35 "$in_image"; then
+            echo "::error::neither the host ($host) nor the pinned image ($in_image) provides OpenSSL >= 3.5, which infra/scripts/gen_tls_cert.sh requires (3.7-L L-12). Failing closed: an unexecuted TLS check must never be reported as a pass."
             exit 1
           fi
+          echo "CBDC_OPENSSL_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "OK: certificate generation is delegated to the pinned image"
       - name: p3_tls.py --up
         run: |
           set -o pipefail
@@ -131,6 +149,42 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+      # H-2, fail closed, with the reproducible environment the first dispatch proved was
+      # missing (run 47993494354: the runner ships OpenSSL 3.0.13 and this check refused).
+      #
+      # infra/scripts/gen_tls_cert.sh needs OpenSSL >= 3.5 for `x509 -not_before/-not_after`,
+      # which only its `expired` certificate uses (3.7-L L-12). The host's openssl is used when
+      # it is new enough; otherwise the generator is pointed at a PINNED container image through
+      # CBDC_OPENSSL_IMAGE, and the version INSIDE that image is verified here before any check
+      # runs. If neither route yields >= 3.5 this step EXITS 1: an unexecuted TLS check is never
+      # reported as a pass, and no certificate is produced by a weaker route.
+      #
+      # The image is pinned by digest and is used ONLY to make test material. No service path,
+      # image or runtime depends on it, and the container runs with --network none.
+      - name: OpenSSL >= 3.5, from the host or a pinned image — fails closed
+        run: |
+          set -euo pipefail
+          image='alpine/openssl@sha256:397a274428e17bcddd5c4b3a9d8d7ae8c37fe478ccba90456c4e2354153f86b0'
+          at_least_35() {
+            v="$1"; major="${v%%.*}"; rest="${v#*.}"; minor="${rest%%.*}"; minor="${minor%%[!0-9]*}"
+            [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 5 ]; }
+          }
+          host="$(openssl version | awk '{print $2}')"
+          echo "host openssl: $host"
+          if at_least_35 "$host"; then
+            echo "OK: the host's OpenSSL $host satisfies >= 3.5; no container is used"
+            exit 0
+          fi
+          echo "the host's OpenSSL $host is older than 3.5; verifying the pinned image instead"
+          docker pull --quiet "$image"
+          in_image="$(docker run --rm --network none "$image" version | awk '{print $2}')"
+          echo "image openssl: $in_image ($image)"
+          if ! at_least_35 "$in_image"; then
+            echo "::error::neither the host ($host) nor the pinned image ($in_image) provides OpenSSL >= 3.5, which infra/scripts/gen_tls_cert.sh requires (3.7-L L-12). Failing closed: an unexecuted TLS check must never be reported as a pass."
+            exit 1
+          fi
+          echo "CBDC_OPENSSL_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "OK: certificate generation is delegated to the pinned image"
       - name: live_fault_check.py
         run: |
           set -o pipefail
@@ -185,6 +239,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+      # The harness imports infra/scripts/check_event_contracts.py, which imports rfc8785 —
+      # declared in infra/scripts/requirements.txt and not installed, which is why the first
+      # dispatch failed at import (run 47993494354). `pip check` so a broken set fails here.
+      - name: Install the declared tooling
+        run: |
+          set -euo pipefail
+          python -m pip install -r infra/scripts/requirements.txt
+          python -m pip check
       - name: p3_drills.py --tls
         run: |
           set -o pipefail

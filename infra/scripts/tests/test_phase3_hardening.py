@@ -273,3 +273,83 @@ def test_the_safeguards_are_preserved():
         "weakens no security assertion",
     ):
         assert promise in prose, promise
+
+
+# ---- the fixes for the first dispatch's four failures (run 47993494354) -----------------------
+#
+# What failed, and what each test below holds:
+#   tls      the runner ships OpenSSL 3.0.13, so H-2's prerequisite refused. A pinned image now
+#            provides >= 3.5, and the refusal remains if neither route does.
+#   faults   the same missing OpenSSL, but UNGUARDED: it crashed inside make_certs. It now
+#            carries the same provisioning step.
+#   drills   ModuleNotFoundError: rfc8785, declared in infra/scripts/requirements.txt and never
+#            installed.
+#   restore  its own baseline failed for a missing third role URL; that fix is in
+#            infra/scripts/tests/test_restore_privileges_check.py.
+
+OPENSSL_JOBS = ("tls", "faults")
+
+
+def openssl_step(jobs: dict, job: str) -> dict:
+    steps = jobs[job]["steps"]
+    found = [s for s in steps if "openssl" in (s.get("name") or "").lower()]
+    assert len(found) == 1, f"{job} must carry exactly one OpenSSL provisioning step, got {len(found)}"
+    return found[0]
+
+
+@pytest.mark.parametrize("job", OPENSSL_JOBS)
+def test_every_job_that_generates_certificates_provisions_openssl(jobs: dict, job: str):
+    # `faults` had no prerequisite at all, so it crashed with a traceback instead of a reason.
+    step = openssl_step(jobs, job)
+    assert "exit 1" in step["run"], "the prerequisite must fail, not warn"
+    assert "if" not in step, "the provisioning step itself must never be conditional"
+
+
+@pytest.mark.parametrize("job", OPENSSL_JOBS)
+def test_the_fallback_image_is_pinned_by_digest(jobs: dict, job: str):
+    run = openssl_step(jobs, job)["run"]
+    assert "alpine/openssl@sha256:" in run, (
+        "a floating tag makes security evidence non-reproducible: pin the image by digest"
+    )
+    assert "--network none" in run, "certificate material needs no network"
+
+
+@pytest.mark.parametrize("job", OPENSSL_JOBS)
+def test_the_version_inside_the_image_is_verified_not_assumed(jobs: dict, job: str):
+    run = openssl_step(jobs, job)["run"]
+    # Pulling an image proves nothing about what it contains.
+    assert "docker run" in run and "version" in run
+    assert "in_image" in run, "the image's own openssl version must be read and checked"
+    assert run.count("at_least_35") >= 3, "both routes must go through the same version test"
+
+
+@pytest.mark.parametrize("job", OPENSSL_JOBS)
+def test_the_substantive_step_is_never_conditional(jobs: dict, job: str):
+    scripts = {"tls": "p3_tls.py", "faults": "live_fault_check.py"}
+    step = next(s for s in jobs[job]["steps"] if scripts[job] in (s.get("run") or ""))
+    assert "if" not in step, (
+        "a check skipped because a prerequisite failed reports success and asserts nothing"
+    )
+
+
+def test_the_drills_job_installs_its_declared_dependencies(jobs: dict):
+    steps = jobs["drills"]["steps"]
+    install = next((s for s in steps if "pip install" in (s.get("run") or "")), None)
+    assert install is not None, "the drills harness imports rfc8785; it must be installed"
+    assert "infra/scripts/requirements.txt" in install["run"], "install the DECLARED set"
+    assert "pip check" in install["run"], "a broken dependency set must fail here, not later"
+    # And the install must come before the check that needs it.
+    names = [s.get("name") or s.get("uses") or "" for s in steps]
+    assert names.index(install.get("name")) < next(
+        i for i, s in enumerate(steps) if "p3_drills.py" in (s.get("run") or "")
+    )
+
+
+def test_the_generator_delegates_to_the_image_only_when_it_is_asked_to():
+    text = (ROOT / "infra" / "scripts" / "gen_tls_cert.sh").read_text(encoding="utf-8")
+    assert "CBDC_OPENSSL_IMAGE" in text
+    # Unset means the host's openssl, exactly as before: no silent container use.
+    assert 'if [ -n "${CBDC_OPENSSL_IMAGE:-}" ]; then' in text
+    assert "--network none" in text, "the generator's container needs no network either"
+    # It must not fall back to a weaker route when the delegation fails.
+    assert "return 2" in text
