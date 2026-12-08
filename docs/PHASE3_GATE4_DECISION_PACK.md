@@ -1,11 +1,14 @@
 # Gate 4 Decision Pack — exposure beyond the private development environment
 
-**Status: `[PREPARED FOR DECISION. GATE 4 IS NOT OPEN, NOT APPROVED AND NOT
-CONDITIONALLY APPROVED. Nothing here exposes, deploys, activates or authorizes
-anything. The decisions G4-A to G4-D are UNDECIDED and CANNOT be decided
-today.]` v1.0, 8 December 2026.**
-Branch `release/option-b-finalization`; prepared against **`origin/main` =
-`5e243ac`**. **Prepared under D-26: no independent human review of this document
+**Status: `[GATE 4 IS NOT OPEN, NOT APPROVED AND NOT CONDITIONALLY APPROVED.
+Nothing here exposes, deploys, activates or authorizes anything. G4-B, G4-C and
+G4-D were DECIDED by the owner on 8 December 2026 (see §7) and none of those
+three decisions approves exposure: they REQUIRE the N-3 and N-4 prerequisites
+without waivers, adopt research-only wording, and keep /metrics and /ready off
+the exposed origin. G4-A — the gate itself — and G4-E — recording B-4 closed —
+remain UNDECIDED, and G4-A CANNOT be decided today.]` v1.1, 8 December 2026.**
+Branch `release/option-b-finalization-2`; prepared against `origin/main` =
+`5e243ac` and updated against **`cfc699e`**. **Prepared under D-26: no independent human review of this document
 exists, and D-20 is NOT satisfied.**
 
 **This pack cannot be approved by the project owner.** Decision **D-26 §1.1**
@@ -153,7 +156,7 @@ and are recommended against:
 | Candidate | Why not |
 |---|---|
 | Waiving **E-8** on the ground that the pilot is small and access-controlled | **D-26 §1.1 forecloses it.** An exposure decision taken without an external review is exactly the decision the project's own governance says the owner may not take alone |
-| Waiving **N-3**, the short HSTS max-age, as "private-stack heritage" | It is a one-line configuration change with a real security purpose. **Fix it, do not waive it** |
+| Waiving **N-3**, the short HSTS max-age, as "private-stack heritage" | It is a one-line configuration change with a real security purpose. **Fix it, do not waive it.** **G4-B decided exactly that on 8 December 2026: N-3 and N-4 are required, without waivers** |
 
 ---
 
@@ -170,12 +173,16 @@ under **D-26**.
 | # | Decision | State |
 |---|---|---|
 | **G4-A** | **Gate 4 PASSES** for the §2 exposure surface, on §3's evidence and subject to §4 | ☐ **not decided — BLOCKED on E-8** |
-| **G4-B** | The §4 prerequisites **N-3** (a real HSTS max-age) and **N-4** (B-4 / T-13 positively tested) must be closed **before** exposure, not waived | ☐ **not decided** |
-| **G4-C** | The §4.2 wording restrictions are adopted as the limit for the exposed pilot, and the pilot presents itself as **research**, never as production | ☐ **not decided** |
-| **G4-D** | Whether `/metrics` may be published at all on the exposed origin, and whether `/ready` stays unauthenticated there | ☐ **not decided — but the restrictive answer is now IMPLEMENTED, so the decision can only loosen it.** 8 December 2026 (**D-F5**): `services/web/nginx.conf.template` **refuses both exact paths at the origin** with a `404`, verified live in the pinned nginx image (`infra/testing/nginx_sse/run_checks.py` check 8: answered by nginx, not proxied, no backend request id, server-level security headers intact) and mutation-checked. The TLS front proxies to that same server, so the TLS listener is covered. The surface remains a second listener on the backend container's loopback, behind `OBSERVABILITY_TOKEN`, with `/ready` deliberately open **there** so a token can never block a restart. **Recommended decision: neither is served on the exposed origin** |
+| **G4-B** | The §4 prerequisites **N-3** (a real HSTS max-age) and **N-4** (B-4 / T-13 positively tested) must be closed **before** exposure, not waived | ☒ **DECIDED, 8 December 2026: REQUIRED, NO WAIVERS.** The owner's words: *"Require N-3/N-4 without waivers."* **N-3**'s failure mode is now enforced at container start (`services/web/15-cbdc-hsts-policy.sh`); the **value** is still the deployer's and an E-8 reviewer's to confirm. **N-4**'s stages 1 to 3 are evidenced (T-13, 21/21), **stage 4 is NOT granted** — see **G4-E** |
+| **G4-C** | The §4.2 wording restrictions are adopted as the limit for the exposed pilot, and the pilot presents itself as **research**, never as production | ☒ **DECIDED, 8 December 2026: ADOPTED — research-only wording.** The owner's words: *"adopt research-only wording."* §4.2's permitted and forbidden wording is the limit: experimental only, never the default, amount-based reward labelled as such, placeholder weights labelled, **no claim that PPO is liquidity-aware or beats the waterfall**, no raw PPO (**D-10**), no "best route" or "optimal", no production reliance. **Gate 1 being DECIDED-CLOSED (D-F9) removes the `ppo_projected` surface entirely**, so the restriction binds the baselines' presentation and any future G1-A |
+| **G4-D** | Whether `/metrics` may be published at all on the exposed origin, and whether `/ready` stays unauthenticated there | ☒ **DECIDED, 8 December 2026: NEITHER IS SERVED ON THE EXPOSED ORIGIN.** The owner's words: *"keep /metrics and /ready off the exposed origin."* Enforced, not merely intended: `services/web/nginx.conf.template` refuses both exact paths with a `404` — verified live in the pinned nginx image and mutation-checked — and the surface is a second listener that **refuses any non-loopback bind at construction**. `/ready` stays open **on that loopback listener** so a token can never block a restart. **Publishing the metrics surface remains a Gate 4 capability and is not sought** |
+| **G4-E** | **AD-10 §3.6 stage 4** — recording **B-4 closed** and retiring **D-25** on T-13's evidence | ☐ **not decided, and deliberately so.** The owner's words: *"Approve the default-deny inference-isolation design for private verification, not automatic closure… Close B-4 only when its documented criteria are genuinely satisfied."* §4's **N-4** row states what is and is not satisfied. **`E-2` stays OPEN** |
 
 **Until G4-A is recorded by an approver who is not the sole developer, nothing
 may be exposed beyond the private development environment.** `D-16` holds.
+**G4-B, G4-C and G4-D are decided; G4-A and G4-E are not**, and neither G4-B's
+nor G4-C's nor G4-D's decision approves exposure, a deployment or B-4's
+closure.
 
 ---
 

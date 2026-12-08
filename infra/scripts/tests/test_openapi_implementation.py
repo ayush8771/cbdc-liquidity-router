@@ -83,8 +83,27 @@ def test_the_two_documents_carry_the_same_version():
     assert app_spec["info"]["version"] == inference["info"]["version"] == "0.4.0"
 
 
-def test_the_approval_pack_exists_and_records_the_open_items():
+def test_the_approval_pack_records_the_decision_and_the_open_items():
     pack = (REPO / "docs" / "PHASE3_OPENAPI_APPROVAL.md").read_text(encoding="utf-8")
     for item in ("response-size limit", "AD11-D8", "Q20"):
         assert item in pack, f"{item} must stay disclosed as an open item"
-    assert "UNDECIDED" in pack, "the pack prepares a decision; it does not take one"
+    # D-F7, 8 December 2026: accepted as the owner's NORMATIVE CANDIDATES, and the mandatory
+    # independent sign-offs must never be claimed to have happened.
+    assert "normative candidates" in pack.lower()
+    assert "have not occurred" in pack.lower()
+    assert "D-20 is not satisfied" in pack or "D-20 is NOT satisfied" in pack
+
+
+def test_no_document_claims_the_independent_signoffs_happened():
+    for name in ("PHASE3_OPENAPI_APPROVAL.md", "PHASE2_STATUS.md"):
+        text = (REPO / "docs" / name).read_text(encoding="utf-8")
+        for claimed in ("approved by Dev A", "signed off by Dev", "Dev A, B and C approved"):
+            assert claimed not in text, f"{name} must not claim a review that did not happen"
+    readme = (REPO / "contracts" / "README.md").read_text(encoding="utf-8")
+    assert "NOT occurred" in readme or "not occurred" in readme
+
+
+def test_phase2_m0_is_not_recorded_as_closed():
+    status = (REPO / "docs" / "PHASE2_STATUS.md").read_text(encoding="utf-8")
+    m0 = next(line for line in status.splitlines() if line.startswith("| M0 "))
+    assert "not** closed" in m0 or "not closed" in m0, "M0 closes on the sign-offs, not on D-F7"

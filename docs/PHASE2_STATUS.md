@@ -5,7 +5,19 @@
 **Design and rules:** `docs/PHASE2_ARCHITECTURE.md`, and `docs/PHASE2_API_CONTRACT.md` (**approved v0.4, normative**). Decisions and open questions: contract §10 and `docs/TEAM_REVIEW_RESOLUTION.md` §16.
 **Scope:** this page tracks progress. It defines no rule. Where it and the contract differ, the contract wins.
 
-> **Contract authority.** `docs/PHASE2_API_CONTRACT.md` **v0.4 is the authoritative, normative API definition.** The OpenAPI files in `contracts/openapi/` (`app.v1.yaml`, `inference.v1.yaml`, both 0.4.0) remain **DRAFT pending formal approval by Dev A, B and C** (arch §10), and are not independently normative. Any difference between an OpenAPI file and the contract is a bug in the OpenAPI file. `infra/scripts/check_contracts.py` enforces their agreement in CI. See §5 and `contracts/README.md`.
+> **Contract authority, and the OpenAPI files' status as of 8 December 2026 (D-F7).**
+> `docs/PHASE2_API_CONTRACT.md` **v0.4 remains the authoritative, normative API
+> definition.** The OpenAPI files in `contracts/openapi/` (`app.v1.yaml`,
+> `inference.v1.yaml`, both 0.4.0) are **accepted by the project owner as the
+> owner's NORMATIVE CANDIDATES**, on the reconciliation recorded in
+> `docs/PHASE3_OPENAPI_APPROVAL.md` §1. **They are not approved specifications:
+> the mandatory independent sign-offs by Dev A, Dev B and Dev C (arch §10) have
+> NOT occurred and are not claimed**, and **D-20 is not satisfied**. Until those
+> sign-offs exist, any difference between an OpenAPI file and the contract is a
+> bug in the OpenAPI file, `infra/scripts/check_contracts.py` enforces their
+> agreement in CI, and `infra/scripts/tests/test_openapi_implementation.py`
+> holds the declared surface equal to the backend's own route tables. See §5 and
+> `contracts/README.md`.
 
 ## How to read this page
 
@@ -24,7 +36,7 @@ No item here is "approved" unless the contract or `TEAM_REVIEW_RESOLUTION.md` re
 
 | Milestone | Done when | State |
 |---|---|---|
-| M0 | Contract approved; fixtures, mock servers and locks published (D) | **Partial.** The contract is approved (v0.4, PR #3 and PR #4). Fixtures (86), the contract checker, the root `.nvmrc` and the Node locks are published. **Open:** the OpenAPI files are still DRAFT pending formal approval, and no fixture-backed mock server exists (Q20 deferred) |
+| M0 | Contract approved; fixtures, mock servers and locks published (D) | **Partial.** The contract is approved (v0.4, PR #3 and PR #4). Fixtures (89), the contract checker, the root `.nvmrc` and the Node locks are published. The OpenAPI files are the owner's **normative candidates** since 8 December 2026 (**D-F7**), reconciled against the implementation. **Open:** the **mandatory independent sign-offs (Dev A, B and C) have not occurred**, so M0 is **not** closed, and no fixture-backed mock server exists (Q20 deferred) |
 | M1 | Each module works against mocks | **Done.** Backend unit tests run against mock inference handlers; the web app has its own test suite; the inference service has its own pytest suite |
 | M2 | Backend calls the real inference service; Compose `full` runs on Linux and Windows | **Done.** The backend calls the real `/v1/*` over the private Compose network (`INFERENCE_URL=http://inference:8000`). The `phase2-stack` workflow runs the `full` profile on ubuntu-24.04; the same stack was run on Windows 11 with Docker Desktop (§8) |
 | M3 | End to end: sign in → submit → route → persist → read back → explain | **Done.** Verified in the browser and over HTTP at `76fe95e` (acceptance, §8.1) and again at `e5c4a25` after redeploy (§8.3) |
@@ -97,7 +109,7 @@ Details: `services/backend/README.md`.
 ## Contracts and integration tooling (Dev D, `contracts/`, `infra/`)
 
 - **Implemented:**
-  - both OpenAPI files (**DRAFT 0.4.0, not independently normative**; the contract stays authoritative — see the note at the top);
+  - both OpenAPI files (**0.4.0, the owner's normative candidates since 8 December 2026 — NOT independently signed off**; the contract stays authoritative — see the note at the top);
   - 86 fixtures for both APIs;
   - the `decision_id` and daily-state test vectors;
   - `infra/scripts/check_contracts.py` with its tests;
@@ -106,7 +118,7 @@ Details: `services/backend/README.md`.
   - `e2e/` (API smoke, runtime security checks, Playwright browser suite);
   - the workflows `phase2-integration.yml` (contract + backend), `phase2-docker.yml` (images, compose configuration, tracked-secret guard) and `phase2-stack.yml` (the whole stack).
 - **Verified:** the contract checker and its tests run in `phase2-integration` on pushes and pull requests that match its paths, green at `28da68f` (86 fixtures, 2 OpenAPI documents: OK; 193 infrastructure tests passed on each OS). The 16 November local run under Python 3.11 (rather than the pinned 3.10.11) printed "86 fixtures, 2 OpenAPI documents: OK" with 139 checker tests passing.
-- **Awaiting decision:** **formal OpenAPI approval** (Dev A, B and C; recorded by Ayush — `TEAM_REVIEW_RESOLUTION.md` §15). Until then the OpenAPI files stay DRAFT and `docs/PHASE2_API_CONTRACT.md` v0.4 is authoritative. This is the one remaining part of M0.
+- **Awaiting independent sign-off, NOT a decision:** **formal OpenAPI approval** by **Dev A, Dev B and Dev C** (recorded by Ayush — `TEAM_REVIEW_RESOLUTION.md` §15). **D-F7 (8 December 2026) accepted both files as the owner's normative candidates and explicitly did not substitute for those sign-offs, which have not occurred.** `docs/PHASE2_API_CONTRACT.md` v0.4 stays authoritative where the two differ. This is the one remaining part of M0, and it is an **independent-review blocker**, not an owner decision.
 - **Not started:** `infra/mocks/` (a fixture-backed mock server), which depends on Q20; and the remaining fixture coverage of `TEAM_REVIEW_RESOLUTION.md` §3, item 12.
 - **Known documentation gap:** `infra/env/web.env.example` is not used by Compose (the nginx image takes no `VITE_*` values at run time); it describes `VITE_API_MODE` as `live`/`mock` where the app accepts `live`/`preview`, and lists `VITE_PROXY_TARGET`, which `vite.config.ts` does not read. Recorded in `infra/README.md`.
 

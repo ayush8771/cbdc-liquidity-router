@@ -1,8 +1,11 @@
 # OpenAPI formal approval pack — `app.v1.yaml` and `inference.v1.yaml`
 
-**Status: `[PREPARED FOR DECISION. D-F7 is UNDECIDED. The files stay DRAFT
-until it is decided, and nothing here adopts, changes or publishes them.]`
-v1.0, 8 December 2026.** Prepared under **D-26: no independent human review of
+**Status: `[DECIDED, 8 December 2026 — D-F7: the owner accepts both files as
+the OWNER'S NORMATIVE CANDIDATES, subject to all mandatory independent
+sign-offs. Those sign-offs (Dev A, Dev B, Dev C) have NOT occurred and are not
+claimed, so Phase 2 M0 is NOT closed and the contract stays authoritative where
+the two differ. No file under contracts/openapi/ was modified.]` v1.1,
+8 December 2026.** Prepared under **D-26: no independent human review of
 this document exists, and D-20 is NOT satisfied.**
 
 This is the last open part of **Phase 2 M0**. Approval was assigned to **Dev A,
@@ -50,7 +53,32 @@ the label.
 | **`ppoProjected` is disabled** | Gate 1 | the specification describes the policy; `GET /api/v1/meta` reports `enabled: false`, and an analyst receives **409 `POLICY_DISABLED`** |
 | **D-20 unsatisfied** | D-26 | no independent reviewer approved either file, whichever option is taken |
 
-## 4. The decision — UNDECIDED
+## 4. The decision — DECIDED, 8 December 2026
+
+> **D-F7, the owner's decision, recorded verbatim.**
+>
+> *"Accept the verified OpenAPI specifications as the owner's normative
+> candidates, subject to all mandatory independent sign-offs. Do not claim those
+> reviews occurred."*
+>
+> **What that means exactly.** `contracts/openapi/app.v1.yaml` and
+> `contracts/openapi/inference.v1.yaml` (**0.4.0**) are the **owner's normative
+> candidates** on §1's reconciliation. They are **not approved
+> specifications**: the mandatory sign-offs by **Dev A, Dev B and Dev C**
+> (arch §10) **have not occurred**, none is claimed anywhere, and **D-20 is not
+> satisfied**. `docs/PHASE2_API_CONTRACT.md` **v0.4 remains authoritative where
+> the two differ**, and any difference remains a bug in the OpenAPI file.
+>
+> **Conditions, all holding as of this decision:** `check_contracts.py` green
+> (`89 fixtures, 2 OpenAPI documents: OK`); the surface test green; §3's open
+> items disclosed. **Phase 2 M0 stays OPEN** — its remaining part is an
+> **independent-review blocker**, not an owner decision.
+>
+> **Recorded in:** `contracts/README.md`, `docs/PHASE2_STATUS.md` (the contract
+> authority note, the M0 row, §5's artefact list and the awaiting-sign-off
+> line).
+
+### 4.1 The options as they were put, for the record
 
 > **D-F7 option (a) — adopt as normative.** `contracts/openapi/app.v1.yaml` and
 > `contracts/openapi/inference.v1.yaml` (**0.4.0**) are **adopted as normative
@@ -72,13 +100,16 @@ while the real contract is a Markdown document is a defect the consumer
 discovers at the worst moment. The reconciliation in §1 is the evidence that
 the label would be true.
 
-**Until the decision is recorded, the DRAFT status in `contracts/README.md` and
-`PHASE2_STATUS.md` is left exactly as it is.** Changing it is the *consequence*
-of the decision, not part of preparing it.
+**The status notes have been updated to match the decision**, in
+`contracts/README.md` and `PHASE2_STATUS.md`, and each says in terms that the
+independent sign-offs have **not** occurred.
 
 ## 5. What this document does not claim
 
-- It **adopts nothing** and **changes no contract file**.
+- It **changes no contract file**: nothing under `contracts/openapi/` was modified.
+- It does **not** claim any independent review. **No Dev A, Dev B or Dev C
+  sign-off exists**, and the owner's acceptance is explicitly **not** a
+  substitute for one.
 - It is **not an independent review**: **D-26**, **D-20 unsatisfied**.
 - It **opens no gate** and activates no policy. Gate 1 stays CLOSED and
   `ppoProjected` stays disabled.

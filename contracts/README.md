@@ -1,6 +1,6 @@
 # Phase 2 contracts
 
-**Status: DRAFT v0.4.0, pending approval by Dev A, B and C** (arch §10). Until it is approved, `docs/PHASE2_API_CONTRACT.md` is normative. Any difference between that document and these files is a bug here.
+**Status: v0.4.0 — the project owner's NORMATIVE CANDIDATES since 8 December 2026 (D-F7), pending the mandatory independent sign-offs by Dev A, B and C** (arch §10), **which have NOT occurred and are not claimed**. Until they exist, `docs/PHASE2_API_CONTRACT.md` is normative where the two differ, and the difference is a bug here. Reconciliation evidence: `docs/PHASE3_OPENAPI_APPROVAL.md` §1 (`check_contracts.py` green; the declared surface equals the backend's own `API_ROUTES`/`AUTH_ROUTES`). Any difference between that document and these files is a bug here.
 - Revised on 4 November 2026 after the team reviews. Ayush's owner decisions are applied; `docs/TEAM_REVIEW_RESOLUTION.md` lists what changed.
 - Updated on 16 November 2026 (`feature/phase2-backend`, `5414275`) for owner decision Q18 (comparisons, contract §3.6): `app.v1.yaml`, `fixtures/app/comparisons/` and the checker. The DRAFT status is unchanged.
 - Questions the contract still leaves open (contract §10) are left open here.

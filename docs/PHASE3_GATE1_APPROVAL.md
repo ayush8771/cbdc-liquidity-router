@@ -1,8 +1,44 @@
 # Gate 1 — PPO approval: decision pack
 
-**Status: `[PROPOSED — awaiting the owner's decision]`. v1.0, 5 December 2026.**
-Branch `feature/phase3-target-b`. **Gate 1 has not passed, and nothing in this
-document activates anything.**
+**Status: `[DECIDED — CLOSED. On 8 December 2026 the project owner recorded
+D-F9: Gate 1 is DECIDED-CLOSED for this pilot. G1-A is DECLINED, which makes
+G1-B and G1-C moot; `ppo_projected` stays DISABLED and
+services/inference/config/approved_checkpoints.json stays {"approved": []}.
+This is a DECISION, not a deferral, and it satisfies official exit criterion 10
+for Gate 1. Future activation is preserved and needs a FRESH G1-A decision AND
+the separate G1-C activation authorization, neither of which this grants.]`
+v1.1, 8 December 2026.** Decided under **D-26**: **no independent human review
+exists, and D-20 is NOT satisfied.** **Gate 1 has not passed, and nothing in
+this document activates anything.**
+
+> **The owner's decision, 8 December 2026 — D-F9, recorded verbatim.**
+>
+> *"Gate 1 is DECIDED-CLOSED for this pilot. Keep PPO disabled; preserve future
+> activation through separate G1 approvals."*
+>
+> **The determining fact**, from §1 to §5 of this pack and Stage 1F:
+> **`ppo_projected` completion is identical to the liquidity-aware waterfall's
+> to four decimal places, for every one of the six checkpoints, in every
+> scenario.** The inference-time capacity projection caps allocations at
+> capacity, so completion is set by feasibility and not by the learned policy;
+> the checkpoints differ only in reward, by ±0.007, inside Stage 1F's
+> inconclusive range. **The gate therefore unlocks no measurable user-facing
+> benefit.** Also on the record: **D-19 is unsatisfied** (no Dev A / Dev C
+> technical review) and **D-20 is unsatisfied**; **no waiver was sought or
+> granted**; and the pilot ships with `cheapest_feasible` and
+> `liquidity_aware_waterfall` only.
+>
+> **Verified on the tree at the time of the decision:**
+> `services/inference/config/approved_checkpoints.json` is `{"approved": []}`,
+> no checkpoint is mounted, `GET /api/v1/meta` reports
+> `enabled: false, status: "experimental", checkpoint: null`, an analyst
+> receives **409 `POLICY_DISABLED`** and a viewer **403**.
+>
+> **What is preserved.** Nothing about the checkpoints, their hashes or this
+> pack's evidence is withdrawn: all six SHA-256s remain as recorded, and
+> re-opening the gate later needs a **fresh G1-A** decision **and** the separate
+> **G1-C** activation authorization. **D-19 would still have to be satisfied
+> first** (**G1-8**).
 
 **What Gate 1 blocks** (`PHASE3_SCOPE.md` §5): activating `ppo_projected` on any
 served path — enabling it, mounting a checkpoint for it, or showing its results
@@ -184,9 +220,9 @@ waterfall's level; the reward difference is inconclusive."*
 
 | # | To be decided | Owner decision |
 |---|---|---|
-| **G1-A** | **Gate 1 PASSES** for the single checkpoint `seed42_entropy000`, SHA-256 `3502639c…c48f`, on §1 to §5's evidence and subject to §6 | ☐ **not decided** |
-| **G1-B** | The permitted and forbidden UI wording of §5 is adopted as the limit for `ppo_projected` | ☐ **not decided** |
-| **G1-C** | Activation — the registry entry, mounting the checkpoint and enabling the flag — needs **its own authorization** and is **not** granted by G1-A | ☐ **not decided** |
+| **G1-A** | **Gate 1 PASSES** for the single checkpoint `seed42_entropy000`, SHA-256 `3502639c…c48f`, on §1 to §5's evidence and subject to §6 | ☒ **DECLINED, 8 December 2026 (D-F9).** The gate is **DECIDED-CLOSED** for this pilot: no measurable user-facing benefit, **D-19 and D-20 unsatisfied**, no waiver sought |
+| **G1-B** | The permitted and forbidden UI wording of §5 is adopted as the limit for `ppo_projected` | ☒ **MOOT** while G1-A is declined — there is no `ppo_projected` surface to word. §5's wording limits stay recorded and would bind a future G1-A; **G4-C separately adopts research-only wording for the whole pilot** |
+| **G1-C** | Activation — the registry entry, mounting the checkpoint and enabling the flag — needs **its own authorization** and is **not** granted by G1-A | ☒ **MOOT, and the requirement is preserved**: activation needs its own authorization *in addition to* a fresh G1-A. **Nothing is activated** |
 
 **Until G1-A is recorded, Gate 1 has not passed**, `approved_checkpoints.json`
 stays empty, no checkpoint is mounted, and `ppoProjected` stays disabled.
