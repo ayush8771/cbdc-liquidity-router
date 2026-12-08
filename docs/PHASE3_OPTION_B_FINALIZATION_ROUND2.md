@@ -316,7 +316,40 @@ what exists, and **G4-D** records the restrictive answer as implemented.
 highest-leverage action available to this project remains finding one competent
 second person.
 
-## 12. What this round does not claim
+## 12. CI and test evidence
+
+**CI is green on `2c245f1`, attempt 1, no rerun: 23 check runs pass, 2 skipping
+(the image jobs), 0 failures** — `tests`, `phase2-docker`, `phase2-stack`,
+`phase2-integration`, `phase3-oidc-smoke` and `phase3-observations` all
+`success`. Three of those jobs are what make this round's evidence more than a
+developer machine:
+
+| Job | Why it matters here |
+|---|---|
+| **contract conformance** (`phase2-integration`) | runs the **whole** `infra/scripts/tests` suite, so all **62** new tests — the HSTS guard, the engine-isolation overlay, the retention drift check, the OpenAPI surface reconciliation and the D-F2 verdicts — passed on a runner, not only here |
+| **Nginx streaming through the published port (P-7)** | runs `infra/testing/nginx_sse/run_checks.py` in the pinned image, so **D-F5's new check 8 passes in CI**: `/metrics` and `/ready` are refused at the origin on a GitHub runner too. This is the one part of this round that is **not** merely developer-machine evidence |
+| **ingestion runtime isolation (T-5)** | runs the probe this round modified, inside the ingestion container, so the `PROBE_WRITE_PATH` change did not alter T-5's behaviour |
+| **AD-6 T-7 protected paths** | passes: `git diff --name-only origin/main` matches **nothing** under `src/`, `data/`, `outputs/`, `tests/`, `contracts/`, `services/inference/` or the backend's `routes`, `mappers` and `inferenceClient` folders |
+
+Local suites: **Phase 1 `python -m pytest tests/` → 226 passed, 9 warnings**
+(the known pandas `pct_change` warnings from `macro_risk.py`);
+`check_import_boundaries.py` → *AD-6 B-3 import rules hold*;
+`check_contracts.py` → `89 fixtures, 2 OpenAPI documents: OK`.
+
+**Two of this round's own tests failed on the first CI run** and are disclosed
+rather than quietly fixed: both were defects in
+`test_retention_policy.py`, not in the document — one matched a phrase across a
+line wrap, the other forbade the **word** "grant", which the retention document
+has to be able to use ("must not grant `DELETE` to `cbdc_app`"). The prose
+assertions now collapse whitespace, and the forbidden set is **SQL-shaped
+statements**, checked both ways: five real statements are caught, three prose
+sentences are not. They had not been run before being committed.
+
+**One disclosure about this document itself:** the figures above are for
+`2c245f1`. This section was written afterwards, so the commit carrying it has
+its own CI run, which this text cannot report.
+
+## 13. What this round does not claim
 
 - **No gate passed.** Gates 1, 2 and 4 are unchanged by it — Gate 1 and Gate 4
   **CLOSED**, Gate 2 **APPROVED on 6 December** and merely no longer
