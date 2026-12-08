@@ -15,9 +15,21 @@ independent human review exists, and D-20 is NOT satisfied.**
 > non-endorsement statement, **fail-closed** — and **dashboard display of a
 > GOV.UK value remains BLOCKED**. The dashboard path is untouched.
 >
-> **What this does not change.** **L-G8 stands**: the OGL v3.0 licence text
-> itself is **UNREAD**, and the attribution wording rests on the owner's
-> evidence from GOV.UK's own pages, not on a retrieved licence artefact.
+> **L-G8 is CLOSED, and this corrects an earlier version of this note.** On
+> 7 December 2026 the owner supplied the **official licence text itself**, now
+> archived in-repo as durable artefacts and read by this project:
+> `docs/phase3-evidence/d1_ogl/open_government_licence_v3.pdf`
+> (SHA-256 `d4ad33ee…fdd32`) and `govuk_terms_and_conditions.pdf`
+> (SHA-256 `91e26415…54e0b`) — both digests **re-computed from disk on
+> 8 December 2026 and matching**. That is the closure route **L-G8 itself
+> named**. The required attribution is the licence's own default statement,
+> quoted verbatim — *"Contains public sector information licensed under the
+> Open Government Licence v3.0."* — the Crown-copyright question is answered,
+> and **no source-specific restriction beyond attribution and non-endorsement
+> was found**. The authoritative record is
+> `PHASE3_36L_D1_LICENSING_EVIDENCE.md` **v1.1**, decisions **D1-A, D1-B and
+> D1-C** all approved under **D-26**. Any statement that the licence text is
+> **UNREAD** predates that evidence and is superseded.
 > **L-G2 to L-G7 and W-1 are unchanged.** Gate 3 remains approved for **this
 > one source and the one event type `bank_holiday`**, in the **private
 > development environment only**. No allowlist, privilege, schema or default

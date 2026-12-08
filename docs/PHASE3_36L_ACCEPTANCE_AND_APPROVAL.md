@@ -33,9 +33,15 @@ Branch `feature/phase3-target-b`.
 >    further. The statement was true when written. **No deployment follows from
 >    the merge**, and no gated feature was activated by it.
 >
-> Also reconciled: **D-1 is RESOLVED** as **L-G1′** (§2, item **A-3 / W-5**),
-> which `PHASE3_GATE3_GOVUK_DECISION_PACK.md` v1.3 now records; **L-G8 stands**
-> and **GOV.UK dashboard display remains BLOCKED**.
+> Also reconciled: **D-1 is RESOLVED** and **L-G8 is CLOSED** — the official OGL
+> v3.0 and GOV.UK terms PDFs were supplied by the owner on 7 December 2026 and
+> are archived in-repo under `docs/phase3-evidence/d1_ogl/`, so the attribution
+> wording is **retrieved and recorded, not hearsay**
+> (`PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1, **D1-A/B/C** approved under
+> D-26). **L-G1 is lifted to L-G1′**, implemented **reviewer-only** in code
+> (`reviewerObservedPayload`). **GOV.UK dashboard display remains BLOCKED** —
+> L-G1′ condition 1, the attribution rendered beside the value, is not
+> implemented on the dashboard path, and nothing here lifts that restriction.
 
 ## 1. What full 3.6-L requires
 

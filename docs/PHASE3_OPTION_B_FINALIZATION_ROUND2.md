@@ -40,7 +40,7 @@ marked as superseded.
 
 | File | Correction |
 |---|---|
-| `PHASE3_GATE3_GOVUK_DECISION_PACK.md` → **v1.3** | **D-1 is RESOLVED** (7 December 2026, the owner's OGL evidence) as **L-G1′**: the payload reaches an **authenticated reviewer** with the exact OGL v3.0 attribution, the licence link and the non-endorsement statement, fail-closed. **L-G8 stands — the licence text itself is UNREAD** — and **GOV.UK dashboard display remains BLOCKED**. Records that Gate 3 covers **two** sources |
+| `PHASE3_GATE3_GOVUK_DECISION_PACK.md` → **v1.3** | **D-1 is RESOLVED and L-G8 is CLOSED.** The owner supplied the **official OGL v3.0 and GOV.UK terms PDFs** on 7 December 2026; they are archived in-repo under `docs/phase3-evidence/d1_ogl/` and the attribution wording is quoted from them verbatim, so it is **retrieved, not hearsay** (`PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1, **D1-A/B/C** approved under D-26; both SHA-256s re-computed from disk on 8 December 2026 and matching). **L-G1 is lifted to L-G1′**, implemented **reviewer-only** in code. **GOV.UK dashboard display remains BLOCKED** and nothing here lifts it. Records that Gate 3 covers **two** sources |
 | `PHASE3_36L_ACCEPTANCE_AND_APPROVAL.md` | Three superseded status statements corrected: **Gate 2 is APPROVED** (6 December 2026, `PHASE1_GATE2_DECISION_RECORD.md` v1.3, under D-26, accepting **L-1 to L-9**, **C-3.5 PARTLY MET**, **D-20 unsatisfied**); Gate 3 covers **two sources, one event type each**; Target B **was merged** (PR #47) |
 | `PHASE3_GATE2_READINESS.md` | Marked **SUPERSEDED as an assessment**. Its unmet verdicts were measured on a **pre-KP-1 tree**. On `main`, **E2-1, E2-2 and E2-4 are met** — verified from the file: `data/knowledge/regulatory_facts.json` holds **five** entries, **four** `verified: true` / `real_regulation` / `rule_type: informational`, plus the original `project_assumption` cap; `scripts/eval_memory_retrieval.py` exists. **The gate's verdict is not restated** — the decision record carries it |
 
@@ -315,6 +315,52 @@ what exists, and **G4-D** records the restrictive answer as implemented.
 **No amount of implementation moves any of these.** The single
 highest-leverage action available to this project remains finding one competent
 second person.
+
+## 11.1 Correction, 8 December 2026 — the GOV.UK licensing status
+
+**An earlier version of this round said L-G8 stood and the OGL v3.0 licence text
+was UNREAD. That was wrong, and it is corrected here and in every record it
+reached.** The authoritative document is
+`docs/PHASE3_36L_D1_LICENSING_EVIDENCE.md` **v1.1**, in which the owner's
+decisions **D1-A, D1-B and D1-C** are all **APPROVED** under **D-26**:
+
+- **L-G8 is CLOSED.** On 7 December 2026 the owner supplied the **official
+  licence text itself**, archived in-repo as durable artefacts:
+  `docs/phase3-evidence/d1_ogl/open_government_licence_v3.pdf`
+  (SHA-256 `d4ad33eec81dc91d62c269a3e8b8ef82636f894a4410adccf9a59045e02fdd32`,
+  698 198 bytes) and `govuk_terms_and_conditions.pdf`
+  (SHA-256 `91e264153484e37827989286212f1d74b22e3220502b50fae517f9d5d1954e0b`,
+  1 076 236 bytes). **Both digests were re-computed from disk on 8 December 2026
+  and match the record.** That is the closure route L-G8 itself named.
+- **D-1 is RESOLVED on the licence text**, not on hearsay: the required
+  attribution is the licence's own default statement, quoted verbatim —
+  *"Contains public sector information licensed under the Open Government
+  Licence v3.0."* — with a link to the licence where possible. The
+  Crown-copyright question is answered, and **no source-specific restriction
+  beyond attribution and non-endorsement was found**.
+- **L-G1 is lifted to L-G1′** (§6 conditions 1 to 3) and is implemented
+  **reviewer-only** in code (`reviewerObservedPayload`).
+
+**What this correction does NOT do.** It **reopens no approval**, does not
+repeat or re-grant **3.6-L**, and **does not lift the dashboard-display
+restriction**: **GOV.UK dashboard display stays BLOCKED**, because L-G1′
+condition 1 — the exact attribution rendered beside the value — is not
+implemented on the dashboard path, and lifting L-G1′ is the owner's act, not
+this document's. No gate moves; Gate 3 stays approved for its two sources.
+
+**Records corrected** (documentation only): this record's §2;
+`PHASE3_GATE3_GOVUK_DECISION_PACK.md`;
+`PHASE3_36L_ACCEPTANCE_AND_APPROVAL.md`; `PHASE3_FINALIZATION_PLAN.md` §1.2.1
+and §5.2; `PHASE3_RELEASE_READINESS.md` criterion 2;
+`PHASE3_INDEPENDENT_REVIEW_PACKAGES.md` (the Gate 3 GOV.UK review question now
+asks whether an **owner-supplied PDF** is adequate provenance, which is the real
+open question, rather than asserting the wording is unverified); and `CLAUDE.md`.
+Two further stale statements were corrected while reconciling: the plan's and
+the readiness checklist's description of `https://www.gov.uk/bank-holidays.json`
+as a **"candidate only"** with an **"unverified licence"** — Gate 3 approved it
+on 6 December 2026 and the licence is now verified. **Still true of it**: GOV.UK
+calls it an **unsupported API that may change without notice**, and coverage
+runs 1–2 years ahead, so an **uncovered year must stay a refusal**.
 
 ## 12. CI and test evidence
 

@@ -88,8 +88,11 @@ provenance class `real`, keyless, **OGL v3.0** — approved 6 December 2026
 was made and succeeded, and the captured item was approved by an authenticated
 human reviewer, writing one real `KnowledgeUpdate` row. Durable record:
 `infra/govuk_fetch/evidence/review_knowledge_write_20261207T142220Z.json`.
-**Display of a GOV.UK value stays BLOCKED** under **L-G1′**, and **L-G8**
-stands — the OGL licence text itself is **UNREAD**.
+**Display of a GOV.UK value stays BLOCKED** under **L-G1′**. **L-G8 is CLOSED**
+— corrected 8 December 2026: the official OGL v3.0 and GOV.UK terms PDFs were
+supplied by the owner on 7 December 2026 and are archived in-repo
+(`docs/phase3-evidence/d1_ogl/`), so the attribution wording is retrieved and
+recorded rather than unread (`PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1).
 
 **Limitations carried.** Two sources, one event type each, two real values. Egress
 confinement is **this adapter's** (`internal: true` network, no gateway, a
@@ -100,11 +103,18 @@ covers **2026 and 2027 only** — an uncovered year is a **refusal**. The
 third-party licensing residual is **accepted, not resolved** (N-10, L-C5).
 **D-20 is not satisfied** (N-14).
 
-**For a second source**, `https://www.gov.uk/bank-holidays.json` is a
-**candidate only**: GOV.UK calls it an **unsupported API that may change without
-notice**, its **licence was not verified from GOV.UK itself**, and coverage runs
-1–2 years ahead. No provider evaluation, licence decision, egress review or
-Gate 3 approval exists for it.
+**Corrected 8 December 2026.** This paragraph described
+`https://www.gov.uk/bank-holidays.json` as a **candidate only** with an
+**unverified licence**. Both halves are superseded: **Gate 3 approved it on
+6 December 2026** (`PHASE3_GATE3_GOVUK_DECISION_PACK.md`, `bank_holiday` only,
+private environment only, under **L-G1 to L-G8** and **W-1**), and the
+**licence is verified from the official text** — **L-G8 is CLOSED** on the OGL
+v3.0 and GOV.UK terms PDFs archived under `docs/phase3-evidence/d1_ogl/`
+(`PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1). What **does** still stand: GOV.UK
+calls it an **unsupported API that may change without notice**, coverage runs
+1–2 years ahead so an **uncovered year must stay a refusal**, and **GOV.UK
+dashboard display remains BLOCKED** under **L-G1′**. A **third** source would
+need a Gate 3 approval of its own.
 
 ---
 
