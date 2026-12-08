@@ -1,11 +1,13 @@
 # Retention position and schedule — the Option B pilot
 
-**Status: `[R-1 IS DECIDED: the owner adopted the retention periods on
-8 December 2026, and §3 now carries a period for every table family. R-2, R-3
-and R-4 are AUTHORIZED AS AN IMPLEMENTATION and are implemented on disposable
-databases only; the privilege R-3 would need is PREPARED AND UNAPPLIED in
-docs/PHASE3_RETENTION_GRANT_PROPOSAL.md. Nothing is enforced on any real
-database, and N-8 remains mandatory before exposure.]` v2.0, 8 December 2026.**
+**Status: `[R-1, R-2, R-3, R-4 and R-5 are all DECIDED. The periods are adopted
+and §3 carries one for every table family; the maintenance implementation is
+authorized and exercised on DISPOSABLE DATABASES ONLY; the privilege R-3 would
+need is PREPARED AND UNAPPLIED; and R-5 approves OPTION A -- the pre-existing
+cbdc_retention grants and the Session DELETE exception are PRESERVED, for
+private use, with the §1.1 disclosure standing. Nothing is enforced on any real
+database, no grant changed, and N-8 remains mandatory before exposure.]` v3.0,
+8 December 2026.**
 Prepared under **D-26: no independent human review of this document exists, and
 D-20 is NOT satisfied.**
 
@@ -76,11 +78,10 @@ live PostgreSQL 18 with the unchanged `db-roles.sql` applied:
   document proposed already exists. See its §2.1.
 
 **Nothing was changed in response.** No grant was added, removed or narrowed:
-`db-roles.sql` is untouched, and this is a disclosure, not a remediation. **A
-decision on whether `cbdc_retention` should keep `DELETE` on `SecurityEvent`
-and `Session` — and whether those grants should be narrowed to column-scoped
-`SELECT` as the proposal's S-1/S-3 would have done — is an open owner
-decision**, recorded as **R-5** in §5.
+`db-roles.sql` is untouched, and this is a disclosure, not a remediation. **The owner
+DECIDED this on 8 December 2026: R-5, option A — the grants are KEPT for private
+use, with the `Session` `DELETE` exception preserved and this disclosure
+standing.** See §5's **R-5** for the four terms it is conditional on.
 
 ## 2. Why the obvious fix is the wrong one
 
@@ -176,27 +177,43 @@ recording the first two implies no permission.**
 > Until such a proposal is granted, **no privilege changes**. This document
 > seeks none.
 
-> **R-5 — the pre-existing `cbdc_retention` grants (NEW, from §1.1's finding).**
-> `cbdc_retention` already holds `SELECT, DELETE` on **`Session`** and
-> **`SecurityEvent`** (`db-roles.sql:293`). The owner decides: **(a)** keep them
-> as they are, recorded as the one deletion capability that exists and
-> disclosed in the summaries that currently deny it; **(b)** narrow the two
-> `SELECT`s to the timestamp column only, as `S-1`/`S-3` of the grant proposal
-> would have done, which is a `db-roles.sql` change and needs its own
-> authorization; or **(c)** revoke them until the maintenance path is approved.
-> **Recommended: (a) plus the disclosure**, because the capability is unused, no
-> container receives the credential, and revoking it is a privilege change this
-> round is not authorized to make. **UNDECIDED.**
+> **R-5 — the pre-existing `cbdc_retention` grants. DECIDED, 8 December 2026:
+> OPTION A, for private use.** The owner's words: *"Approve Option A for
+> private use; preserve existing grants and Session DELETE exception."*
+>
+> **What is approved:** `cbdc_retention` **keeps** `SELECT, DELETE` on
+> **`Session`** and **`SecurityEvent`** exactly as `infra/scripts/db-roles.sql`
+> line 293 grants them, and **`cbdc_app` keeps `DELETE` on `Session`** — the
+> AD-10 §5.6 exception that makes `Session` the one mutable table. **Nothing is
+> granted, revoked or narrowed**, `db-roles.sql` is unchanged, and option (b)'s
+> column-scoping and option (c)'s revocation are **not taken**.
+>
+> **What the approval is conditional on, and these are the terms:**
+> **(1) private use only** — it is approved for the private development
+> environment (**D-16**); exposure is **Gate 4** and an **E-8** reviewer should
+> see §1.1's residual; **(2) the disclosure stands** — every forward-looking
+> record now says `cbdc_retention` holds those four grants rather than
+> "nothing", and `SecurityEvent` is **not** append-only against that role;
+> **(3) no credential path to a running service** — stated precisely, because
+> the looser version is false: the password **is** passed to the **one-shot
+> `db-roles` applier**, which must set it (`ALTER ROLE … PASSWORD`) and then
+> exits. **No long-running service receives it** — not the backend, the web
+> container, the engine or the ingestion component — so nothing that serves a
+> request can authenticate as `cbdc_retention`. A test asserts exactly that;
+> **(4) the capability stays unused** — the maintenance path runs as the
+> container's existing superuser, so it does not rely on these grants, and
+> `cbdc_app` is never granted deletion.
 
 > **R-4 — the Gate 4 prerequisite (DECIDED as a requirement, UNMET as a
 > state).** Retention enforcement is **N-8** in
 > `PHASE3_GATE4_DECISION_PACK.md` §4: a **named prerequisite, not an accepted
 > limitation**. **R-1 is now decided and §3 carries a period for every family**,
 > so what remains before an exposed pilot may run is: **R-3** (the privilege, if
-> a non-superuser path is wanted — prepared and unapplied), **R-5** (the
-> pre-existing `cbdc_retention` grants), **C-1** (a `User` deactivation
-> timestamp, which is a schema change), and enforcement actually running on
-> something other than a disposable database. **N-8 remains MANDATORY and
+> a non-superuser path is wanted — prepared and unapplied), **C-1**'s residual (there is
+> still no `User` deactivation timestamp in the schema, so the horizon must be
+> supplied by the operator — see §3.2), and enforcement actually running on
+> something other than a disposable database. **R-5 is decided** (option A,
+> private use). **N-8 remains MANDATORY and
 > UNMET.**
 
 ## 6. What this document does not claim

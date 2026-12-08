@@ -240,6 +240,63 @@ def main(argv=None) -> int:
                and "difference" in json.loads(records_written[-1].read_text(encoding="utf-8")),
                records_written[-1].name if records_written else "none")
 
+        # ---- 3a. C-1 and C-2 finished: a User IS deletable once nothing references it and
+        # the operator supplies the horizon the schema cannot express.
+        try:
+            rm.parse_operator_ids(["User=u-ret-1"], "")
+            record("C-1: naming an id without a recorded horizon is refused", False, "not refused")
+        except rm.Refusal as exc:
+            record("C-1: naming an id without a recorded horizon is refused", True, str(exc)[:100])
+        operator = rm.parse_operator_ids(["User=u-ret-1"], "2026-01-01T00:00:00Z")
+        planned_user = rm.plan(state, None, operator)
+        user_item = next(i for i in planned_user["items"] if i["table"] == "User")
+        record("C-1: with --deactivated-before and --id, the User IS selected",
+               user_item["selected"] == 1 and user_item["excluded"] is None,
+               json.dumps({k: user_item[k] for k in ("selected", "ids")}))
+        # The remaining AuditLog row still references it, so C-2 must refuse first.
+        try:
+            rm.apply(state, out_dir, None, operator)
+            record("C-2: the named User is still REFUSED while a retained row references it",
+                   False, "it was deleted")
+        except rm.Refusal as exc:
+            record("C-2: the named User is still REFUSED while a retained row references it",
+                   "C-2" in str(exc), str(exc)[:110])
+        # Remove the references the way an operator would have to, then it succeeds: C-2 is an
+        # ORDERING rule, not a prohibition, and this proves the guard is not simply "never".
+        db_backup.psql(state, 'delete from "AuditLog"; delete from "Session" where true')
+        after_user = rm.apply(state, out_dir, None, operator)
+        record("C-2: once nothing references it, the same named User is deleted -- the guard is "
+               "an ordering rule, not a prohibition",
+               after_user["deleted"].get("User") == 1 and after_user["verified"] is True,
+               json.dumps(after_user["deleted"]))
+
+        # ---- 3b. C-4: the watermark comparison, with a consumer deliberately left behind.
+        db_backup.psql(
+            state,
+            'insert into "ObservationEvent" ("eventId", subject, "sourceId", "payloadHash", '
+            '"insertedAt", envelope, "provenanceClass") values '
+            "(gen_random_uuid(), 'EURUSD', 'ret.test', 'h', now() - interval '400 days', "
+            "'{}'::jsonb, 'synthetic')")
+        unread_none = rm.unread_before(state, "insertedAt", 365)
+        record("C-4: with no consumer at all, no expired event counts as unread -- a blanket "
+               "refusal would have made this impossible to satisfy", unread_none == 0,
+               f"{unread_none} unread")
+        db_backup.psql(state, 'insert into "ObservationConsumerPosition" ("consumerId", '
+                              '"positionXid", "updatedAt") values '
+                              "('ret-test', '0'::xid8, now())")
+        unread_behind = rm.unread_before(state, "insertedAt", 365)
+        record("C-4: a consumer whose watermark is behind the event makes it UNREAD, and the "
+               "count is read from the watermark rather than assumed", unread_behind >= 1,
+               f"{unread_behind} unread")
+        try:
+            rm.apply(state, out_dir, None, None)
+            # ObservationEvent is pilot+365 so it is not selected; the guard is exercised
+            # directly above. Recorded as such rather than claimed as a refusal.
+            record("C-4: ObservationEvent is pilot + 365, so apply never selects it; the guard "
+                   "itself is exercised by the two counts above", True)
+        except rm.Refusal as exc:
+            record("C-4: apply refused on the unread count", True, str(exc)[:110])
+
         # ---- 4. append-only by privilege still holds, asserted as the EXACT grant set.
         #
         # The first version of these two checks asserted "cbdc_app has no DELETE" and

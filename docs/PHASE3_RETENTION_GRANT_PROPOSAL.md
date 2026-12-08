@@ -69,11 +69,16 @@ Measured live on 8 December 2026, not read from a document
 
 | # | Status |
 |---|---|
-| **S-1** `SELECT ("at")` on `SecurityEvent` | **superseded by a WIDER existing grant.** `db-roles.sql:293` already gives `cbdc_retention` **table-wide `SELECT`** on `SecurityEvent`, so the column scoping S-1 proposed would be a **narrowing**, not an addition — a `db-roles.sql` change with its own authorization |
-| **S-2** `DELETE` on `SecurityEvent` | **ALREADY GRANTED** |
-| **S-3** `SELECT ("createdAt")` on `Session` | **superseded by a wider existing grant**, as S-1 |
-| **S-4** `DELETE` on `Session` | **ALREADY GRANTED** |
+| **S-1** `SELECT ("at")` on `SecurityEvent` | **WITHDRAWN.** `db-roles.sql:293` already gives `cbdc_retention` **table-wide `SELECT`**, and **R-5 (8 December 2026, option A) decided to KEEP it rather than narrow it** — so S-1 would be a narrowing the owner declined |
+| **S-2** `DELETE` on `SecurityEvent` | **ALREADY GRANTED, and R-5 option A KEEPS it.** Withdrawn as a request |
+| **S-3** `SELECT ("createdAt")` on `Session` | **WITHDRAWN**, as S-1: R-5 option A keeps the wider existing grant |
+| **S-4** `DELETE` on `Session` | **ALREADY GRANTED, and R-5 option A KEEPS it** — this is the AD-10 §5.6 `Session` exception. Withdrawn as a request |
 | **S-5 to S-8** (`AuditLog`, `ContextClaim`) | **genuinely new.** These two tables are the only ones in the adopted schedule where a computable period exists and no deletion capability does |
+
+**R-5 decided this on 8 December 2026: option A.** The existing grants and the
+`Session` `DELETE` exception are **preserved for private use**, so **S-1 to S-4
+are WITHDRAWN** and only **S-5 to S-8** — `AuditLog` and `ContextClaim` —
+remain as a proposal, **still unapplied**.
 
 **So the privilege gap this document was written to close is half the size it
 claimed**, and the other half is a **disclosure** rather than a request: a role

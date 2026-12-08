@@ -32,7 +32,9 @@ sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 import hardening_summary as hs  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "phase3-hardening.yml"
-CHECK_JOBS = ("tls", "faults", "egress", "drills", "restore")
+# Kept in step with hardening_summary.JOBS deliberately: the summary's judgement and this
+# file's expectations must never disagree about what a run contains.
+CHECK_JOBS = ("tls", "faults", "egress", "drills", "restore", "inference_egress", "retention")
 ALL_PASS = {job: "success" for job in CHECK_JOBS}
 
 
@@ -353,3 +355,40 @@ def test_the_generator_delegates_to_the_image_only_when_it_is_asked_to():
     assert "--network none" in text, "the generator's container needs no network either"
     # It must not fall back to a weaker route when the delegation fails.
     assert "return 2" in text
+
+
+# ---- the two jobs added for N-4 and N-8 ------------------------------------------------------
+
+def test_the_inference_egress_job_runs_the_harness_with_both_controls(jobs: dict):
+    steps = jobs["inference_egress"]["steps"]
+    run = next(s for s in steps if "p3_inference_egress.py" in (s.get("run") or ""))
+    assert "--up" in run["run"], "it must bring up its own disposable stack"
+    assert "if" not in run, "a skipped isolation check asserts nothing"
+    # The harness itself carries the negative control; assert that here so the job cannot be
+    # pointed at a positive-only script later.
+    harness = (ROOT / "e2e" / "p3_inference_egress.py").read_text(encoding="utf-8")
+    assert "NEGATIVE CONTROL" in harness
+    assert "negative_control(state, rig)" in harness
+
+
+def test_the_retention_job_is_disposable_only_and_grants_nothing(jobs: dict):
+    steps = jobs["retention"]["steps"]
+    run = next(s for s in steps if "retention_maintenance_check.py" in (s.get("run") or ""))
+    assert "if" not in run
+    script = (ROOT / "infra" / "scripts" / "retention_maintenance.py").read_text(encoding="utf-8")
+    # The refusal that makes this job safe to run in CI at all.
+    assert "guard_disposable" in script and "DISPOSABLE = re.compile" in script
+    # SQL-SHAPED statements, not the words: the script's own prose has to be able to say
+    # "no TRUNCATE is sought" and "cbdc_app is never granted deletion".
+    import re as _re
+    for pattern in (r"GRANT\s+\w+(\s*\([^)]*\))?\s+ON", r"CREATE\s+ROLE",
+                    r"ALTER\s+ROLE", r"TRUNCATE\s+TABLE", r"DROP\s+TABLE"):
+        found = _re.search(pattern, script.upper())
+        assert found is None, f"{found.group(0)}: outside R-2's authorization"
+
+
+def test_both_new_jobs_are_pinned_and_upload_their_evidence(jobs: dict):
+    for name in ("inference_egress", "retention"):
+        assert jobs[name]["runs-on"] == "ubuntu-24.04", name
+        upload = [s for s in jobs[name]["steps"] if "upload-artifact" in (s.get("uses") or "")]
+        assert upload and all(s.get("if") == "always()" for s in upload), name

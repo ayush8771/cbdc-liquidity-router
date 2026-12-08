@@ -33,7 +33,11 @@ from typing import Mapping
 
 # The five checks, in the order they are reported. Keep in step with the job ids
 # in .github/workflows/phase3-hardening.yml; the test asserts they match.
-JOBS: tuple[str, ...] = ("tls", "faults", "egress", "drills", "restore")
+JOBS: tuple[str, ...] = ("tls", "faults", "egress", "drills", "restore",
+                         # N-4/E-2: the inference-isolation harness, with its positive
+                         # AND negative controls. N-8: the retention maintenance path,
+                         # which runs only against a disposable database.
+                         "inference_egress", "retention")
 
 PASS = "success"
 

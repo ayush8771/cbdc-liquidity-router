@@ -45,7 +45,9 @@ def test_the_adopted_periods_are_the_ones_the_owner_recorded():
     assert rm.POLICY["SecurityEvent"]["days"] == 90
     for table in ("Session", "AuditLog", "ContextClaim"):
         assert rm.POLICY[table]["days"] == 365, table
-    assert rm.POLICY["User"]["days"] == "not-computable", "C-1: no deactivation timestamp exists"
+    # C-1: the schema has no deactivation timestamp, so the horizon comes from the operator.
+    assert rm.POLICY["User"]["days"] == "operator-supplied"
+    assert rm.POLICY["ReviewerIdentity"]["days"] == "operator-supplied"
     computable = [t for t, r in rm.POLICY.items() if isinstance(r["days"], int)]
     assert sorted(computable) == ["AuditLog", "ContextClaim", "SecurityEvent", "Session"]
 
@@ -112,3 +114,39 @@ def test_the_policy_document_and_the_script_agree_on_the_conflicts():
     text = (SCRIPTS / "retention_maintenance.py").read_text(encoding="utf-8")
     for conflict in ("C-1", "C-2", "C-4"):
         assert conflict in text, f"{conflict} must be enforced, not only flagged"
+
+
+# ---- C-1 and C-4, finished -------------------------------------------------------------------
+
+def test_an_id_may_only_be_named_for_an_operator_supplied_family():
+    with pytest.raises(rm.Refusal):
+        rm.parse_operator_ids(["AuditLog=x"], "2026-01-01T00:00:00Z")
+    assert rm.parse_operator_ids(["User=u-1"], "2026-01-01T00:00:00Z") == {"User": ["u-1"]}
+
+
+def test_naming_an_id_without_a_recorded_horizon_is_refused():
+    """C-1: a deletion with no recorded instant is not retention."""
+    with pytest.raises(rm.Refusal):
+        rm.parse_operator_ids(["User=u-1"], "")
+
+
+def test_an_unusable_horizon_or_id_is_refused():
+    with pytest.raises(rm.Refusal):
+        rm.parse_operator_ids(["User=u-1"], "last Tuesday")
+    with pytest.raises(rm.Refusal):
+        rm.parse_operator_ids(["User=u-1'; drop table \"User\" --"], "2026-01-01T00:00:00Z")
+
+
+def test_nothing_is_named_by_default():
+    assert rm.parse_operator_ids([], "") == {}
+
+
+def test_the_c4_guard_is_a_watermark_comparison_not_a_blanket_refusal():
+    text = (SCRIPTS / "retention_maintenance.py").read_text(encoding="utf-8")
+    assert 'p."positionXid" < e."commitXid"' in text, (
+        "C-4 must compare the consumer watermark with the event's commit XID; refusing whenever "
+        "any position row exists made the check impossible to satisfy rather than safe"
+    )
+    assert "unread_before" in text
+    # And it must refuse on an unreadable count, not pass.
+    assert "return -1" in text and "unread != 0" in text

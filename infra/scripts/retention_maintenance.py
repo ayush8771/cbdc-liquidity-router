@@ -70,10 +70,14 @@ POLICY: dict = {
     "Session": {"days": 365, "column": "createdAt"},
     "AuditLog": {"days": 365, "column": "at"},
     "ContextClaim": {"days": 365, "column": "receivedAt"},
-    # C-1: no deactivation timestamp exists on User at all, so its adopted period is not
-    # computable and this script refuses to treat it as a delete target.
-    "User": {"days": "not-computable", "column": None},
-    "ReviewerIdentity": {"days": "not-computable", "column": "createdAt"},
+    # C-1: no deactivation timestamp exists on User at all, so its adopted period cannot be
+    # computed FROM THE ROW. `--deactivated-before` supplies the horizon instead: the operator
+    # names an instant and the ids, and without it User is never a delete target.
+    "User": {"days": "operator-supplied", "column": None},
+    # ReviewerIdentity models deactivation as an append-only ROW, so the horizon is computable
+    # from the deactivation row's own clock -- but selecting it needs the reviewer-identity
+    # query, not a column predicate, so it stays operator-supplied for now (C-1 residual).
+    "ReviewerIdentity": {"days": "operator-supplied", "column": "createdAt"},
     "ReviewRecord": {"days": PILOT_PLUS_365, "column": "decidedAt"},
     "QuarantinedEvent": {"days": PILOT_PLUS_365, "column": "insertedAt"},
     "KnowledgeUpdate": {"days": PILOT_PLUS_365, "column": "createdAt"},
@@ -121,15 +125,47 @@ def counts(state: dict) -> dict:
     return {t: (parsed.get(t, 0) if t in present else None) for t in POLICY}
 
 
-def oldest_consumer_position(state: dict) -> str:
-    """C-4: the lowest watermark any consumer holds, as text. Empty when there is none."""
-    out = db_backup.psql(state, 'select coalesce(min("positionXid")::text, \'\') '
-                                'from "ObservationConsumerPosition"')
-    return out.strip().splitlines()[0].strip() if out.strip() else ""
+def unread_before(state: dict, column: str, days: int) -> int:
+    """C-4: how many events older than the horizon are still UNREAD by some consumer.
+
+    Replay is ordered on `("commitXid", "seq")` and a consumer position is a **watermark XID**,
+    so an event is unread by a consumer whose `positionXid` is below the event's `commitXid`.
+    Deleting an unread event turns at-least-once delivery into at-most-once, which is loss and
+    not redelivery.
+
+    Returns 0 when there is no consumer at all — nothing is waiting, so nothing can be skipped.
+    That replaces a blanket refusal: the first version refused whenever ANY position row
+    existed, which made the check impossible to satisfy rather than safe.
+
+    A count that cannot be read returns -1, and the caller refuses on anything but 0.
+    """
+    horizon = f"now() - interval '{int(days)} days'"
+    sql = ('select count(*) from "ObservationEvent" e '
+           f"where e.{quote(column)} < {horizon} "
+           'and exists (select 1 from "ObservationConsumerPosition" p '
+           'where p."positionXid" < e."commitXid")')
+    out = db_backup.psql(state, sql)
+    try:
+        return int(out.strip().splitlines()[0])
+    except (ValueError, IndexError):
+        return -1  # unreadable: fail closed
 
 
-def plan(state: dict, now: datetime | None = None) -> dict:
-    """What `apply` would delete, and why every other table is excluded. Writes nothing."""
+def consumer_count(state: dict) -> int:
+    out = db_backup.psql(state, 'select count(*) from "ObservationConsumerPosition"')
+    try:
+        return int(out.strip().splitlines()[0])
+    except (ValueError, IndexError):
+        return -1
+
+
+def plan(state: dict, now: datetime | None = None, operator_ids: dict | None = None) -> dict:
+    """What `apply` would delete, and why every other table is excluded. Writes nothing.
+
+    `operator_ids`: {table: [id, ...]} for the families whose horizon the schema cannot express
+    (conflict **C-1**). An id the operator names is still subject to every other safeguard --
+    C-2's reference count in particular -- so naming one is a request, not an instruction.
+    """
     now = now or datetime.now(timezone.utc)
     before = counts(state)
     items = []
@@ -143,10 +179,18 @@ def plan(state: dict, now: datetime | None = None) -> dict:
                           "excluded": "pilot + 365 days: the pilot has no recorded end date, so "
                                       "nothing has expired"})
             continue
-        if days == "not-computable" or column is None:
+        if days == "operator-supplied":
+            selected_ids = (operator_ids or {}).get(table) or []
+            items.append({"table": table, "selected": len(selected_ids), "ids": selected_ids,
+                          "column": column, "days": days,
+                          "excluded": None if selected_ids else
+                          "no deactivation timestamp exists on this schema (conflict C-1), so "
+                          "the horizon must be supplied with --deactivated-before and --id; "
+                          "none was"})
+            continue
+        if column is None:
             items.append({"table": table, "selected": 0,
-                          "excluded": "the adopted period is not computable on this schema "
-                                      "(conflict C-1)"})
+                          "excluded": "the table carries no timestamp of its own (conflict C-8)"})
             continue
         horizon_sql = f"now() - interval '{int(days)} days'"
         selected = db_backup.psql(
@@ -158,8 +202,34 @@ def plan(state: dict, now: datetime | None = None) -> dict:
         items.append({"table": table, "selected": n, "days": int(days), "column": column,
                       "excluded": None})
     return {"at": now.isoformat(), "counts_before": before, "items": items,
-            "oldest_consumer_position": oldest_consumer_position(state),
+            "consumers": consumer_count(state),
             "total_selected": sum(i["selected"] for i in items)}
+
+
+def parse_operator_ids(pairs: list, deactivated_before: str) -> dict:
+    """`["User=u-1"]` -> {"User": ["u-1"]}, and only for families whose period is operator-supplied.
+
+    `--deactivated-before` is REQUIRED whenever an id is named: without a recorded instant the
+    deletion has no horizon at all, which is the whole of conflict C-1.
+    """
+    out: dict = {}
+    for pair in pairs or []:
+        table, _, value = pair.partition("=")
+        if table not in POLICY or POLICY[table]["days"] != "operator-supplied":
+            raise Refusal(f"--id is only for a family whose horizon the schema cannot express; "
+                          f"{table!r} is not one")
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value or ""):
+            raise Refusal(f"refusing id {value!r}: unusable")
+        out.setdefault(table, []).append(value)
+    if out and not deactivated_before:
+        raise Refusal("--deactivated-before is required with --id (conflict C-1): a deletion "
+                      "with no recorded horizon is not retention")
+    if deactivated_before:
+        try:
+            datetime.fromisoformat(deactivated_before.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise Refusal(f"--deactivated-before {deactivated_before!r} is not an instant") from exc
+    return out
 
 
 def guard_disposable(state: dict, confirm: str) -> None:
@@ -184,9 +254,10 @@ def guard_user_references(state: dict) -> None:
                           "while a retained row references it")
 
 
-def apply(state: dict, out_dir: Path, now: datetime | None = None) -> dict:
+def apply(state: dict, out_dir: Path, now: datetime | None = None,
+          operator_ids: dict | None = None) -> dict:
     """Backup, delete exactly what `plan` selected, then verify the difference."""
-    planned = plan(state, now)
+    planned = plan(state, now, operator_ids)
     record = {"plan": planned, "deleted": {}, "dump": None, "verified": False}
     if planned["total_selected"] == 0:
         record["note"] = "nothing has expired under the adopted periods; no row was deleted"
@@ -204,15 +275,24 @@ def apply(state: dict, out_dir: Path, now: datetime | None = None) -> dict:
         if item["excluded"] or not item["selected"]:
             continue
         table, column, days = item["table"], item["column"], item["days"]
+        if days == "operator-supplied":
+            # C-1: the horizon came from the operator, so the rows are named, not matched.
+            # Every other safeguard still applies: C-2's reference count runs first.
+            if table == "User":
+                guard_user_references(state)
+            ids = ", ".join("'" + i.replace("'", "''") + "'" for i in item["ids"])
+            db_backup.psql(state, f'delete from {quote(table)} where "id" in ({ids})')
+            record["deleted"][table] = item["selected"]
+            continue
         if table == "User":
             guard_user_references(state)
         if table == "ObservationEvent":
-            watermark = planned["oldest_consumer_position"]
-            if watermark:
+            unread = unread_before(state, column, days)
+            if unread != 0:
                 raise Refusal(
-                    f"C-4: a consumer holds position {watermark}; deleting observation events "
-                    "behind an unfinished consumer turns at-least-once delivery into "
-                    "at-most-once. Refusing.")
+                    f"C-4: {unread} expired observation event(s) are still unread by a consumer "
+                    "(or the count could not be read); deleting them would turn at-least-once "
+                    "delivery into at-most-once. Refusing.")
         db_backup.psql(state, f'delete from {quote(table)} '
                               f"where {quote(column)} < now() - interval '{int(days)} days'")
         record["deleted"][table] = item["selected"]
@@ -250,6 +330,12 @@ def main(argv=None) -> int:
     ap.add_argument("--yes", action="store_true", help="required for apply")
     ap.add_argument("--disposable-confirm", default="",
                     help="required for apply: repeat the project name")
+    ap.add_argument("--deactivated-before", default="",
+                    help="C-1: the instant the named ids were deactivated before. The schema "
+                         "carries no deactivation timestamp, so the operator supplies it.")
+    ap.add_argument("--id", action="append", default=[], metavar="TABLE=ID",
+                    help="C-1: a row the operator names as past its horizon, e.g. User=u-1. "
+                         "Repeatable. Every other safeguard still applies.")
     args = ap.parse_args(argv)
     if args.action == "apply" and not args.yes:
         print("apply deletes rows: pass --yes", file=sys.stderr)
@@ -257,11 +343,12 @@ def main(argv=None) -> int:
     try:
         state = p3.load_state(args.root, args.project)
         out_dir = args.out or (Path(state["work"]) / "retention")
+        operator_ids = parse_operator_ids(args.id, args.deactivated_before)
         if args.action == "plan":
-            print(json.dumps(plan(state), indent=2, sort_keys=True))
+            print(json.dumps(plan(state, None, operator_ids), indent=2, sort_keys=True))
         else:
             guard_disposable(state, args.disposable_confirm)
-            print(json.dumps(apply(state, out_dir), indent=2, sort_keys=True))
+            print(json.dumps(apply(state, out_dir, None, operator_ids), indent=2, sort_keys=True))
     except (Refusal, p3.HarnessError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

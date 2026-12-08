@@ -158,9 +158,11 @@ def bucket_quantile(buckets: dict, q: float):
 class StreamReader(threading.Thread):
     """One SSE consumer. Records arrival latency per update frame, on this host's clock."""
 
-    def __init__(self, url: str, token: str, stop: threading.Event):
+    def __init__(self, url: str, token: str, stop: threading.Event, context=None):
+        """`context`: an ssl.SSLContext for an https URL (N-5). None keeps the plain behaviour."""
         super().__init__(daemon=True)
         self.url, self.token, self.stop = url, token, stop
+        self.context = context
         self.latencies: list = []
         # (monotonic at arrival, latency ms), so the recovery window after a
         # burst can be cut out of the same run rather than inferred from another.
@@ -172,7 +174,7 @@ class StreamReader(threading.Thread):
         request = urllib.request.Request(self.url, headers={
             "Authorization": f"Bearer {self.token}", "Accept": "text/event-stream"})
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with urllib.request.urlopen(request, timeout=30, context=self.context) as response:
                 event, data = None, None
                 for raw in response:
                     if self.stop.is_set():
