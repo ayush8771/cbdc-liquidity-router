@@ -39,6 +39,19 @@ person. The pilot is technically complete and governance-blocked.
 > `/metrics` and `/ready`, the retention position (**N-8**), and the OpenAPI
 > reconciliation (criterion 8's neighbourhood, Phase 2 **M0**).
 >
+> **Second addendum, 8 December 2026, after the owner's decisions.** **Criterion
+> 10 moves from 2 of 4 to 3 of 4**: Gate 1 is **DECIDED-CLOSED**, which is what
+> the criterion asks for — a *decision*, with its rationale. Nothing else moves.
+> **Criterion 5 is still NOT MET**; **criterion 9's figures are still 3.7-S's,
+> measured without TLS**, even though the TLS checks now run in CI
+> (`phase3-hardening` run 47997106240: tls 24/24, faults 32/32, egress 27/27 and
+> 26/26, drills 58 passed, restore 9/9, verdict `RESULT: OK`) — **a green
+> hardening run is not release-security acceptance evidence**, and its own H-5
+> summary says so. Retention's **R-1 is decided** and the maintenance path is
+> evidenced **on disposable databases only**, so **N-8 stays MANDATORY and
+> UNMET**. The OpenAPI files are the owner's **normative candidates** with the
+> independent sign-offs **not** claimed, so **Phase 2 M0 stays OPEN**.
+>
 > **Criterion 5 stays NOT MET** — its exposed half needs **Gate 4** and
 > **E-8**, which **D-26 §1.1** says solo approval cannot substitute for — and
 > **criterion 10 stays PARTIAL**, two of four gates decided, until **Gate 1** is
@@ -57,7 +70,7 @@ person. The pilot is technically complete and governance-blocked.
 | 7 | Every presented value carries a provenance and freshness label | **MET** |
 | 8 | No user-facing claim exceeds Phase 1 evidence or breaks §4.2 | **MET** in code; the wording limit is not formally adopted (`G1-B`) |
 | 9 | The latency budget is a recorded number and load tests measure against it | **MET** |
-| 10 | Each gate has a written decision record, with any waiver and rationale | **PARTIAL** — 2 of 4 |
+| 10 | Each gate has a written decision record, with any waiver and rationale | **PARTIAL — 3 of 4** since 8 December 2026. **Gate 1 is DECIDED-CLOSED** (**D-F9**, `PHASE3_GATE1_APPROVAL.md` v1.1: G1-A declined, G1-B/C moot, activation preserved through a fresh G1-A plus G1-C). Gate 2 **APPROVED**, Gate 3 **APPROVED** for two sources. **Gate 4 alone is undecided**, and it is undecidable without **E-8** |
 | 11 | Criterion 1 met only by Gate-3-passed providers at 3.3-L; status documents name the exit reached | **MET**, with one documentation conflict |
 | 12 | The pilot boundary holds: no funds, no settlement, no real CBDC ledger | **MET** |
 
