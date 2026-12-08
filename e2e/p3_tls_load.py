@@ -33,7 +33,6 @@ import argparse
 import json
 import socket
 import ssl
-import statistics
 import sys
 import threading
 import time
@@ -48,6 +47,7 @@ import p3_stack as p3  # noqa: E402
 LOOPBACK = "127.0.0.1"
 HEALTH_PATH = "/api/v1/health"
 REQUESTS = 200          # per listener, interleaved so drift cannot favour one
+REQUEST_INTERVAL_S = 0.1  # 10 requests/s across both listeners, below the shared 20/s nginx limit
 ARRIVAL_BUDGET_MS = pl.BUDGET_MS  # AD-8 §3.1, as a NECESSARY condition only
 
 results: list = []
@@ -105,15 +105,18 @@ def compare_request_latency(state: dict, ca: Path, token: str) -> dict:
                      else request_once(tls_port, context, token))
             if value is not None:
                 bucket.append(value)
+            time.sleep(REQUEST_INTERVAL_S)
     return {"plaintext_ms": pl.percentiles(plain), "tls_ms": pl.percentiles(tls)}
 
 
-def stream_over_tls(state: dict, ca: Path, token: str, seconds: float, streams: int) -> dict:
+def stream_over_tls(state: dict, ca: Path, tokens: list[str], seconds: float, streams: int) -> dict:
     """The shipped StreamReader, over TLS, with a verifying context."""
     url = f"https://localhost:{state['tls']['port']}{pl.STREAM_PATH}"
     context = tls_context(ca)
     stop = threading.Event()
-    readers = [pl.StreamReader(url, token, stop, context=context) for _ in range(streams)]
+    # Spread readers across fixture identities. The backend allows three streams per user.
+    readers = [pl.StreamReader(url, tokens[index % len(tokens)], stop, context=context)
+               for index in range(streams)]
     for reader in readers:
         reader.start()
     time.sleep(2)  # the snapshot arrives before the measured window
@@ -125,6 +128,7 @@ def stream_over_tls(state: dict, ca: Path, token: str, seconds: float, streams: 
         reader.join(timeout=10)
     frames = {key: sum(r.frames[key] for r in readers) for key in readers[0].frames}
     return {"window_s": round(window, 1), "frames": frames,
+            "updates_per_reader": [reader.frames["update"] for reader in readers],
             "errors": [r.error for r in readers if r.error],
             "arrival_ms": pl.percentiles([ms for r in readers for ms in r.latencies])}
 
@@ -134,6 +138,7 @@ def run_checks(state: dict, seconds: int, streams: int) -> None:
     ca = Path(state["tls"]["dir"]) / "ca.crt"
     tokens = json.loads((work / "smoke-tokens.json").read_text(encoding="utf-8"))
     token = tokens["analyst"]["token"]
+    stream_tokens = [entry["token"] for entry in tokens.values()]
     info(f"plaintext on {state['port']}, TLS on {state['tls']['port']}, CA {ca}")
 
     # --- 0. both listeners answer, and the TLS one really is TLS (verified against the run's CA).
@@ -163,12 +168,12 @@ def run_checks(state: dict, seconds: int, streams: int) -> None:
                f"{tls['p95']} ms of {ARRIVAL_BUDGET_MS['p95']} ms")
 
     # --- 2. SSE arrival over TLS, at the default rate.
-    base = stream_over_tls(state, ca, token, seconds=min(seconds, 30), streams=streams)
+    base = stream_over_tls(state, ca, stream_tokens, seconds=min(seconds, 30), streams=streams)
     info(f"TLS stream, default rate: {json.dumps(base['frames'])} in {base['window_s']} s")
     record("the stream does not stall over TLS: updates keep arriving on every reader "
            "(the regression guard for the hidden X-Accel-Buffering header)",
-           base["frames"]["update"] >= streams and not base["errors"],
-           f"{base['frames']['update']} updates, errors {base['errors'] or 'none'}")
+           min(base["updates_per_reader"]) >= 1 and not base["errors"],
+           f"updates per reader {base['updates_per_reader']}, errors {base['errors'] or 'none'}")
     if base["arrival_ms"]:
         info(f"arrival over TLS, default rate: {json.dumps(base['arrival_ms'])}")
         record("arrival p95 over TLS is inside AD-8 §3.1's p95, as a NECESSARY condition",
@@ -178,12 +183,12 @@ def run_checks(state: dict, seconds: int, streams: int) -> None:
     # --- 3. the authorized synthetic sustained mode: 20 events/s, over TLS.
     pl.set_load_mode(state, "sustained")
     time.sleep(3)
-    loaded = stream_over_tls(state, ca, token, seconds=seconds, streams=streams)
+    loaded = stream_over_tls(state, ca, stream_tokens, seconds=seconds, streams=streams)
     info(f"TLS stream, sustained (20/s): {json.dumps(loaded['frames'])} in {loaded['window_s']} s")
     record("under the authorized synthetic sustained load (20 events/s), the TLS stream keeps "
            "delivering on every reader",
-           loaded["frames"]["update"] >= streams * 5 and not loaded["errors"],
-           f"{loaded['frames']['update']} updates, errors {loaded['errors'] or 'none'}")
+           min(loaded["updates_per_reader"]) >= 5 and not loaded["errors"],
+           f"updates per reader {loaded['updates_per_reader']}, errors {loaded['errors'] or 'none'}")
     if loaded["arrival_ms"]:
         info(f"arrival over TLS, sustained: {json.dumps(loaded['arrival_ms'])}")
         record("and arrival p95 over TLS under sustained load is inside AD-8 §3.1's p95, as a "
@@ -201,7 +206,7 @@ def run_checks(state: dict, seconds: int, streams: int) -> None:
         record(f"the {label} port is published on loopback ONLY, as Docker reports it (D-16)",
                binding.startswith("127.0.0.1:"), binding or "no binding reported")
 
-    print("\nRECORDED FIGURES (developer machine, single host, no competing load):", flush=True)
+    print("\nRECORDED FIGURES (single host, runner contention unmeasured):", flush=True)
     print(json.dumps({"request_latency": latency, "stream_default": base.get("arrival_ms"),
                       "stream_sustained": loaded.get("arrival_ms"),
                       "frames_default": base["frames"], "frames_sustained": loaded["frames"]},

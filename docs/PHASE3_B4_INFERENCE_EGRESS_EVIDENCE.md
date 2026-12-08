@@ -102,14 +102,16 @@ the owner's act and is deliberately withheld.**
 |---|---|
 | **1. Design approved** | **MET.** AD-10 §3.2 and §3.6 are approved documents |
 | **2. Implemented** | **MET as code**, with one deviation disclosed: AD-10 §3.6 stage 2 names *"Dev D implements, Dev B reviews"*. **There is no Dev D and no Dev B** (**D-26**), so the implementation has **no second-person review** |
-| **3. Evidence** | **PARTLY MET, and this is the one that matters.** §3.6 stage 3 requires *"probes 1–8, the §3.4 invariants, AD-6 T-1, T-2, T-6, T-7 and `e2e/stack-security.py` pass **in CI on the merged commit**"*. Probes 1 to 8 pass — **on a developer machine, not in CI** (**L-13**) — and **no workflow dispatches this harness**. T-7 passes in CI on this branch; T-1, T-2, T-6 and `stack-security.py` pass in CI on their own jobs, but **not as part of one run on a merged commit carrying the overlay** |
+| **3. Evidence** | **PARTLY MET, and closer than it was.** §3.6 stage 3 requires *"probes 1–8, the §3.4 invariants, AD-6 T-1, T-2, T-6, T-7 and `e2e/stack-security.py` pass **in CI on the merged commit**"*. **Probes 1 to 8 now run in CI**: `phase3-hardening.yml`'s `inference_egress` job, added 8 December 2026, dispatches this harness with both its positive controls and its negative control, and the `summary` job fails unless it passes. **What is still not satisfied**: the run is a **manual dispatch on a branch**, not a push run **on the merged commit**, and T-1, T-2, T-6 and `stack-security.py` pass in CI on their **own** jobs, not as part of one run carrying the overlay. **`phase3-hardening` is also not a required check, by design** |
 | **4. Closed** | **NOT RECORDED.** It is the owner's record, and the owner's instruction was *"not automatic closure"* |
 
 **Three things would have to change before stage 4 could honestly be recorded:**
 
-1. **the evidence has to run in CI on the merged commit**, which means a
-   workflow that dispatches `e2e/p3_inference_egress.py` — `phase3-hardening.yml`
-   is the natural home and **this is not yet added to it**;
+1. **the evidence has to run in CI on the merged commit.** The workflow now
+   exists (`phase3-hardening.yml`'s `inference_egress` job, 8 December 2026), so
+   what remains is narrower: a run **on the merged commit** rather than a manual
+   dispatch on a branch, and the §3.4 invariants and T-1/T-2/T-6 in the **same**
+   run;
 2. **the overlay would have to be in force where it matters.** It is **off by
    default**, so the default stack is still the unisolated D-24 default: today
    the control *exists* and is *not applied*. Making it the default is a change

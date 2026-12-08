@@ -505,3 +505,31 @@ an owner decision, because it changes what the TLS evidence is measured on.
 - **No milestone is reached or reopened** by this round. It is finalization
   work, not a milestone.
 - **It is not an independent review**: **D-26**, **D-20 unsatisfied**.
+
+## Takeover verification, 8 December 2026
+
+Draft PR #50 targets `main` at `18d3643`. Its 25 PR checks passed. The
+[manual hardening dispatch](https://github.com/ayush8771/cbdc-liquidity-router/actions/runs/48000896997)
+on that commit failed overall. Its verdict only received five of eight job
+results. The individual jobs still provide scoped evidence.
+
+- **N-8** — retention passed 29/29 against a disposable database. R-5 option A
+  keeps the existing private grants. N-8 remains mandatory and unmet pending
+  separately authorized enforcement and the remaining policy prerequisites.
+- **N-4 / E-2** — inference egress passed 23/23, including the working negative
+  control. AD-10 §3.6 still needs evidence on the merged commit, including its
+  other required checks, and independent review. The overlay stays opt-in,
+  E-2 stays open, and G4-E remains the owner's decision.
+- **N-5** — TLS load passed 7/10. It reported p95 of 3.1 ms for plaintext
+  requests, 4.8 ms for TLS requests, and 373.7 ms and 226.1 ms for baseline
+  and sustained SSE arrival. Only 51 of 200 requests per listener returned
+  successfully, and SSE connections received HTTP 429. These are partial
+  measurements from a failed job. Criterion 9 still uses the 3.7-S browser
+  figures measured over plaintext.
+
+The local follow-up wires all eight job results into the fail-closed verdict,
+paces paired requests below the shared nginx limit, and distributes readers
+across existing fixture identities within the backend per-user limit for the
+four-reader run. It checks updates per reader and preserves certificate
+verification and both rate limits. A live run of the corrected code is pending.
+Gate 4 stays closed.

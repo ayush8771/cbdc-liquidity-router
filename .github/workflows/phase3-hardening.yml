@@ -16,8 +16,9 @@ name: phase3-hardening
 #     workflow reproduces the checks; it does not restate their numbers.
 #   * A shared runner has unknown contention, so nothing timing-related here is comparable
 #     to 3.7-L's or 3.7-S's measurements.
-#   * Official exit criterion 9's figures are 3.7-S's, measured WITHOUT TLS. TLS capacity
-#     and latency remain UNMEASURED.
+#   * Official exit criterion 9's figures are 3.7-S's, measured WITHOUT TLS. The TLS load
+#     check measures request and SSE arrival latency. Criterion 9's browser chain under
+#     TLS remains UNMEASURED.
 #   * Official exit criterion 5 is NOT met: its exposed half needs Gate 4 and E-8, which
 #     D-26 §1.1 says solo approval cannot substitute for.
 #   * 3.7-L L-13 is only PARTLY addressed. These checks becoming repeatable does not
@@ -420,9 +421,10 @@ jobs:
           # vocabulary, so this interpolation cannot carry arbitrary text. The value is read
           # from the environment, never spliced into the command line.
           RESULTS: >-
-            ${{ format('{{"tls":"{0}","faults":"{1}","egress":"{2}","drills":"{3}","restore":"{4}"}}',
+            ${{ format('{{"tls":"{0}","faults":"{1}","egress":"{2}","drills":"{3}","restore":"{4}","inference_egress":"{5}","retention":"{6}","tls_load":"{7}"}}',
                 needs.tls.result, needs.faults.result, needs.egress.result,
-                needs.drills.result, needs.restore.result) }}
+                needs.drills.result, needs.restore.result, needs.inference_egress.result,
+                needs.retention.result, needs.tls_load.result) }}
         run: |
           set -euo pipefail
           python -I infra/scripts/hardening_summary.py \

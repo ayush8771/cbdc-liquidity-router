@@ -20,6 +20,7 @@ is never a pass.**
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -211,6 +212,14 @@ def test_the_summary_job_runs_the_tested_script(jobs: dict):
     assert "--selection" in body and "--results" in body
 
 
+def test_summary_receives_each_dependency_result(jobs: dict):
+    step = next(step for step in jobs["summary"]["steps"] if step.get("name") == "verdict")
+    expression = step["env"]["RESULTS"]
+    template = expression.split("'")[1]
+    dependencies = re.findall(r"needs\.(\w+)\.result", expression)
+    assert json.loads(template.format(*dependencies)) == {job: job for job in CHECK_JOBS}
+
+
 def test_the_openssl_prerequisite_fails_closed(jobs: dict):
     """H-2. An older runner must fail the job, not skip its only real step.
 
@@ -261,7 +270,7 @@ def test_the_workflow_documents_its_evidence_limitations():
     assert "EVIDENCE LIMITATIONS" in prose
     assert "NOT release evidence" in prose
     assert "L-13" in prose and "criterion 5" in prose and "criterion 9" in prose
-    assert "UNMEASURED" in prose, "TLS capacity and latency must be stated as unmeasured"
+    assert "browser chain under TLS remains UNMEASURED" in prose
 
 
 def test_the_safeguards_are_preserved():
