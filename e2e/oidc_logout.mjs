@@ -69,6 +69,49 @@ try {
   await continueButton.waitFor();
   await login();
   console.log("PASS retry revokes and clears the cookie, reload stays signed out, and fresh sign-in works");
+
+  const blocked = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await blocked.addInitScript(() => {
+    Object.defineProperty(window, "sessionStorage", {
+      get() { throw new DOMException("Blocked for this test", "SecurityError"); },
+    });
+  });
+  const blockedContinue = blocked.getByRole("button", { name: "Continue to sign-in" });
+  const blockedSignOut = blocked.getByRole("button", { name: "Sign out", exact: true });
+  const blockedRetry = blocked.getByRole("button", { name: "Retry sign-out" });
+
+  async function confirmAndSignIn(expected) {
+    const response = blocked.waitForResponse((result) => result.url() === logout);
+    await blockedRetry.click();
+    assert.equal((await response).status(), expected);
+    await blockedContinue.click();
+    const username = blocked.locator("#username");
+    await username.or(blockedSignOut).waitFor();
+    if (await username.isVisible()) {
+      await username.fill("u-analyst-1");
+      await blocked.locator("#password").fill(password);
+      await blocked.locator("#kc-login").click();
+    }
+    await blockedSignOut.waitFor();
+    assert.equal(new URL(blocked.url()).hash, "");
+    assert.equal((await blocked.request.get(me)).status(), 200);
+  }
+
+  await blocked.goto(origin.href);
+  await confirmAndSignIn(401);
+  await blocked.route(logout, (route) => route.abort("failed"), { times: 1 });
+  const failed = blocked.waitForEvent("requestfailed", (request) => request.url() === logout);
+  await blockedSignOut.click();
+  await failed;
+  await blocked.reload();
+  await blockedRetry.waitFor();
+  assert.equal(await blockedSignOut.count(), 0);
+  assert.equal((await blocked.request.get(me)).status(), 200);
+  await confirmAndSignIn(204);
+  await blocked.reload();
+  await blockedRetry.waitFor();
+  assert.equal(await blockedSignOut.count(), 0);
+  console.log("PASS blocked storage permits explicit sign-in after 401 and 204 while reload stays fail-closed");
 } finally {
   await browser.close();
 }

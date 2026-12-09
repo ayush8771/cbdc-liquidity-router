@@ -184,6 +184,57 @@ describe("oidc mode: sign-in and sign-out", () => {
     expect(navigate).toHaveBeenCalledWith(LOGIN_PATH);
   });
 
+  it.each([204, 401])("allows explicit sign-in after HTTP %s when storage is blocked", async (status) => {
+    const storage = vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+      throw new DOMException("Blocked", "SecurityError");
+    });
+    try {
+      const navigate = vi.fn();
+      const { impl, calls } = fetchDouble([
+        () => envelope(500, "INTERNAL_ERROR"),
+        () => new Response(null, { status }),
+        () => json(ME),
+      ]);
+      const fresh = renderOidc({ fetchImpl: impl, navigate });
+      expect(fresh.value?.sessionNotice).toBe("logoutUnconfirmed");
+      expect(calls).toHaveLength(0);
+      fresh.value!.startSignIn();
+      expect(navigate).not.toHaveBeenCalled();
+      fresh.value!.signOut();
+      await waitFor(() => expect(calls).toHaveLength(1));
+      fresh.unmount();
+
+      const reloaded = renderOidc({ fetchImpl: impl, navigate });
+      expect(reloaded.value?.sessionNotice).toBe("logoutUnconfirmed");
+      expect(calls).toHaveLength(1);
+      reloaded.value!.signOut();
+      await waitFor(() => expect(reloaded.value?.sessionNotice).toBeNull());
+      reloaded.value!.startSignIn();
+      expect(navigate).toHaveBeenCalledWith(`${LOGIN_PATH}?storage=fallback`);
+      reloaded.unmount();
+
+      const receipt = "a".repeat(43);
+      window.history.replaceState(null, "", `/#oidc-return=${receipt}`);
+      const unmatched = renderOidc({ fetchImpl: impl });
+      expect(unmatched.value?.status).toBe("signedOut");
+      expect(calls).toHaveLength(2);
+      unmatched.unmount();
+
+      document.cookie = `cbdc_oidc_return=${receipt}; Path=/`;
+      const returned = renderOidc({ fetchImpl: impl });
+      await waitFor(() => expect(returned.value?.status).toBe("signedIn"));
+      expect(window.location.hash).toBe("");
+      expect(document.cookie).not.toContain("cbdc_oidc_return");
+      returned.unmount();
+      expect(renderOidc({ fetchImpl: impl }).value?.status).toBe("signedOut");
+      expect(calls).toHaveLength(3);
+    } finally {
+      storage.mockRestore();
+      window.history.replaceState(null, "", "/");
+      document.cookie = "cbdc_oidc_return=; Path=/; Max-Age=0";
+    }
+  });
+
   it("keeps no credential in sessionStorage at any point", async () => {
     const { impl } = fetchDouble([() => json(ME)]);
     renderOidc({ fetchImpl: impl });

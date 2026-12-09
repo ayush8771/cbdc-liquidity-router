@@ -107,6 +107,8 @@ A listed document that is missing, or an empty UI folder, **fails** the check; i
 
 ### Branch-protection settings (repository admin; not made by the pull request)
 
+The [PR #50 exception record](reviews/PR50_REVIEW_FOLLOW_UP.md#owner-decision--manual-merge-control-for-pr-50) documents the owner's conditional manual enforcement for that PR alone. Required CI and independent approvals remain mandatory, and GitHub does not enforce these manual conditions.
+
 For `feature/phase3-platform` (a branch protection rule, or an equivalent ruleset):
 
 | Setting | Value |

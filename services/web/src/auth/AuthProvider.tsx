@@ -7,7 +7,7 @@ import { tokenStore, type TokenStore } from "./tokenStore";
 
 const LOGOUT_KEY = "cbdc.oidcLogoutPending";
 
-function logoutPending(): boolean {
+function logoutPending(): boolean | null {
   try {
     const storage = window.sessionStorage;
     const pending = storage.getItem(LOGOUT_KEY) === "1";
@@ -16,8 +16,23 @@ function logoutPending(): boolean {
     return pending;
   } catch {
     // Restoration requires access to this tab's pending sign-out state.
-    return true;
+    return null;
   }
+}
+
+// Only a fresh server callback can supply both halves of this short-lived receipt.
+function returnCookieName(): string {
+  return window.location.protocol === "https:" ? "__Host-cbdc_oidc_return" : "cbdc_oidc_return";
+}
+
+function clearReturnReceipt(): void {
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${returnCookieName()}=; Path=/; SameSite=Strict; Max-Age=0${secure}`;
+}
+
+function explicitLoginReturned(): boolean {
+  const match = /^#oidc-return=([A-Za-z0-9_-]{43})$/.exec(window.location.hash);
+  return match !== null && document.cookie.split("; ").includes(`${returnCookieName()}=${match[1]}`);
 }
 
 function rememberLogout(pending: boolean): void {
@@ -116,7 +131,8 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
   const mode = authMode ?? authModeFromEnv(import.meta.env.VITE_AUTH_MODE);
   const cookieSession = mode === "oidc";
   const [session, setSession] = useState<Session>(() => {
-    const pending = cookieSession && logoutPending();
+    const storagePending = cookieSession ? logoutPending() : false;
+    const pending = storagePending === true || (storagePending === null && !explicitLoginReturned());
     return {
       status: !pending && (cookieSession || store.get()) ? "restoring" : "signedOut",
       user: null,
@@ -146,6 +162,10 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
   // hold: check once, then decide.
   useEffect(() => {
     if (session.status !== "restoring") return;
+    if (explicitLoginReturned()) {
+      clearReturnReceipt();
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
     const attempt = attempts.next();
     void fetchMe(api).then(
       (user) => {
@@ -189,7 +209,10 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
     endSessionEpoch();
     const attempt = attempts.next();
     store.clear();
-    if (cookieSession) rememberLogout(true);
+    if (cookieSession) {
+      rememberLogout(true);
+      clearReturnReceipt();
+    }
     setSession({ status: "signedOut", user: null, notice: cookieSession ? "logoutUnconfirmed" : null });
     // The server-side session must end too (contract v0.5 §3). The local state
     // is cleared first and whatever the request does: a failed sign-out must
@@ -221,9 +244,12 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
   // Contract v0.5 §3: a plain top-level navigation, never a form submit, so
   // CSP form-action 'self' needs no identity-provider origin.
   const startSignIn = useCallback(() => {
-    if (!cookieSession || session.notice === "logoutUnconfirmed" || logoutPending()) return;
-    if (navigate) navigate(LOGIN_PATH);
-    else globalThis.location.assign(LOGIN_PATH);
+    if (!cookieSession || session.notice === "logoutUnconfirmed") return;
+    const pending = logoutPending();
+    if (pending === true) return;
+    const path = pending === null ? `${LOGIN_PATH}?storage=fallback` : LOGIN_PATH;
+    if (navigate) navigate(path);
+    else globalThis.location.assign(path);
   }, [cookieSession, navigate, session.notice]);
 
   const openObservationStream = useCallback(
