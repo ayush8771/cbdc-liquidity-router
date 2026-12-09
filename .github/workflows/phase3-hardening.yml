@@ -85,6 +85,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Initialize evidence files
+        run: |
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/tls-output.txt"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -128,13 +131,13 @@ jobs:
       - name: p3_tls.py --up
         run: |
           set -o pipefail
-          python e2e/p3_tls.py --up 2>&1 | tee tls-output.txt
+          python e2e/p3_tls.py --up 2>&1 | tee "$RUNNER_TEMP/tls-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase3-hardening-tls
-          path: tls-output.txt
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/tls-output.txt
+          if-no-files-found: error
 
   # 3.7-L S2. Real network faults against loopback endpoints the check starts itself: a real
   # TLS handshake against expired, wrong-host and untrusted-CA certificates, a real resolver
@@ -146,6 +149,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Initialize evidence files
+        run: |
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/faults-output.txt"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -189,13 +195,13 @@ jobs:
       - name: live_fault_check.py
         run: |
           set -o pipefail
-          python -I infra/ecb_fetch/live_fault_check.py 2>&1 | tee faults-output.txt
+          python -I infra/ecb_fetch/live_fault_check.py 2>&1 | tee "$RUNNER_TEMP/faults-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase3-hardening-faults
-          path: faults-output.txt
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/faults-output.txt
+          if-no-files-found: error
 
   # 3.7-L S3. A-9 T-5 egress confinement asserted from INSIDE the service container, plus the
   # pre-existing fetcher-side check. Direct outbound must be impossible even to the single
@@ -205,24 +211,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Initialize evidence files
+        run: |
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/egress-service-output.txt"
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/egress-fetcher-output.txt"
       - uses: actions/checkout@v4
       - name: egress-check-service (service container, 3.7-L S3)
         run: |
           set -o pipefail
           docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check-service 2>&1 \
-            | tee egress-service-output.txt
+            | tee "$RUNNER_TEMP/egress-service-output.txt"
       - name: egress-check (fetcher side, 3.3-L A-7)
         if: always()
         run: |
           set -o pipefail
           docker compose -f infra/compose.ecb-egress.yaml run --rm egress-check 2>&1 \
-            | tee egress-fetcher-output.txt
+            | tee "$RUNNER_TEMP/egress-fetcher-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase3-hardening-egress
-          path: egress-*-output.txt
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/egress-*-output.txt
+          if-no-files-found: error
       - name: tear down
         if: always()
         run: docker compose -f infra/compose.ecb-egress.yaml down -v --remove-orphans
@@ -236,6 +246,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Initialize evidence files
+        run: |
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/drills-output.txt"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -251,15 +264,15 @@ jobs:
       - name: p3_drills.py --tls
         run: |
           set -o pipefail
-          python e2e/p3_drills.py --tls --out drills-report.json 2>&1 | tee drills-output.txt
+          python e2e/p3_drills.py --tls --out drills-report.json 2>&1 | tee "$RUNNER_TEMP/drills-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase3-hardening-drills
           path: |
             drills-report.json
-            drills-output.txt
-          if-no-files-found: warn
+            ${{ runner.temp }}/drills-output.txt
+          if-no-files-found: error
 
   # AD-8 §8.3.1. R-5's measured finding: pg_restore restores the tables and NONE of the
   # grants, so recovery is three steps — restore, re-apply the unchanged db-roles.sql, then
@@ -270,6 +283,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Initialize evidence files
+        run: |
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/restore-output.txt"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -280,13 +296,13 @@ jobs:
       - name: restore_privileges_check.py
         run: |
           set -o pipefail
-          python -I infra/scripts/restore_privileges_check.py 2>&1 | tee restore-output.txt
+          python -I infra/scripts/restore_privileges_check.py 2>&1 | tee "$RUNNER_TEMP/restore-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase3-hardening-restore
-          path: restore-output.txt
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/restore-output.txt
+          if-no-files-found: error
 
   # N-4 / E-2, AD-6 Part 2 T-13 and AD-10 §3.6 probes 1 to 8: the engine has no route out.
   # This closes the "not in CI" half of 3.7-L's L-13 for this check. It carries BOTH controls:
@@ -303,6 +319,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Initialize evidence files
+        run: |
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/inference-egress-output.txt"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -314,13 +333,13 @@ jobs:
       - name: p3_inference_egress.py --up (T-13, positive and negative controls)
         run: |
           set -o pipefail
-          python e2e/p3_inference_egress.py --up 2>&1 | tee inference-egress-output.txt
+          python e2e/p3_inference_egress.py --up 2>&1 | tee "$RUNNER_TEMP/inference-egress-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase3-hardening-inference-egress
-          path: inference-egress-output.txt
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/inference-egress-output.txt
+          if-no-files-found: error
 
   # N-8. The retention maintenance path (R-2/R-3), on a DISPOSABLE database and nothing else.
   # The script refuses `apply` on any project this repository's harnesses did not create, so
@@ -331,6 +350,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Initialize evidence files
+        run: |
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/retention-output.txt"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -341,13 +363,13 @@ jobs:
       - name: retention_maintenance_check.py (disposable database only)
         run: |
           set -o pipefail
-          python -I infra/scripts/retention_maintenance_check.py 2>&1 | tee retention-output.txt
+          python -I infra/scripts/retention_maintenance_check.py 2>&1 | tee "$RUNNER_TEMP/retention-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase3-hardening-retention
-          path: retention-output.txt
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/retention-output.txt
+          if-no-files-found: error
 
   # N-5. Load and latency ON THE TLS CONFIGURATION, which Gate 4 prerequisite N-5 records as
   # missing: official exit criterion 9's figures are 3.7-S's, measured on the PLAINTEXT listener.
@@ -362,6 +384,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Initialize evidence files
+        run: |
+          printf '%s\n' 'Check did not reach the harness. See job setup logs.' > "$RUNNER_TEMP/tls-load-output.txt"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -395,13 +420,13 @@ jobs:
       - name: p3_tls_load.py --up (N-5)
         run: |
           set -o pipefail
-          python e2e/p3_tls_load.py --up --seconds 120 --streams 4 2>&1 | tee tls-load-output.txt
+          python e2e/p3_tls_load.py --up --seconds 120 --streams 4 2>&1 | tee "$RUNNER_TEMP/tls-load-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase3-hardening-tls-load
-          path: tls-load-output.txt
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/tls-load-output.txt
+          if-no-files-found: error
 
   # H-1 and H-3. The run's single honest verdict. It reports every check as PASS, FAIL or
   # `not selected`, and FAILS unless every SELECTED job is `success` — a skipped selected job

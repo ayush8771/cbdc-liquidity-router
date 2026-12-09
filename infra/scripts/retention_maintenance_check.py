@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -219,7 +220,33 @@ def main(argv=None) -> int:
 
         # ---- 3. apply: backup, delete the plan, verify.
         out_dir = root / "retention"
-        result = rm.apply(state, out_dir)
+        original_backup = db_backup.backup
+        replacement = "319c7beb-59da-48bc-a2c5-d320f920f804"
+
+        def replace_after_backup(target, path):
+            meta = original_backup(target, path)
+            db_backup.psql(
+                state,
+                'DELETE FROM "SecurityEvent" WHERE "at" < now() - interval ' + "'90 days'; "
+                'INSERT INTO "SecurityEvent" (id, "at", action, outcome) VALUES ' +
+                f"('{replacement}', now() - interval '120 days', 'rate_limited', 'refused')",
+            )
+            return meta
+
+        with patch.object(db_backup, "backup", side_effect=replace_after_backup):
+            try:
+                rm.apply(state, out_dir, confirmation=state["project"])
+            except rm.Refusal as exc:
+                drift_refused = "retention snapshot changed" in str(exc)
+            else:
+                drift_refused = False
+        replacement_count = db_backup.psql(
+            state, f'SELECT count(*) FROM "SecurityEvent" WHERE id = \'{replacement}\''
+        ).strip()
+        record("DB-2: a same-count expired-row replacement after pg_dump refuses the batch",
+               drift_refused and replacement_count == "1" and counts_now(state) == before)
+
+        result = rm.apply(state, out_dir, confirmation=state["project"])
         record("apply took a pre-deletion dump with R-5's own command",
                bool(result["dump"]) and result["dump"]["bytes"] > 0,
                f"{result['dump']['bytes']} bytes, sha256 {result['dump']['sha256'][:12]}")
@@ -260,7 +287,7 @@ def main(argv=None) -> int:
                        "now() - interval '400 days', 'u-ret-1', 'login', 'success', 'rollback', 'Session', 'z')")
         before_refusal = counts_now(state)
         try:
-            rm.apply(state, out_dir, None, operator)
+            rm.apply(state, out_dir, None, operator, confirmation=state["project"])
             record("C-2: the named User is still REFUSED while a retained row references it",
                    False, "it was deleted")
         except rm.Refusal as exc:
@@ -274,7 +301,7 @@ def main(argv=None) -> int:
         # Remove the references the way an operator would have to, then it succeeds: C-2 is an
         # ORDERING rule, not a prohibition, and this proves the guard is not simply "never".
         db_backup.psql(state, 'delete from "AuditLog"; delete from "Session" where true')
-        after_user = rm.apply(state, out_dir, None, operator)
+        after_user = rm.apply(state, out_dir, None, operator, confirmation=state["project"])
         record("C-2: once nothing references it, the same named User is deleted -- the guard is "
                "an ordering rule, not a prohibition",
                after_user["deleted"].get("User") == 1 and after_user["verified"] is True,
@@ -299,7 +326,7 @@ def main(argv=None) -> int:
                "count is read from the watermark rather than assumed", unread_behind >= 1,
                f"{unread_behind} unread")
         try:
-            rm.apply(state, out_dir, None, None)
+            rm.apply(state, out_dir, confirmation=state["project"])
             # ObservationEvent is pilot+365 so it is not selected; the guard is exercised
             # directly above. Recorded as such rather than claimed as a refusal.
             record("C-4: ObservationEvent is pilot + 365, so apply never selects it; the guard "

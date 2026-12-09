@@ -88,7 +88,7 @@ def test_the_confirmation_must_repeat_the_project_name():
 def test_apply_writes_a_refusal_audit_when_the_disposable_identity_is_missing(tmp_path):
     state = {"project": "cbdc-ret-deadbeef"}
     with pytest.raises(rm.Refusal, match="identified disposable"):
-        rm.apply(state, tmp_path)
+        rm.apply(state, tmp_path, confirmation=state["project"])
     [audit] = tmp_path.glob("retention-run-*.json")
     import json
     result = json.loads(audit.read_text(encoding="utf-8"))
@@ -161,3 +161,14 @@ def test_the_c4_guard_is_a_watermark_comparison_not_a_blanket_refusal():
     assert "unread_before" in text
     # And it must refuse on an unreadable count, not pass.
     assert "return -1" in text and "C-4: expired observations remain unread" in text
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"confirmation": ""}, {"confirmation": "wrong"}])
+def test_python_apply_requires_matching_confirmation_before_touching_database(tmp_path, monkeypatch, kwargs):
+    def unexpected(*args):
+        pytest.fail("confirmation must precede fixture verification and database access")
+
+    monkeypatch.setattr(rm, "verify_disposable_target", unexpected)
+    monkeypatch.setattr(rm.db_backup, "psql", unexpected)
+    with pytest.raises(rm.Refusal, match="must repeat the project name"):
+        rm.apply({"project": "cbdc-ret-deadbeef"}, tmp_path, **kwargs)

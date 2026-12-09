@@ -234,7 +234,7 @@ def parse_operator_ids(pairs: list, deactivated_before: str) -> dict:
     return out
 
 
-def guard_disposable(state: dict, confirm: str) -> None:
+def guard_disposable(state: dict, confirm: str | None) -> None:
     project = state["project"]
     if not DISPOSABLE.match(project):
         raise Refusal(
@@ -279,8 +279,14 @@ def apply(state: dict, out_dir: Path, now: datetime | None = None,
     record = {"plan": None, "deleted": {}, "dump": None, "verified": False,
               "outcome": "refused"}
     try:
-        guard_disposable(state, state["project"] if confirmation is None else confirmation)
+        guard_disposable(state, confirmation)
         verify_disposable_target(state)
+        # Capture visibility before planning. A matching snapshot under the write locks
+        # proves that the plan, pg_dump and DELETE see the same committed row versions.
+        snapshot = db_backup.psql(state, "SELECT pg_current_snapshot()").strip()
+        if not re.fullmatch(r"\d+:\d+:(?:\d+(?:,\d+)*)?", snapshot):
+            raise Refusal("could not identify the pre-backup PostgreSQL snapshot")
+        record["snapshot"] = snapshot
         planned = plan(state, now, operator_ids)
         record["plan"] = planned
         if planned["total_selected"] == 0:
@@ -297,7 +303,10 @@ def apply(state: dict, out_dir: Path, now: datetime | None = None,
         before = {table: count for table, count in planned["counts_before"].items() if count is not None}
         cutoff = datetime.fromisoformat(planned["at"]).isoformat()
         selected = {}
-        statements = []
+        statements = [
+            f"IF pg_current_snapshot()::text <> '{snapshot}' THEN "
+            "RAISE EXCEPTION 'retention snapshot changed since planning and backup'; END IF;"
+        ]
         for table, count in before.items():
             statements.append(f"IF (SELECT count(*) FROM {quote(table)}) <> {count} THEN "
                               f"RAISE EXCEPTION 'retention plan changed: {table}'; END IF;")
@@ -336,7 +345,8 @@ def apply(state: dict, out_dir: Path, now: datetime | None = None,
         # One psql command and one transaction. A raised predicate, FK or count
         # error aborts the entire batch, including earlier DELETE statements.
         locks = ", ".join(quote(table) for table in sorted(before))
-        sql = (f"BEGIN; LOCK TABLE {locks} IN SHARE ROW EXCLUSIVE MODE; "
+        sql = ("BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = '15s'; "
+               f"LOCK TABLE {locks} IN SHARE ROW EXCLUSIVE MODE; "
                "DO $retention$ DECLARE n bigint; BEGIN "
                + " ".join(statements) + " END; $retention$; COMMIT;")
         record["outcome"] = "unconfirmed"

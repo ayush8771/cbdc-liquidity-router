@@ -124,3 +124,30 @@ def test_named_t13_assertion_cannot_be_replaced_by_extra_pass_lines(monkeypatch)
     assert "control: the resolver works" not in missing_assertions(output + "PASS control: the resolver works", rig)
     assert "control: the probe can connect to its own service" not in missing_assertions(
         output + "PASS control: the probe can connect to its own service: 127.0.0.1:8000", rig)
+
+
+@pytest.mark.parametrize("failure", ["network", "create", "start"])
+def test_sentinel_cleanup_only_removes_successful_creations(monkeypatch, failure):
+    import importlib.util
+    import subprocess
+
+    monkeypatch.syspath_prepend(str(HARNESS.parent))
+    spec = importlib.util.spec_from_file_location("p3_inference_egress", HARNESS)
+    harness = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(harness)
+    removals = []
+
+    def docker(*args):
+        if args[0] == failure:
+            raise subprocess.CalledProcessError(1, args)
+        return {"network": "owned-network-id", "create": "owned-container-id"}[args[0]]
+
+    monkeypatch.setattr(harness, "docker", docker)
+    monkeypatch.setattr(harness.p3, "run", lambda cmd, **kwargs: removals.append(cmd))
+    with pytest.raises(subprocess.CalledProcessError):
+        harness.create_sentinels({"project": "cbdc-p3s-deadbeef", "suffix": "fixture"}, "engine")
+
+    expected = [] if failure == "network" else [["docker", "network", "rm", "owned-network-id"]]
+    if failure == "start":
+        expected.insert(0, ["docker", "rm", "-f", "owned-container-id"])
+    assert removals == expected

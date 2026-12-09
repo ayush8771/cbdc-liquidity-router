@@ -71,7 +71,7 @@ def record(name: str, ok: bool, detail: str = "") -> None:
 
 
 def docker(*args: str, timeout: int = 120) -> str:
-    done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=True)
     return (done.stdout or "").strip()
 
 
@@ -169,22 +169,24 @@ def create_sentinels(state: dict, engine_network: str) -> dict:
     project = state["project"]
     net = f"{project}_t13sentinel"
     image = p3.image_tag("inference", state["suffix"])
+    owned = {"network": None, "containers": []}
     try:
-        return start_sentinels(state, engine_network, net, image)
+        return start_sentinels(state, engine_network, net, image, owned)
     except Exception:
-        remove_sentinels({"network": net, "containers": [f"{project}-t13-{n}" for n in SENTINELS]
-                          + [f"{project}-t13-hostlistener"]})
+        remove_sentinels(owned)
         raise
 
 
-def start_sentinels(state: dict, engine_network: str, net: str, image: str) -> dict:
+def start_sentinels(state: dict, engine_network: str, net: str, image: str, owned: dict) -> dict:
     project = state["project"]
-    docker("network", "create", net)
+    owned["network"] = docker("network", "create", net)
     for name in SENTINELS:
-        docker("run", "-d", "--name", f"{project}-t13-{name}", "--network", net,
+        container = docker("create", "--name", f"{project}-t13-{name}", "--network", net,
                "--network-alias", name, "--read-only", "--cap-drop", "ALL",
                "--security-opt", "no-new-privileges", image,
                "python", "-m", "http.server", str(SENTINEL_PORT), "--bind", "0.0.0.0")
+        owned["containers"].append(container)
+        docker("start", container)
     addresses = {}
     for name in SENTINELS:
         ip = inspect(f"{project}-t13-{name}",
@@ -208,9 +210,11 @@ def start_sentinels(state: dict, engine_network: str, net: str, image: str) -> d
     sentinel_gateway = inspect(net, "{{range .IPAM.Config}}{{.Gateway}} {{end}}").split()
     if not (sentinel_gateway and IPV4.match(sentinel_gateway[0])):
         raise p3.HarnessError("the ordinary sentinel network reports no gateway")
-    docker("run", "-d", "--name", listener, "--network", "host",
+    container = docker("create", "--name", listener, "--network", "host",
            "--read-only", "--cap-drop", "ALL", image,
            "python", "-m", "http.server", str(host_port), "--bind", sentinel_gateway[0])
+    owned["containers"].append(container)
+    docker("start", container)
     gateway_target = f"{sentinel_gateway[0]}:{host_port}"
 
     control_command = ["docker", "run", "--rm", "-i", "--network", net, image, "python", "-",
@@ -239,8 +243,7 @@ def start_sentinels(state: dict, engine_network: str, net: str, image: str) -> d
         subnet = inspect(engine_network, "{{range .IPAM.Config}}{{.Subnet}} {{end}}").split()[0]
         probe_gateway = f"{next(ipaddress.ip_network(subnet).hosts())}:{host_port}"
     return {
-        "network": net,
-        "containers": [f"{project}-t13-{n}" for n in SENTINELS] + [listener],
+        **owned,
         "blocked": ",".join(f"{n}={addresses[n]}:{SENTINEL_PORT}" for n in SENTINELS),
         "gateway": probe_gateway,
     }
@@ -249,7 +252,8 @@ def start_sentinels(state: dict, engine_network: str, net: str, image: str) -> d
 def remove_sentinels(rig: dict) -> None:
     for name in rig["containers"]:
         p3.run(["docker", "rm", "-f", name], capture=True, check=False)
-    p3.run(["docker", "network", "rm", rig["network"]], capture=True, check=False)
+    if rig["network"]:
+        p3.run(["docker", "network", "rm", rig["network"]], capture=True, check=False)
 
 
 # ---- T-13 itself -------------------------------------------------------------------------------

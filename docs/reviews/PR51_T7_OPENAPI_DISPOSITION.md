@@ -1,6 +1,10 @@
 # PR #51 — proposed AD-6 T-7 OpenAPI disposition
 
-**Status: PROPOSED / UNAPPROVED.** Implementation patch for inspection only. Ayush's authorization and independent reviews must be recorded before applying the patch to a candidate branch or running it as CI's guard. The active safeguard and both remote PRs are unchanged.
+**Status: AUTHORIZED FOR PR #50.** On 9 December 2026 Ayush authorized the two mode-100644 pins below and application of the exact reviewed patch at PR #50 head `40e361e75c15617d3d7ed4a498a8e314e0e8ce46`. The raw 5,506-byte Git blob `1b65655e488653bc7ccb264935735980e2081a57` matched SHA-256 `619c12cd34b8f89913974657b318e6c45a72f8d3d046636ba9177e11b0cbf89e` before application. This records the authorization supplied by the owner in the remediation request.
+
+Anvesh B R and Varshini recorded independent scoped approvals at that same commit in the [PR #50 review history](https://github.com/ayush8771/cbdc-liquidity-router/pull/50).
+
+The guard inherits a combined-diff limitation for unrelated staged protected-path edits hidden by worktree bytes. The staged check added by this patch covers only the two pinned paths. Git can only report worktree mode changes that its file-mode configuration detects. Any expansion requires separate review.
 
 ## Governing evidence
 
@@ -19,7 +23,7 @@ The previous app auth-only version from PR #50, blob `7b3bfed409b22f5d58a80a7668
 
 **Risks and maintenance.** The app summary schema now rejects numeric values outside the contract envelope, including a malformed stored value that previously validated. Dev B should check backend/pass-through and stored data handling. Dev C should check nullable summaries, generated validators and display behavior. Git-normalized pinning deliberately rejects later edits to the same files, including documentation-only edits and different historical app contents if the new guard is brought to another branch. Any later legitimate change needs its own reviewed content and authorization. A mode-only change is refused when Git reports it, including a staged executable bit. This proposal does not add filesystem monitoring beyond Git's normal mode tracking.
 
-## Verification and review
+## Proposal-stage verification and review
 
 - Active `python e2e/p3_safeguards.py protected` still reproduces the original inference rejection. `git apply --check docs/reviews/PR51_T7_OPENAPI_PROPOSAL.patch` checks applicability without applying it.
 - All 65 safeguard tests passed with the proposed guard and the real repository inputs. The isolated patched guard accepted both reviewed blobs against the real PR #51 tree and the unchanged baseline. New tests cover both schema paths, prior app auth content, same-file unrelated edits, unauthorized staged bytes behind approved or baseline working-tree content, distinct app pins split between index and worktree, wrong staged mode, addition/deletion/rename/type change, a neighboring OpenAPI file and a protected Phase 1 file. The patch contains only the guard and its existing test file. Patch SHA-256: `619c12cd34b8f89913974657b318e6c45a72f8d3d046636ba9177e11b0cbf89e`.

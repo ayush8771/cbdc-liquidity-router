@@ -1,6 +1,6 @@
 name: phase3-acceptance-gate
 
-# The one check to REQUIRE for Phase 3 acceptance on feature/phase3-platform (docs/PHASE3_D24_ACCEPTANCE.md section 6). It reports `phase3-acceptance`.
+# The one check to REQUIRE for Phase 3 acceptance on main and feature/phase3-platform (docs/PHASE3_D24_ACCEPTANCE.md section 6). It reports `phase3-acceptance`.
 #
 # phase3-observations.yml is path-filtered, so for an unrelated pull request it creates no check, and a required check that is never reported
 # blocks the merge forever. This workflow has NO path filter, so it always reports:
@@ -16,9 +16,9 @@ name: phase3-acceptance-gate
 # No secret and no pull-request text in a command: the only token is the run's own GITHUB_TOKEN with `actions: read`.
 on:
   pull_request:
-    branches: [feature/phase3-platform]
+    branches: [main, feature/phase3-platform]
   push:
-    branches: [feature/phase3-platform]
+    branches: [main, feature/phase3-platform]
   workflow_dispatch:
 
 permissions:
