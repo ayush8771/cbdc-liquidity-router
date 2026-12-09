@@ -86,8 +86,6 @@ def _state(args) -> dict:
 
 
 def _compose(state: dict, argv: list, stdin=None, stdout=None, timeout: int = 600) -> int:
-    import subprocess
-
     cmd = p3.compose_args(state) + argv
     return subprocess.run(cmd, cwd=p3.REPO, env=p3.compose_env(state), stdin=stdin, stdout=stdout,
                           timeout=timeout, check=False).returncode

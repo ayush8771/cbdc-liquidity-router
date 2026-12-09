@@ -354,14 +354,10 @@ def main(argv=None) -> int:
         record("C-4: a consumer whose watermark is behind the event makes it UNREAD, and the "
                "count is read from the watermark rather than assumed", unread_behind >= 1,
                f"{unread_behind} unread")
-        try:
-            rm.apply(state, out_dir, confirmation=state["project"])
-            # ObservationEvent is pilot+365 so it is not selected; the guard is exercised
-            # directly above. Recorded as such rather than claimed as a refusal.
-            record("C-4: ObservationEvent is pilot + 365, so apply never selects it; the guard "
-                   "itself is exercised by the two counts above", True)
-        except rm.Refusal as exc:
-            record("C-4: apply refused on the unread count", True, str(exc)[:110])
+        result = rm.apply(state, out_dir, confirmation=state["project"])
+        # ObservationEvent is pilot+365; the two queries above exercise its unread predicate.
+        record("C-4: apply leaves the pilot + 365 observations unselected",
+               result["outcome"] == "no_changes" and not result["deleted"])
 
         # ---- 4. append-only by privilege still holds, asserted as the EXACT grant set.
         #
