@@ -91,12 +91,12 @@ def prepare(work: Path) -> dict:
     # accepting branch as well as the refusing one.
     project = f"cbdc-ret-{secrets.token_hex(4)}"
     return {"project": project, "work": str(work), "owner_pw": owner_pw,
-            "app_pw": passwords["db_app_password"]}
+            "app_pw": passwords["db_app_password"], "retention_fixture_id": secrets.token_hex(16)}
 
 
 def compose_args(state: dict, *extra_profiles: str) -> list:
     return ["docker", "compose", "-p", state["project"], "-f", str(COMPOSE), "-f",
-            str(ROLES_OVERLAY), "--profile", "full",
+            str(ROLES_OVERLAY), "-f", str(REPO / "infra/compose.retention-test.yaml"), "--profile", "full",
             *[a for p in extra_profiles for a in ("--profile", p)]]
 
 
@@ -108,6 +108,7 @@ def compose_env(state: dict) -> dict:
     env.update(CBDC_ENV_DIR=str(work / "env"), CBDC_SECRETS_DIR=str(work / "secrets"),
                CBDC_DEV_TOKENS_FILE=str(work / "dev-tokens.json"),
                CBDC_APP_DATABASE_URL=f"postgresql://cbdc_app:{state['app_pw']}@postgres:5432/cbdc",
+               CBDC_RETENTION_FIXTURE_ID=state["retention_fixture_id"],
                WEB_HOST_PORT="0", CBDC_GIT_COMMIT="")
     return env
 
@@ -253,7 +254,11 @@ def main(argv=None) -> int:
         record("C-1: with --deactivated-before and --id, the User IS selected",
                user_item["selected"] == 1 and user_item["excluded"] is None,
                json.dumps({k: user_item[k] for k in ("selected", "ids")}))
-        # The remaining AuditLog row still references it, so C-2 must refuse first.
+        # Arrange an earlier DELETE in the same transaction before C-2 refuses the User.
+        db_backup.psql(state, 'insert into "AuditLog" (id, "at", "userId", action, outcome, '
+                       '"requestId", "entityType", "entityId") values (gen_random_uuid(), '
+                       "now() - interval '400 days', 'u-ret-1', 'login', 'success', 'rollback', 'Session', 'z')")
+        before_refusal = counts_now(state)
         try:
             rm.apply(state, out_dir, None, operator)
             record("C-2: the named User is still REFUSED while a retained row references it",
@@ -261,6 +266,11 @@ def main(argv=None) -> int:
         except rm.Refusal as exc:
             record("C-2: the named User is still REFUSED while a retained row references it",
                    "C-2" in str(exc), str(exc)[:110])
+        refusal_file = sorted(out_dir.glob("retention-run-*.json"))[-1]
+        refusal = json.loads(refusal_file.read_text(encoding="utf-8"))
+        record("C-2 refusal rolls back earlier deletions and durably records the failure",
+               counts_now(state) == before_refusal and not refusal["verified"]
+               and not refusal["deleted"] and "C-2" in refusal["failure"]["message"])
         # Remove the references the way an operator would have to, then it succeeds: C-2 is an
         # ORDERING rule, not a prohibition, and this proves the guard is not simply "never".
         db_backup.psql(state, 'delete from "AuditLog"; delete from "Session" where true')

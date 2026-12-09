@@ -155,13 +155,22 @@ def test_an_unreadable_privilege_state_also_refuses(restore_with):
         db.restore(STATE, dump)
 
 
-@pytest.mark.parametrize("verdict,tables", [("present", 32), ("absent", 0)])
-def test_the_restore_reports_success_and_the_verdict_when_nothing_was_lost(restore_with, verdict, tables):
-    dump = restore_with({"role": "present" if verdict == "present" else "absent",
-                         "tables": tables, "verdict": verdict})
-    result = db.restore(STATE, dump)
-    assert result["privileges"]["verdict"] == verdict
-    assert result["counts"] == {"AuditLog": 7}
+@pytest.mark.parametrize("role,verdict,tables", [("present", "present", 1), ("absent", "absent", 0)])
+def test_restore_does_not_confuse_catalogue_counts_with_grant_verification(restore_with, role, verdict, tables):
+    dump = restore_with({"role": role, "tables": tables, "verdict": verdict})
+    with pytest.raises(db.p3.HarnessError, match="verify-db-roles"):
+        db.restore(STATE, dump)
+
+
+@pytest.mark.parametrize("rows", ["", "2", "1\n0", "unexpected"])
+def test_unexpected_role_count_is_unknown(fake_psql, rows):
+    fake_psql(rows, "")
+    assert db.privilege_state(STATE)["verdict"] == "unknown"
+
+
+def test_explicit_disposable_drill_can_restore_an_unrestricted_fixture(restore_with):
+    dump = restore_with({"role": "absent", "tables": 0, "verdict": "absent"})
+    assert db.restore(STATE, dump, disposable_without_roles=True)["counts"] == {"AuditLog": 7}
 
 
 def test_the_gate_reads_the_catalogue_and_never_re_applies_the_roles():

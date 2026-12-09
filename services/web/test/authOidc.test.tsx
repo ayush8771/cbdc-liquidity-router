@@ -47,12 +47,12 @@ function renderOidc(options: { fetchImpl: typeof fetch; navigate?: (url: string)
     seen.value = auth;
     return <span data-testid="status">{auth.status}</span>;
   }
-  render(
+  const view = render(
     <AuthProvider authMode="oidc" fetchImpl={options.fetchImpl} navigate={options.navigate}>
       <Probe />
     </AuthProvider>,
   );
-  return seen;
+  return Object.assign(seen, { unmount: view.unmount });
 }
 
 beforeEach(() => {
@@ -124,13 +124,16 @@ describe("oidc mode: sign-in and sign-out", () => {
   });
 
   it("signs out through the backend, with the CSRF header and the cookie", async () => {
-    const { impl, calls } = fetchDouble([() => json(ME), () => new Response(null, { status: 204 })]);
+    const { impl, calls } = fetchDouble([
+      () => json(ME), () => new Response(null, { status: 204 }), () => envelope(401, "UNAUTHENTICATED"),
+    ]);
     const seen = renderOidc({ fetchImpl: impl });
     await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
 
     seen.value!.signOut();
     await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedOut"));
     await waitFor(() => expect(calls).toHaveLength(2));
+    await waitFor(() => expect(seen.value?.sessionNotice).toBeNull());
 
     const logout = calls[1]!;
     expect(logout.url).toContain("/api/v1/auth/logout");
@@ -138,22 +141,33 @@ describe("oidc mode: sign-in and sign-out", () => {
     expect((logout.init.headers as Record<string, string>)[CSRF_HEADER]).toBe("fetch");
     expect(logout.init.credentials).toBe("same-origin");
     expect(logout.init.redirect).toBe("error");
+    seen.unmount();
+    const reloaded = renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(reloaded.value?.status).toBe("signedOut"));
+    expect(calls[2]?.url).toContain("/auth/me");
+    expect(calls[2]?.init.credentials).toBe("same-origin");
   });
 
-  it("signs out of this tab even if the logout request fails", async () => {
+  it.each(["offline", "server error"])("warns when server sign-out is unconfirmed (%s)", async (failure) => {
     const { impl } = fetchDouble([
       () => json(ME),
       () => {
-        throw new Error("offline");
+        if (failure === "offline") throw new Error("offline");
+        return envelope(500, "INTERNAL_ERROR");
       },
+      () => json(ME),
     ]);
     const seen = renderOidc({ fetchImpl: impl });
     await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
 
     seen.value!.signOut();
     // The local state is cleared first: a failed sign-out must not leave the
-    // user apparently signed in. The session still expires on its own.
+    // user apparently signed in. The server cookie may still be valid.
     await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedOut"));
+    expect(seen.value?.sessionNotice).toBe("logoutUnconfirmed");
+    seen.unmount();
+    const reloaded = renderOidc({ fetchImpl: impl });
+    await waitFor(() => expect(reloaded.value?.status).toBe("signedIn"));
   });
 
   it("keeps no credential in sessionStorage at any point", async () => {

@@ -90,10 +90,10 @@ def _compose(state: dict, argv: list, stdin=None, stdout=None, timeout: int = 60
 
 def psql(state: dict, sql: str, timeout: int = 120) -> str:
     out = p3.run(p3.compose_args(state) + ["exec", "-T", "postgres", "sh", "-c",
-                                           'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F"|" -c "$1"', "sh", sql],
+                                           'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -tA -F"|" -c "$1"', "sh", sql],
                  env=p3.compose_env(state), capture=True, check=False, timeout=timeout)
     if out.returncode != 0:
-        raise p3.HarnessError(f"psql failed: {out.stdout.strip()[:300]}")
+        raise p3.HarnessError(f"psql failed: {(out.stderr or out.stdout).strip()[:300]}")
     return out.stdout
 
 
@@ -137,8 +137,9 @@ def privilege_state(state: dict) -> dict:
       `present` — the role exists and holds table-level privileges.
     """
     role = psql(state, "select count(*) from pg_roles where rolname = 'cbdc_app'").strip()
-    present = role.splitlines()[0].strip() == "1" if role.strip() else False
-    if not present:
+    if role not in ("0", "1"):
+        return {"role": "unknown", "tables": -1, "verdict": "unknown"}
+    if role == "0":
         return {"role": "absent", "tables": 0, "verdict": "absent"}
     text = psql(state, "select count(*) from information_schema.role_table_grants "
                        "where grantee = 'cbdc_app'")
@@ -163,7 +164,7 @@ R5_REMAINING = (
 )
 
 
-def restore(state: dict, from_path: Path) -> dict:
+def restore(state: dict, from_path: Path, *, disposable_without_roles: bool = False) -> dict:
     if not from_path.is_file():
         raise p3.HarnessError(f"no dump at {from_path}")
     with from_path.open("rb") as handle:
@@ -172,13 +173,10 @@ def restore(state: dict, from_path: Path) -> dict:
     # have; --if-exists removes that case, so a non-zero status here is a real failure.
     if code != 0:
         raise p3.HarnessError(f"pg_restore failed (exit {code})")
-    # D-F2 option (ii), fail closed: the restore does not report success while the privilege
-    # split it was measured to destroy is missing. shortcut: a database whose roles were never
-    # applied reports `absent` and is allowed through, because there is nothing to lose there;
-    # upgrade to a required `--expect-privilege-split` when the pilot has one deployment shape.
+    # A count cannot establish the role matrix. Keep restricted recovery
+    # incomplete until the operator re-applies and runs the shipped verifier.
     privileges = privilege_state(state)
-    # Anything but `present` or `absent` — including a count that could not be read — refuses.
-    if privileges["verdict"] not in ("present", "absent") or privileges["tables"] < 0:
+    if not (disposable_without_roles and privileges == {"role": "absent", "tables": 0, "verdict": "absent"}):
         raise p3.HarnessError(
             f"the restore completed but cbdc_app holds {privileges['tables']} table privileges.\n"
             + R5_REMAINING)

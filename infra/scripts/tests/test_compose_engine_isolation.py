@@ -110,3 +110,17 @@ def test_the_harness_asserts_the_probes_own_positive_controls_ran():
     assert "control: the resolver works" in harness
     assert "PROBE_WRITE_PATH" in harness, "the read-only check needs a directory that exists"
     assert "distribution" in harness, "AD-10 §3.6 probe 4 names a distribution stand-in"
+
+
+def test_named_t13_assertion_cannot_be_replaced_by_extra_pass_lines(monkeypatch):
+    monkeypatch.syspath_prepend(str(INFRA.parent / "e2e"))
+    from p3_inference_egress import missing_assertions
+
+    rig = {"blocked": "postgres=172.20.0.2:9000", "gateway": "172.21.0.1:9001"}
+    output = "PASS unrelated check\n" * 40
+    assert "no default IPv4 route" in missing_assertions(output, rig)
+    assert "no connection to postgres at 172.20.0.2:9000" in missing_assertions(output, rig)
+    assert "no default IPv4 route" not in missing_assertions(output + "PASS no default IPv4 route", rig)
+    assert "control: the resolver works" not in missing_assertions(output + "PASS control: the resolver works", rig)
+    assert "control: the probe can connect to its own service" not in missing_assertions(
+        output + "PASS control: the probe can connect to its own service: 127.0.0.1:8000", rig)

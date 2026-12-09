@@ -275,7 +275,7 @@ def drill_r5(ctx, work: Path) -> None:
     ctx.check(all(value is None for value in lost.values()), "R-5: the loss is real: every table is gone",
               json.dumps(lost))
 
-    restored = db_backup.restore(state, dump)
+    restored = db_backup.restore(state, dump, disposable_without_roles=True)
     counts = restored["counts"]
     # D-F2: the restore now refuses to report success when a privilege split exists and was lost.
     # This stack never had `db-roles.sql` applied (3.7-L L-3), so the expected verdict is `absent`

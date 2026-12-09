@@ -24,7 +24,7 @@ GUARD = WEB / "15-cbdc-hsts-policy.sh"
 TLS_TEMPLATE = WEB / "tls.conf.template"
 PRODUCTION_MAX_AGE = 31536000
 
-BASH = shutil.which("bash")
+BASH = next(iter(Path("C:/Program Files/Git/bin").glob("bash.exe")), None) or shutil.which("bash")
 pytestmark = pytest.mark.skipif(BASH is None, reason="the guard is a POSIX shell script")
 
 
@@ -123,6 +123,12 @@ def test_a_correct_deployment_configuration_passes_and_says_so():
 # ---- the guard: what it refuses -------------------------------------------------------------
 
 @pytest.mark.parametrize("env,because", [
+    ({"WEB_HSTS_ORIGIN": "https://127.example.invalid", "WEB_HSTS_MAX_AGE": "60"},
+     "a DNS name beginning with 127 is not a loopback address"),
+    ({"WEB_HSTS_ORIGIN": "https://pilot.example", "WEB_HSTS_MAX_AGE": "31536000",
+      "WEB_HSTS_EXTRA": "; bogus-includeSubDomains"}, "a substring is not a directive"),
+    ({"WEB_HSTS_ORIGIN": "https://[::1].example", "WEB_HSTS_MAX_AGE": "60"},
+     "a bracketed prefix is not a loopback authority"),
     ({"WEB_HSTS_ORIGIN": "https://pilot.example", "WEB_HSTS_MAX_AGE": "60",
       "WEB_HSTS_EXTRA": "; includeSubDomains"}, "the 3.7-L private max-age on a named origin"),
     ({"WEB_HSTS_ORIGIN": "https://pilot.example", "WEB_HSTS_MAX_AGE": str(PRODUCTION_MAX_AGE - 1),

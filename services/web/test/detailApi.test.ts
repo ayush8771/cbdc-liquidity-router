@@ -40,6 +40,22 @@ describe("the contract fixtures", () => {
   });
 });
 
+describe("float32 completion-ratio boundary", () => {
+  it("accepts the small aggregate overshoot and rejects it on individual allocations", async () => {
+    const route = record(ROUTED);
+    route.decision!.totals.completionRatio = 1 + 2 ** -24;
+    const accepted = await fetchTransactionDetail(clientReturning(route).api, ROUTED);
+    expect(accepted.decision?.totals.completionRatio).toBe(1 + 2 ** -24);
+    route.decision!.allocations[0]!.shareRequested = 1 + 2 ** -24;
+    await expect(fetchTransactionDetail(clientReturning(route).api, ROUTED))
+      .rejects.toMatchObject({ code: INVALID_RESPONSE });
+    route.decision!.allocations[0]!.shareRequested = 0.5;
+    route.decision!.totals.completionRatio = 1.000002;
+    await expect(fetchTransactionDetail(clientReturning(route).api, ROUTED))
+      .rejects.toMatchObject({ code: INVALID_RESPONSE });
+  });
+});
+
 describe("mapTransactionRecord", () => {
   it("maps a completed transaction: policy, tier, state mode and regime come from the decision", () => {
     const raw = record(ROUTED);

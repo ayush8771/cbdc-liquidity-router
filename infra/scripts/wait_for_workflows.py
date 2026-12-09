@@ -23,6 +23,8 @@ import urllib.request
 
 REQUIRED = ("tests", "phase2-docker")
 OPTIONAL = ("phase2-integration", "phase2-stack")
+DOCKER_DISPATCH_JOBS = {"changed areas", "tracked secret files", "compose configuration",
+                        "backend images", "web image", "inference image"}
 
 
 # A conclusion that says "this run was superseded or stopped", not "the code is
@@ -62,7 +64,15 @@ def judge(runs: list, required=REQUIRED, optional=OPTIONAL) -> tuple:
             else:
                 notes.append(f"{name}: did not run for this commit (path filter); nothing is claimed for it")
             continue
-        if any(r["status"] == "completed" and r["conclusion"] == "success" for r in mine):
+        successful = [r for r in mine if r["status"] == "completed" and r["conclusion"] == "success"]
+        if name == "phase2-docker":
+            complete = [r for r in successful if r.get("event") != "workflow_dispatch"
+                        or DOCKER_DISPATCH_JOBS <= set(r.get("successful_jobs", []))]
+            if successful and not complete and all(r["status"] == "completed" for r in mine):
+                failures.append(f"{name}: successful dispatch lacks full Docker job coverage")
+                continue
+            successful = complete
+        if successful:
             notes.append(f"{name}: success")
             continue
         running = [r for r in mine if r["status"] != "completed"]
@@ -107,7 +117,16 @@ def fetch(repo: str, sha: str, token: str) -> list:
     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/actions/runs?head_sha={sha}&per_page=100",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)["workflow_runs"]
+        runs = json.load(r)["workflow_runs"]
+    for run in runs:
+        if (run["name"] == "phase2-docker" and run.get("event") == "workflow_dispatch"
+                and run["conclusion"] == "success"):
+            url = (f"https://api.github.com/repos/{repo}/actions/runs/{int(run['id'])}"
+                   f"/attempts/{int(run['run_attempt'])}/jobs?per_page=100")
+            with urllib.request.urlopen(urllib.request.Request(url, headers=dict(req.header_items())), timeout=30) as r:
+                run["successful_jobs"] = [j["name"] for j in json.load(r)["jobs"]
+                                          if j["conclusion"] == "success"]
+    return runs
 
 
 def main(argv=None) -> int:

@@ -32,7 +32,7 @@ export function DecisionPanel({ decision }: { decision: DecisionView | null }) {
           },
           { term: "Knowledge version", detail: orDash(feasibility?.knowledgeVersion) },
           { term: "Regime", detail: decision ? orDash(REGIME_NAMES[decision.regime] ?? decision.regime) : <Dash /> },
-          { term: "Completion", detail: decision ? formatPercent(decision.totals.completionRatio) : <Dash /> },
+          { term: "Completion", detail: decision ? formatPercent(Math.min(1, decision.totals.completionRatio)) : <Dash /> },
           { term: "Bridges used", detail: decision ? formatCount(decision.totals.bridgesUsed) : <Dash /> },
           {
             term: "Decision ID",

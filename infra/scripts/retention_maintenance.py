@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -192,7 +193,7 @@ def plan(state: dict, now: datetime | None = None, operator_ids: dict | None = N
             items.append({"table": table, "selected": 0,
                           "excluded": "the table carries no timestamp of its own (conflict C-8)"})
             continue
-        horizon_sql = f"now() - interval '{int(days)} days'"
+        horizon_sql = f"'{now.isoformat()}'::timestamptz - interval '{int(days)} days'"
         selected = db_backup.psql(
             state, f'select count(*) from {quote(table)} where {quote(column)} < {horizon_sql}')
         try:
@@ -243,6 +244,23 @@ def guard_disposable(state: dict, confirm: str) -> None:
         raise Refusal("--disposable-confirm must repeat the project name exactly")
 
 
+def verify_disposable_target(state: dict) -> None:
+    """Prove the running PostgreSQL fixture carries this disposable run's identity."""
+    marker = state.get("retention_fixture_id", "")
+    if not re.fullmatch(r"[0-9a-f]{32}", marker):
+        raise Refusal("apply requires an identified disposable retention fixture")
+    env = p3.compose_env(state)
+    container = p3.run(p3.compose_args(state) + ["ps", "-q", "postgres"],
+                       env=env, capture=True).stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{12,64}", container):
+        raise Refusal("apply requires one running disposable PostgreSQL fixture")
+    label = p3.run(["docker", "inspect", "--format",
+                    '{{index .Config.Labels "org.cbdc.retention-fixture"}}', container],
+                   capture=True).stdout.strip()
+    if label != marker:
+        raise Refusal("the running PostgreSQL fixture does not match the disposable run")
+
+
 def guard_user_references(state: dict) -> None:
     """C-2: never remove a User while a retained row references it."""
     for table, column in USER_REFERENCES:
@@ -255,67 +273,97 @@ def guard_user_references(state: dict) -> None:
 
 
 def apply(state: dict, out_dir: Path, now: datetime | None = None,
-          operator_ids: dict | None = None) -> dict:
-    """Backup, delete exactly what `plan` selected, then verify the difference."""
-    planned = plan(state, now, operator_ids)
-    record = {"plan": planned, "deleted": {}, "dump": None, "verified": False}
-    if planned["total_selected"] == 0:
-        record["note"] = "nothing has expired under the adopted periods; no row was deleted"
-        write_record(out_dir, record)
-        return record
+          operator_ids: dict | None = None, *, confirmation: str | None = None) -> dict:
+    """Back up, then validate and execute the disposable plan in one transaction."""
+    record = {"plan": None, "deleted": {}, "dump": None, "verified": False,
+              "outcome": "refused"}
+    try:
+        guard_disposable(state, state["project"] if confirmation is None else confirmation)
+        verify_disposable_target(state)
+        planned = plan(state, now, operator_ids)
+        record["plan"] = planned
+        if planned["total_selected"] == 0:
+            record["note"] = "nothing has expired under the adopted periods; no row was deleted"
+            record["outcome"] = "no_changes"
+            return record
 
-    # A dump taken seconds before the deletion IS the recovery path (R-5's own commands).
-    dump = out_dir / f"retention-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.dump"
-    meta = db_backup.backup({"project": state["project"], "work": state["work"]}, dump)
-    if not meta.get("bytes"):
-        raise Refusal("the pre-deletion backup is missing or empty; refusing to delete")
-    record["dump"] = {"path": meta["path"], "bytes": meta["bytes"], "sha256": meta["sha256"]}
+        dump = out_dir / f"retention-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.dump"
+        meta = db_backup.backup({"project": state["project"], "work": state["work"]}, dump)
+        if not meta.get("bytes"):
+            raise Refusal("the pre-deletion backup is missing or empty; refusing to delete")
+        record["dump"] = {key: meta[key] for key in ("path", "bytes", "sha256")}
 
-    for item in planned["items"]:
-        if item["excluded"] or not item["selected"]:
-            continue
-        table, column, days = item["table"], item["column"], item["days"]
-        if days == "operator-supplied":
-            # C-1: the horizon came from the operator, so the rows are named, not matched.
-            # Every other safeguard still applies: C-2's reference count runs first.
+        before = {table: count for table, count in planned["counts_before"].items() if count is not None}
+        cutoff = datetime.fromisoformat(planned["at"]).isoformat()
+        selected = {}
+        statements = []
+        for table, count in before.items():
+            statements.append(f"IF (SELECT count(*) FROM {quote(table)}) <> {count} THEN "
+                              f"RAISE EXCEPTION 'retention plan changed: {table}'; END IF;")
+        for item in planned["items"]:
+            if item["excluded"] or not item["selected"]:
+                continue
+            table, column, days = item["table"], item["column"], item["days"]
             if table == "User":
-                guard_user_references(state)
-            ids = ", ".join("'" + i.replace("'", "''") + "'" for i in item["ids"])
-            db_backup.psql(state, f'delete from {quote(table)} where "id" in ({ids})')
-            record["deleted"][table] = item["selected"]
-            continue
-        if table == "User":
-            guard_user_references(state)
-        if table == "ObservationEvent":
-            unread = unread_before(state, column, days)
-            if unread != 0:
-                raise Refusal(
-                    f"C-4: {unread} expired observation event(s) are still unread by a consumer "
-                    "(or the count could not be read); deleting them would turn at-least-once "
-                    "delivery into at-most-once. Refusing.")
-        db_backup.psql(state, f'delete from {quote(table)} '
-                              f"where {quote(column)} < now() - interval '{int(days)} days'")
-        record["deleted"][table] = item["selected"]
+                for parent, reference in USER_REFERENCES:
+                    statements.append(f"IF EXISTS (SELECT 1 FROM {quote(parent)} WHERE "
+                                      f"{quote(reference)} IS NOT NULL) THEN "
+                                      f"RAISE EXCEPTION 'C-2: retained {parent} references a User'; END IF;")
+            if days == "operator-supplied":
+                if any(not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value) for value in item["ids"]):
+                    raise Refusal("unusable operator id in retention plan")
+                ids = ", ".join(f"'{value}'" for value in item["ids"])
+                predicate = f'"id" IN ({ids})'
+            else:
+                horizon = f"'{cutoff}'::timestamptz - interval '{int(days)} days'"
+                predicate = f"{quote(column)} < {horizon}"
+                if table == "ObservationEvent":
+                    statements.append(
+                        f'IF EXISTS (SELECT 1 FROM "ObservationEvent" e WHERE e.{predicate} '
+                        'AND EXISTS (SELECT 1 FROM "ObservationConsumerPosition" p '
+                        'WHERE p."positionXid" < e."commitXid")) THEN '
+                        "RAISE EXCEPTION 'C-4: expired observations remain unread'; END IF;")
+            selected[table] = item["selected"]
+            statements.append(f"DELETE FROM {quote(table)} WHERE {predicate}; GET DIAGNOSTICS n = ROW_COUNT; "
+                              f"IF n <> {selected[table]} THEN "
+                              f"RAISE EXCEPTION 'retention deletion did not match plan: {table}'; END IF;")
+        after = {table: count - selected.get(table, 0) for table, count in before.items()}
+        for table, count in after.items():
+            statements.append(f"IF (SELECT count(*) FROM {quote(table)}) <> {count} THEN "
+                              f"RAISE EXCEPTION 'retention verification failed: {table}'; END IF;")
 
-    after = counts(state)
-    record["counts_after"] = after
-    # The verification: the difference must equal the plan, table for table. A deletion that
-    # removed anything else -- a cascade, a wrong predicate -- fails the run here.
-    difference = {t: (planned["counts_before"][t] or 0) - (after[t] or 0) for t in POLICY}
-    unexpected = {t: d for t, d in difference.items() if d != record["deleted"].get(t, 0)}
-    record["difference"] = difference
-    record["verified"] = not unexpected
-    write_record(out_dir, record)
-    if unexpected:
-        raise Refusal(f"the deletion did not match the plan: {unexpected}. The pre-deletion dump "
-                      f"is at {record['dump']['path']}; recover with AD-8 §8.3.1's three-step R-5")
-    return record
+        # One psql command and one transaction. A raised predicate, FK or count
+        # error aborts the entire batch, including earlier DELETE statements.
+        locks = ", ".join(quote(table) for table in sorted(before))
+        sql = (f"BEGIN; LOCK TABLE {locks} IN SHARE ROW EXCLUSIVE MODE; "
+               "DO $retention$ DECLARE n bigint; BEGIN "
+               + " ".join(statements) + " END; $retention$; COMMIT;")
+        record["outcome"] = "unconfirmed"
+        try:
+            db_backup.psql(state, sql)
+        except p3.HarnessError as exc:
+            # A lost client response can also reach here. Do not claim a committed result.
+            raise Refusal(str(exc)) from exc
+        record.update(outcome="committed", deleted=selected, verified=True,
+                      counts_after={table: after.get(table) for table in POLICY},
+                      difference={table: selected.get(table, 0) for table in POLICY})
+        return record
+    except Exception as exc:
+        record["failure"] = {"type": type(exc).__name__, "message": str(exc)}
+        raise
+    finally:
+        write_record(out_dir, record)
 
 
 def write_record(out_dir: Path, record: dict) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"retention-run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.json"
-    path.write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8", newline="\n")
+    pending = path.with_suffix(".tmp")
+    with pending.open("x", encoding="utf-8", newline="\n") as handle:
+        json.dump(record, handle, indent=2, sort_keys=True)
+        handle.flush()
+        os.fsync(handle.fileno())
+    pending.replace(path)
     print(f"audit record: {path}", flush=True)
     return path
 
@@ -347,8 +395,8 @@ def main(argv=None) -> int:
         if args.action == "plan":
             print(json.dumps(plan(state, None, operator_ids), indent=2, sort_keys=True))
         else:
-            guard_disposable(state, args.disposable_confirm)
-            print(json.dumps(apply(state, out_dir, None, operator_ids), indent=2, sort_keys=True))
+            result = apply(state, out_dir, None, operator_ids, confirmation=args.disposable_confirm)
+            print(json.dumps(result, indent=2, sort_keys=True))
     except (Refusal, p3.HarnessError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

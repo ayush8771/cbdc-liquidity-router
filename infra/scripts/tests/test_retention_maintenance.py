@@ -85,6 +85,17 @@ def test_the_confirmation_must_repeat_the_project_name():
         rm.guard_disposable({"project": "cbdc-ret-0a1b2c3d"}, "cbdc-ret-0a1b2c3e")
 
 
+def test_apply_writes_a_refusal_audit_when_the_disposable_identity_is_missing(tmp_path):
+    state = {"project": "cbdc-ret-deadbeef"}
+    with pytest.raises(rm.Refusal, match="identified disposable"):
+        rm.apply(state, tmp_path)
+    [audit] = tmp_path.glob("retention-run-*.json")
+    import json
+    result = json.loads(audit.read_text(encoding="utf-8"))
+    assert result["failure"]["type"] == "Refusal"
+    assert result["outcome"] == "refused" and result["deleted"] == {}
+
+
 def test_an_identifier_that_is_not_bare_is_refused():
     with pytest.raises(rm.Refusal):
         rm.quote('User"; drop table "User')
@@ -104,7 +115,7 @@ def test_the_four_safeguards_are_code_and_not_prose():
     assert "db_backup.backup" in text, "a pre-deletion dump, with R-5's own command"
     assert "refusing to delete" in text, "a missing or empty dump must refuse"
     assert "write_record" in text, "an audit record per run"
-    assert 'record["verified"] = not unexpected' in text, "the difference must equal the plan"
+    assert "retention verification failed" in text and "verified=True" in text
     assert "guard_user_references" in text and "guard_disposable" in text
 
 
@@ -149,4 +160,4 @@ def test_the_c4_guard_is_a_watermark_comparison_not_a_blanket_refusal():
     )
     assert "unread_before" in text
     # And it must refuse on an unreadable count, not pass.
-    assert "return -1" in text and "unread != 0" in text
+    assert "return -1" in text and "C-4: expired observations remain unread" in text

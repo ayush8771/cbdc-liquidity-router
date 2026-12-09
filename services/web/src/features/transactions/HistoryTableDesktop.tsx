@@ -58,7 +58,7 @@ const columns: TableColumn<TransactionSummaryView>[] = [
         <span className="block">
           <span className="block">{formatUsd(r.executedUsd)}</span>
           <span className="block text-meta text-ink-muted">
-            {r.completionRatio === null ? <Unavailable /> : formatPercent(r.completionRatio)}
+            {r.completionRatio === null ? <Unavailable /> : formatPercent(Math.min(1, r.completionRatio))}
           </span>
         </span>
       ),

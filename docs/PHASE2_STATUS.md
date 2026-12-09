@@ -1,7 +1,7 @@
 # Major Phase 2 — Implementation Status
 
 **As of:** 24 November 2026, after the merge into `main`. [PR #14](https://github.com/ayush8771/cbdc-liquidity-router/pull/14) merged `feature/phase2-platform` (head `350137f`) into `main` on 24 November 2026 at 14:00:11 UTC as merge commit `28da68f`, and all 11 check runs on that commit passed (§8.4). Evidence also comes from the branch at `e5c4a25` and the acceptance and redeploy smoke runs recorded in §8.
-**Sign-off:** the project owner recorded **Phase 2 integration sign-off** on 24 November 2026 (`docs/PHASE3_SCOPE.md` D-14). It is **not** production readiness and **not** formal OpenAPI approval: the OpenAPI files stay DRAFT and the open items below stay open.
+**Sign-off:** the project owner recorded **Phase 2 integration sign-off** on 24 November 2026 (`docs/PHASE3_SCOPE.md` D-14). It is **not** production readiness and **not** formal OpenAPI approval: the OpenAPI files are the owner's normative candidates and the open items below stay open.
 **Design and rules:** `docs/PHASE2_ARCHITECTURE.md`, and `docs/PHASE2_API_CONTRACT.md` (**approved v0.4, normative**). Decisions and open questions: contract §10 and `docs/TEAM_REVIEW_RESOLUTION.md` §16.
 **Scope:** this page tracks progress. It defines no rule. Where it and the contract differ, the contract wins.
 

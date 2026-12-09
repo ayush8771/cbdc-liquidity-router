@@ -63,7 +63,7 @@ function RoutedResult({ transaction, live }: { transaction: TransactionDetailVie
         </Notice>
       ) : transaction.outcome === "partial" ? (
         <Notice tone="warning" title="Partially completed">
-          {formatPercent(decision.totals.completionRatio)} of the amount was executed;{" "}
+          {formatPercent(Math.min(1, decision.totals.completionRatio))} of the amount was executed;{" "}
           {formatUsd(decision.totals.unroutedAmountBasedUsd)} is unrouted. This is a routing result, not an error.
         </Notice>
       ) : (

@@ -79,6 +79,7 @@ services:
   # The backend under AUTH_MODE=oidc. Every secret is a file the process reads itself
   # (config.ts readSecret), so none is in the environment.
   backend:
+    volumes: !reset [] # Remove the base development token mount in OIDC mode.
     environment:
       AUTH_MODE: oidc
       # D-28: the pilot is oidc-only and fails closed against dev auth. backend.env carries

@@ -12,6 +12,12 @@ wrong or unproven, and what your sign-off would and would not mean.
 
 ---
 
+## PR #50 review round, 9 December 2026
+
+Dev B, Dev C and Dev D submitted change requests on earlier heads. Their findings are evidence for this review round. D-20 remains unsatisfied for historical decisions made without prior independent review. A subsequent review cannot change that sequence. Reviewers must disclose prior authorship for E-1 and any other independence requirement.
+
+D-F7 records the owner's normative candidates. Formal Dev A/B/C approval, Phase 2 M0 and the explicit T-7 protected-path disposition remain separate. Gate 1 stays decided-closed and D-19 remains outstanding for any future reopening. The opt-in isolation and disposable retention evidence leave E-2, N-8 and Gate 4 open.
+
 ## 0. The governing constraint, stated plainly
 
 The project has been developed and approved by **one person**. Two recorded

@@ -15,7 +15,7 @@ export type AuthStatus = "restoring" | "signedOut" | "signedIn";
  * - `expired`: a token that was accepted (or saved) is no longer accepted (401);
  * - `unavailable`: a saved session couldn't be checked (the API didn't answer properly).
  */
-export type SessionNotice = "expired" | "unavailable";
+export type SessionNotice = "expired" | "unavailable" | "logoutUnconfirmed";
 
 export type SignInResult =
   | { ok: true; user: MeResponse }

@@ -343,6 +343,12 @@ An envelope travels inside a channel message unchanged — AD-1 §3.2 requires `
 
 ---
 
+## Implementation reconciliation
+
+C-1 retains its existing derivation. A different source ID alone does not guarantee a different event ID. The scoped GOV.UK producer instead uses its provider-specific UUID namespace with the key division, day and title. Its reviewed Unicode payload keeps the producer digest under B-9. The current downstream ASCII canonicalizer does not independently rehash it.
+
+The checked vector set covers the four FX pairs and altered-payload cases. Per-type vector expansion and P-11 remain open. The current Express intake expects envelope version 1.0. The browser's major-1 tolerance applies to the SSE channel, which has a separate version. The shipped JSON Schema permits nullable announcement fields, optional holiday subdivision and a string indicator unit. The stricter proposed per-type fields in section 7 still need an approved, tested contract change. The GOV.UK source's limited grant remains in force.
+
 ## 8. Known gaps
 
 | # | Gap | Closed by |

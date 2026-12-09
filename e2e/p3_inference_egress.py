@@ -122,6 +122,9 @@ def check_settings(state: dict) -> str:
            sorted(networks_of(backend)) == sorted([f"{state['project']}_default", expected_network]),
            " ".join(networks_of(backend)))
 
+    members = json.loads(inspect(expected_network, "{{json .Containers}}") or "null") or {}
+    record("only backend and inference are attached to the engine network",
+           set(members) == {engine, backend}, f"{len(members)} attached containers")
     internal = inspect(expected_network, "{{.Internal}}")
     record("the engine network is `internal`, so Docker installs no route out of it",
            internal == "true", internal)
@@ -165,6 +168,16 @@ def create_sentinels(state: dict, engine_network: str) -> dict:
     project = state["project"]
     net = f"{project}_t13sentinel"
     image = p3.image_tag("inference", state["suffix"])
+    try:
+        return start_sentinels(state, engine_network, net, image)
+    except Exception:
+        remove_sentinels({"network": net, "containers": [f"{project}-t13-{n}" for n in SENTINELS]
+                          + [f"{project}-t13-hostlistener"]})
+        raise
+
+
+def start_sentinels(state: dict, engine_network: str, net: str, image: str) -> dict:
+    project = state["project"]
     docker("network", "create", net)
     for name in SENTINELS:
         docker("run", "-d", "--name", f"{project}-t13-{name}", "--network", net,
@@ -191,14 +204,12 @@ def create_sentinels(state: dict, engine_network: str) -> dict:
     # isolation it was meant to support held. CI's ingestion probe uses a host process for the
     # same reason; this is that, portably. It is not published, so nothing outside the Docker
     # host can reach it.
-    docker("run", "-d", "--name", listener, "--network", "host",
-           "--read-only", "--cap-drop", "ALL", image,
-           "python", "-m", "http.server", str(host_port), "--bind", "0.0.0.0")
     sentinel_gateway = inspect(net, "{{range .IPAM.Config}}{{.Gateway}} {{end}}").split()
     if not (sentinel_gateway and IPV4.match(sentinel_gateway[0])):
-        raise p3.HarnessError("the ordinary sentinel network reports no gateway, so the host "
-                              "listener could not be proved reachable: without that control the "
-                              "engine's refusal would prove nothing")
+        raise p3.HarnessError("the ordinary sentinel network reports no gateway")
+    docker("run", "-d", "--name", listener, "--network", "host",
+           "--read-only", "--cap-drop", "ALL", image,
+           "python", "-m", "http.server", str(host_port), "--bind", sentinel_gateway[0])
     gateway_target = f"{sentinel_gateway[0]}:{host_port}"
 
     control = subprocess.run(
@@ -227,9 +238,9 @@ def create_sentinels(state: dict, engine_network: str) -> dict:
 
 
 def remove_sentinels(rig: dict) -> None:
-    for name in rig.get("containers", []):
-        docker("rm", "-f", name)
-    docker("network", "rm", rig.get("network", ""))
+    for name in rig["containers"]:
+        p3.run(["docker", "rm", "-f", name], capture=True, check=False)
+    p3.run(["docker", "network", "rm", rig["network"]], capture=True, check=False)
 
 
 # ---- T-13 itself -------------------------------------------------------------------------------
@@ -252,6 +263,7 @@ def negative_control(state: dict, rig: dict) -> None:
     done = subprocess.run(
         ["docker", "run", "--rm", "-i", "--network", rig["network"],
          "-e", f"PROBE_BLOCKED={rig['blocked']}", "-e", f"PROBE_GATEWAY={rig['gateway']}",
+         "-e", "PROBE_T13=1",
          "-e", f"PROBE_SELF_PORT={SENTINEL_PORT}",
          "-e", f"PROBE_WRITE_PATH={ENGINE_WRITE_PATH}",
          # A listener on its OWN port first, so the probe's own-port positive control PASSES
@@ -277,13 +289,41 @@ def negative_control(state: dict, rig: dict) -> None:
            "the sentinels are reachable — while its OWN positive controls still pass, so the "
            "failure cannot be read as a broken probe",
            "an external name does not resolve" in text
-           and any(f"no connection to {n}" in text for n in SENTINELS)
+           and all(f"{name} does not resolve" in text and f"no connection to {name} at " in text
+                   for name in SENTINELS)
+           and all(f"FAIL no connection to {target}" in failures for target in ("1.1.1.1:443", "8.8.8.8:53"))
            and any("control: the probe can connect to its own service" in p for p in passes)
            and any("control: the resolver works" in p for p in passes),
            "; ".join(failures)[:200])
 
 
-def run_checks(state: dict) -> None:
+def missing_assertions(output: str, rig: dict) -> set[str]:
+    expected = {"probe targets supplied", "control: the probe can connect to its own service",
+                "control: the resolver works", "runs as a non-root user",
+                "root filesystem is read-only", "no credential-like environment variable",
+                "an external name does not resolve", "no connection to 1.1.1.1:443",
+                "no connection to 8.8.8.8:53", "no default IPv4 route",
+                "IPv6 is disabled for this container (only loopback ::1)",
+                f"no connection to the host listener through the gateway {rig['gateway']}"}
+    for target in rig["blocked"].split(","):
+        name, address = target.split("=", 1)
+        expected.update({f"{name} does not resolve", f"no connection to {name} at {address}"})
+    lines = output.splitlines()
+    return {name for name in expected
+            if not any(line == f"PASS {name}" or line.startswith(f"PASS {name}: ") for line in lines)}
+
+
+def run_checks(state: dict, baseline: dict) -> None:
+    import p3_noninterference as parity
+
+    context = parity.sp.make_ctx(state)
+    status, health = parity.api(context, "GET", "/api/v1/health", "analyst")
+    record("backend and its inference dependency report healthy",
+           status == 200 and isinstance(health, dict) and health.get("status") == "ok", f"HTTP {status}")
+    current = parity.collect(context, "engine isolation")
+    for field in ("decision_id", "decision", "route_response", "compare_response"):
+        differences = parity.diff(baseline[field], current[field])
+        record(f"backend parity with the ordinary stack: {field}", not differences, "; ".join(differences[:2]))
     engine_network = check_settings(state)
 
     # The end-to-end control: a transaction is routed through the engine on this very stack. If
@@ -304,6 +344,7 @@ def run_checks(state: dict) -> None:
     try:
         negative_control(state, rig)
         probe = exec_in(state, "inference", ["python", "-"], env={
+            "PROBE_T13": "1",
             "PROBE_BLOCKED": rig["blocked"],
             "PROBE_GATEWAY": rig["gateway"],
             "PROBE_SELF_PORT": str(ENGINE_PORT),
@@ -315,8 +356,9 @@ def run_checks(state: dict) -> None:
         passes = [line for line in output.splitlines() if line.startswith("PASS")]
         record("T-13: the shipped isolation probe passes INSIDE the inference container "
                "(AD-10 §3.6 probes 1 to 7)",
-               probe.returncode == 0 and not failures and len(passes) >= 12,
+               probe.returncode == 0 and not failures and not missing_assertions(output, rig),
                f"{len(passes)} passed, {len(failures)} failed"
+               f"; missing {sorted(missing_assertions(output, rig))}"
                + (f"; first: {failures[0][:120]}" if failures else ""))
         # The probe's own positive controls must have run: a probe that reported nothing would
         # otherwise satisfy "no FAIL lines".
@@ -353,8 +395,15 @@ def main(argv=None) -> int:
         # no ingestion component, and building one would add minutes for nothing.
         state = p3.up(args.root, observations=False, engine=True)
     try:
-        run_checks(state)
-    except (p3.HarnessError, subprocess.SubprocessError, OSError) as error:
+        import p3_noninterference as parity
+
+        ordinary = p3.up(args.root, observations=False)
+        try:
+            baseline = parity.collect(parity.sp.make_ctx(ordinary), "ordinary engine network")
+        finally:
+            p3.cleanup(ordinary, args.root)
+        run_checks(state, baseline)
+    except (RuntimeError, p3.HarnessError, subprocess.SubprocessError, OSError) as error:
         record("the run completed", False, f"{type(error).__name__}: {str(error)[:200]}")
     finally:
         if args.up and not args.keep:

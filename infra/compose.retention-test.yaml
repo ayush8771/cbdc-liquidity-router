@@ -1,0 +1,5 @@
+# Used only by retention_maintenance_check.py for its disposable PostgreSQL fixture.
+services:
+  postgres:
+    labels:
+      org.cbdc.retention-fixture: ${CBDC_RETENTION_FIXTURE_ID:?set the disposable retention fixture identity}

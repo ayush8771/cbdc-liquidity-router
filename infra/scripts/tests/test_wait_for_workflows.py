@@ -59,6 +59,15 @@ def test_a_real_failure_still_fails_at_once(conclusion):
     assert failures == [f"tests: {conclusion}"] and finished is True
 
 
+def test_inference_only_docker_dispatch_is_not_full_regression_evidence():
+    dispatch = dict(run("phase2-docker", "success"), event="workflow_dispatch",
+                    successful_jobs=["inference image"])
+    _, failures, _, _ = wfw.judge(both([run("tests", "success")], [dispatch]))
+    assert failures == ["phase2-docker: successful dispatch lacks full Docker job coverage"]
+    dispatch["successful_jobs"] = list(wfw.DOCKER_DISPATCH_JOBS)
+    assert wfw.judge(both([run("tests", "success")], [dispatch]))[:3] == (True, [], [])
+
+
 def test_a_run_still_going_is_pending():
     finished, failures, pending, _ = wfw.judge(both([run("tests", None, status="in_progress")]))
     assert (finished, failures) == (False, [])

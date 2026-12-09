@@ -162,9 +162,9 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
 
   const signOut = useCallback(() => {
     endSessionEpoch();
-    attempts.supersede();
+    const attempt = attempts.next();
     store.clear();
-    setSession({ status: "signedOut", user: null, notice: null });
+    setSession({ status: "signedOut", user: null, notice: cookieSession ? "logoutUnconfirmed" : null });
     // The server-side session must end too (contract v0.5 §3). The local state
     // is cleared first and whatever the request does: a failed sign-out must
     // still sign the user out of this tab, and the session expires on its own.
@@ -177,7 +177,13 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
         credentials: "same-origin",
         redirect: "error",
         cache: "no-store",
-      }).catch(() => {});
+      }).then((response) => {
+        if ((response.status === 204 || response.status === 401) && attempts.isLatest(attempt)) {
+          setSession({ status: "signedOut", user: null, notice: null });
+        }
+      }).catch(() => {
+        // The HttpOnly session cookie may still be valid. Keep the unconfirmed notice.
+      });
     }
   }, [store, attempts, endSessionEpoch, cookieSession, fetchImpl]);
 

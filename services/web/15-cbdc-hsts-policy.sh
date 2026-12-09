@@ -25,13 +25,17 @@ origin="${WEB_HSTS_ORIGIN:-}"
 max_age="${WEB_HSTS_MAX_AGE:-}"
 extra="${WEB_HSTS_EXTRA:-}"
 
-# No origin declared: the private stack. Loopback is the private stack by name.
-case "$origin" in
-    "") exit 0 ;;
-    http://localhost|http://localhost:*|https://localhost|https://localhost:*) exit 0 ;;
-    # The brackets are escaped: unquoted, `[::1]` is a glob character class, not a literal host.
-    http://127.*|https://127.*|http://\[::1\]*|https://\[::1\]*) exit 0 ;;
+# Match whole authorities. A loopback-looking DNS name is still a named origin.
+[ -n "$origin" ] || exit 0
+case "$origin$extra" in
+    *'
+'*) exit 1 ;;
 esac
+octet='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+loopback="(localhost|127(\.$octet){3}|\[::1\])"
+if printf '%s\n' "$origin" | LC_ALL=C grep -Eq "^https?://${loopback}(:[0-9]{1,5})?$"; then
+    exit 0
+fi
 
 fail() {
     echo "15-cbdc-hsts-policy: REFUSING TO START. $1" >&2
@@ -40,10 +44,9 @@ fail() {
     exit 1
 }
 
-case "$origin" in
-    https://*) ;;
-    *) fail "a non-loopback origin must be https: HSTS over plaintext is meaningless." ;;
-esac
+if ! printf '%s\n' "$origin" | LC_ALL=C grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'; then
+    fail "a non-loopback origin must be a named HTTPS origin."
+fi
 
 # Unset, empty or non-numeric are all refusals: an unreadable policy is not a policy.
 case "$max_age" in
@@ -51,9 +54,8 @@ case "$max_age" in
 esac
 [ "$max_age" -ge 31536000 ] || fail "WEB_HSTS_MAX_AGE=$max_age is shorter than one year (31536000)."
 
-case "$extra" in
-    *includeSubDomains*) ;;
-    *) fail "WEB_HSTS_EXTRA must contain includeSubDomains (write it as '; includeSubDomains')." ;;
-esac
+if ! printf '%s\n' "$extra" | LC_ALL=C grep -Eiq '^;[[:blank:]]*includeSubDomains([[:blank:]]*;[[:blank:]]*preload)?[[:blank:]]*$'; then
+    fail "WEB_HSTS_EXTRA must contain the exact includeSubDomains directive."
+fi
 
 echo "15-cbdc-hsts-policy: $origin, max-age=$max_age$extra"
