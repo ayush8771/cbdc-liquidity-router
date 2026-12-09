@@ -12,6 +12,12 @@ wrong or unproven, and what your sign-off would and would not mean.
 
 ---
 
+## PR #50 review round, 9 December 2026
+
+Dev B, Dev C and Dev D submitted change requests on earlier heads. Their findings are evidence for this review round. D-20 remains unsatisfied for historical decisions made without prior independent review. A subsequent review cannot change that sequence. Reviewers must disclose prior authorship for E-1 and any other independence requirement.
+
+D-F7 records the owner's normative candidates. Formal Dev A/B/C approval, Phase 2 M0 and the explicit T-7 protected-path disposition remain separate. Gate 1 stays decided-closed and D-19 remains outstanding for any future reopening. The opt-in isolation and disposable retention evidence leave E-2, N-8 and Gate 4 open.
+
 ## 0. The governing constraint, stated plainly
 
 The project has been developed and approved by **one person**. Two recorded
@@ -62,16 +68,30 @@ to shared staging, a LAN, a tunnel or a public URL. That exposure is gated
 | 7 | **The review and knowledge-write path.** Reviewer role, self-review refusal, append-only audit, atomic security events | `services/backend/src/review/` |
 | 8 | **Recovery.** Backup, restore, the privilege re-application step, drills R-1 to R-7 | `infra/scripts/db_backup.py`, `restore_privileges_check.py`, `e2e/p3_drills.py`, `docs/PHASE3_AD8_BUDGETS.md` §8.3 |
 
+### Added 8 December 2026 — four areas changed since this package was written
+
+Recorded in `PHASE3_OPTION_B_FINALIZATION_ROUND2.md`. All four are
+**self-certified developer-machine evidence**; please verify rather than accept.
+
+| Area | What changed | What to check |
+|---|---|---|
+| **2. Transport** | The HSTS directive is now `max-age` **plus** `WEB_HSTS_EXTRA`, and `services/web/15-cbdc-hsts-policy.sh` in the image entrypoint **refuses to start** the web container when a non-loopback `WEB_HSTS_ORIGIN` is paired with a weaker-than-deployment policy (`https`, `max-age ≥ 31536000`, `includeSubDomains`) | Whether the thresholds are right, whether `preload` should be required (it is deliberately not), and whether the loopback allow-list in that script can be fooled |
+| **4. Egress confinement** | **The inference side of B-4 was tested for the first time** (**T-13**). `infra/compose.engine-isolation.yaml` puts the engine on an `internal` network with an isolated gateway, the backend the only bridge, plus `read_only`, `cap_drop: ALL`, `no-new-privileges`. `e2e/p3_inference_egress.py` ran the shipped probe inside the real container: **21/21, `RESULT: OK`** | That the positive controls really prove reachability; that the overlay is **off by default** (so the default stack is NOT isolated); and that **AD-10 §3.6 stage 4 has not happened**, so `E-2` is still open. Note that **two attempted mutations of the overlay did not yield a clean negative** — see §5 of the round-2 record |
+| **6. The observability surface** | `/metrics` and `/ready` now answer **404 at the origin** (nginx, not proxied), verified live in the pinned image and mutation-checked. `/ready` stays open on the backend's own loopback listener, deliberately | Whether refusing at the origin plus a loopback-only listener is the posture you want, and **G4-D** |
+| **8. Recovery** | `db_backup.py restore` now **refuses to report success** when `cbdc_app` exists with no table privilege, printing R-5's remaining steps. `--no-privileges` is unchanged on both ends; nothing re-applies the roles | That the three verdicts (`present`, `lost`, `absent`) cannot mask a real loss — in particular that `absent` is safe on a deployment where the roles *should* exist |
+
 ### What the project already tells you is weak — please verify rather than discover
 
-- **HSTS `max-age=60`**, no `includeSubDomains`, no `preload` — deliberately short because `127.0.0.1` is shared with other local projects (**BL-7**). **This is wrong for any real deployment** and must be revisited as part of exposure.
+- **HSTS `max-age=60` privately**, no `includeSubDomains`, no `preload` — deliberately short because `127.0.0.1` is shared with other local projects (**BL-7**). **This is wrong for any real deployment**; since 8 December 2026 a non-loopback origin cannot start the container without a deployment-grade policy, but **the value itself is still the deployer's to choose**.
 - **`/ready` is unauthenticated** by design, so a token can never block a restart.
 - **The TLS hop collapses the per-IP `limit_req` zones into one bucket.** It was already a weak shared bucket; the backend's per-user limit is the real control.
 - **`auth_failure` appears in no code path**, and `boundary` is the backend's own class, not the one AD-5 §7.1 defines. **AD-10's event catalogue does not match the emitted set.**
 - **The `Secure` cookie fix is asserted in the rendered in-container configuration**, and separately proven end to end on a real Keycloak login (10/10) — but **no browser was involved** in the latter (**L-15**).
 - **`gen_tls_cert.sh` needs OpenSSL ≥ 3.5**, and **none of the TLS, live-fault, egress or restore checks runs in CI** — every figure is developer-machine evidence (**L-12**, **L-13**).
 - **Dev authentication is retained** for isolated Phase 2 and D-24 regression tests (decision **P-3**); the code is not deleted, and the in-process harness default remains.
-- **Retention is unenforced** everywhere, by decision **D-5**.
+- **A role CAN delete security events, and the summaries used to deny it.** `db-roles.sql:293` grants `cbdc_retention` `SELECT, DELETE` on **`Session`** and **`SecurityEvent`**; `cbdc_app` holds `DELETE` on **`Session`** (AD-10 §5.6, deliberately). Measured live on 8 December 2026, after a dozen records had said *"`cbdc_retention` is granted nothing"*. **Owner decision R-5 (option A) KEEPS both, for private use.** No long-running service receives that credential — only the one-shot role applier, which must set the password — so there is no path from a request today. **Please form your own view on whether `SecurityEvent` should be deletable by any role at all on an exposed pilot.** `PHASE3_RETENTION_POLICY.md` §1.1.
+- **GOV.UK dashboard display is BLOCKED** under **L-G1′** and this round does not lift it; **L-G8 is CLOSED** on the archived licence PDFs, so the attribution wording is retrieved and recorded, and the open question is the provenance of an owner-supplied artefact.
+- **Retention is unenforced** everywhere, by decision **D-5**. The position, a per-table schedule and the exact undecided decisions are in `PHASE3_RETENTION_POLICY.md`; **R-1 (periods), R-2 (deletion authority) and R-3 (any privilege) are UNDECIDED**, and **no role holds `DELETE` or `TRUNCATE` on anything**.
 - **Privilege-level provenance isolation (AD11-D5) is live for `ObservationEvent` only.** Elsewhere synthetic and observed data are separated **by query and a CHECK constraint, not by privilege**. The project's own rule is that **real observed data must not be admitted** on those paths.
 
 ### Security defects this project found in its own work — context for how much to trust the rest
@@ -120,7 +140,7 @@ the recorded conclusion — a retrospective second opinion.
 |---|---|---|
 | **Gate 2** (knowledge-layer writes) | `PHASE1_GATE2_DECISION_RECORD.md` v1.3 | Do scope §5's four evidence items hold, given that **C-3.5 is PARTLY MET**, **C-3.2/3.3/3.4 failed when first measured**, both evaluation sets are **spent**, and **Cognee loses to the deterministic floor and never abstains**? |
 | **Gate 3** (ECB provider) | `PHASE3_GATE3_APPROVAL.md` v1.0 | Are the two waivers **W-A** and **W-B** and the binding conditions **L-C1 to L-C5** adequate, given the **unresolved third-party licensing residual** (L-C5, N-10)? |
-| **Gate 3** (GOV.UK — a **second** approval, 6 December 2026) | `PHASE3_GATE3_GOVUK_DECISION_PACK.md` v1.2 | Is approval sound given that GOV.UK calls this an **unsupported API that may change without notice**, that the **OGL v3.0 licence text itself is UNREAD** (**L-G8**), and that **D-1** was resolved on the owner's evidence from GOV.UK pages rather than the licence text — the resolution (**L-G1′**) releasing the payload to an authenticated reviewer while **keeping dashboard display BLOCKED**? |
+| **Gate 3** (GOV.UK — a **second** approval, 6 December 2026) | `PHASE3_GATE3_GOVUK_DECISION_PACK.md` v1.2 | Is approval sound given that GOV.UK calls this an **unsupported API that may change without notice**, and that **D-1** was resolved, and **L-G8 CLOSED**, on the **archived official licence PDFs** (`docs/phase3-evidence/d1_ogl/`, supplied by the owner 7 December 2026 and quoted verbatim in `PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1) — so the question for you is whether an owner-supplied PDF, rather than a retrieval by the project's own tooling, is adequate provenance, not whether the wording is unverified — the resolution (**L-G1′**) releasing the payload to an authenticated reviewer while **keeping dashboard display BLOCKED**? |
 | **3.6-L** (full knowledge write) | `PHASE3_36L_ACCEPTANCE_AND_APPROVAL.md` v3.0 | Does **one** historical GOV.UK fact, written in a **disposable** database since torn down, with the durable record being a committed evidence JSON, satisfy *"reviewed, cited updates carrying source, timestamp, confidence and validation status"*? |
 | **3.7-L** (private live transport) | `PHASE3_37L_EXIT.md` v1.1 | Is **BL-5** — three alert windows that no test can cover — acceptable as a limitation rather than a gap? |
 | **3.4-L** (observed replay) | `PHASE3_34L_EXIT.md` v1.1 | Is **same-family cursor interference** acceptable, accepted rather than closed, with row-level security unauthorized? |
@@ -236,10 +256,24 @@ provisional**; **Q20** fixture-backed mock mode is deferred and
 `INFERENCE_MODE=mock` returns 503 on every inference-backed route; **F1**, the
 Phase 1 cost-baseline unit, is passed through unchanged.
 
+**Added 8 December 2026 — the surface is now reconciled against the
+implementation.** `docs/PHASE3_OPENAPI_APPROVAL.md` is the prepared approval
+pack, and a new test (`infra/scripts/tests/test_openapi_implementation.py`)
+compares `app.v1.yaml` against the backend's **own** route tables (`API_ROUTES`
+and `AUTH_ROUTES` in `services/backend/src/app.ts`): the declared paths and
+methods are **exactly** the registered ones, the Phase 3 `/api/rt/v1/*` surface
+is absent by decision, and both documents carry 0.4.0. `check_contracts.py`
+reports `89 fixtures, 2 OpenAPI documents: OK`. **No file under
+`contracts/openapi/` was modified** — the reconciliation found nothing to fix.
+That closes the one gap a fixture cannot catch: a route added without a
+specification entry has no fixture either.
+
 **This is the one package with an honest alternative to review**: decision
 **D-F7(b)** would leave the files **DRAFT for the pilot** and disclose it in the
-release notes, with contract v0.4 the sole normative definition. **Recommended**,
-because the CI checker already does the work the approval label would imply.
+release notes, with contract v0.4 the sole normative definition. The round-2
+record now recommends **(a)**, adoption by the owner with the D-26 disclosure,
+on the strength of that reconciliation — **either way the decision is the
+owner's and is UNDECIDED**, and your review would make it unnecessary.
 
 ---
 

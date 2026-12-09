@@ -42,7 +42,7 @@ function OutcomeNotice({ detail }: { detail: TransactionDetailView }) {
   if (detail.outcome === "partial" && decision) {
     return (
       <Notice tone="warning" title="Partially completed">
-        {formatPercent(decision.totals.completionRatio)} of the amount was executed;{" "}
+        {formatPercent(Math.min(1, decision.totals.completionRatio))} of the amount was executed;{" "}
         {formatUsd(decision.totals.unroutedAmountBasedUsd)} is unrouted. This is a routing result, not an error.
       </Notice>
     );

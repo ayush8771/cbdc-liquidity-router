@@ -81,8 +81,13 @@ display of a GOV.UK value stays BLOCKED**. The dashboard path is untouched.
 needed: a real GOV.UK `bank_holiday` payload visible to a human reviewer, who
 approved event `b3558ae7-b56e-58db-9a54-50c467518f6e` (New Year's Day,
 2021-01-01, GB-EAW) and thereby wrote one real `KnowledgeUpdate` row. It does
-**not** unlock GOV.UK display, and **L-G8 stands**: the OGL licence text itself
-is **UNREAD**. Together with Gate 3's second approval this also removes the
+**not** unlock GOV.UK display. **L-G8 is CLOSED** — corrected 8 December 2026:
+this paragraph originally said the licence text was **UNREAD**, which was true
+of the 6 December state and was superseded on 7 December, when the owner
+supplied the official OGL v3.0 and GOV.UK terms PDFs, now archived under
+`docs/phase3-evidence/d1_ogl/` and quoted verbatim in
+`PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1 (**D1-A/B/C** approved under D-26).
+**Dashboard display stays BLOCKED** under L-G1′ regardless. Together with Gate 3's second approval this also removes the
 blocker `PHASE3_36L_PREPARATION.md` recorded — that *"no approved provider can
 supply an item the review queue would admit"*, since Gate 3 then covered
 `fx_rate` only while the intake accepts `announcement` and `bank_holiday` only.
@@ -528,7 +533,7 @@ carry them, **not** so they can be reopened.
 | Limitation | Source |
 |---|---|
 | **Two** approved sources, **one event type each** — `ecb.fx.reference` / `fx_rate` and `govuk.bank_holidays` / `bank_holiday` — and **two** real values captured: EUR/USD **1.0801** (published 2026-12-04, displayed) and one GOV.UK bank holiday (reviewer-approved, **display BLOCKED** under L-G1′) | `PHASE3_GATE3_APPROVAL.md`; `PHASE3_GATE3_GOVUK_DECISION_PACK.md`; 3.3-L N-3; 3.6-L |
-| **L-G8** — the **OGL v3.0 licence text itself is UNREAD**; the attribution wording rests on the owner's evidence from GOV.UK's own pages | GOV.UK Gate 3 |
+| ~~**L-G8** — the OGL v3.0 licence text itself is UNREAD~~ **CLOSED, 7 December 2026.** The official OGL v3.0 and GOV.UK terms PDFs are archived in-repo (`docs/phase3-evidence/d1_ogl/`, SHA-256 `d4ad33ee…fdd32` and `91e26415…54e0b`) and the attribution wording is quoted from them verbatim. **This row is no longer a carried limitation** | `PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1 |
 | **GOV.UK dashboard display stays BLOCKED** (**L-G1′**); the payload reaches an authenticated reviewer only, fail-closed | 3.6-L |
 | Delivery is **at-least-once with an idempotent effect**, never exactly-once | 3.4-S L-1; 3.4-L |
 | **P-12** — the handoff drains ≤ 100 events/pass at 1 pass/s, so **no drain headroom** at the 100/s burst; the 12 000 bound would be reached in ~2 minutes of sustained burst (**S-2** pre-acceptance loss) | 3.7-S |
@@ -560,7 +565,7 @@ carry them, **not** so they can be reopened.
 4. **Learned capacity awareness**, or formal adoption of the projection as policy (**G1-2**).
 5. **Calibrated, historically grounded stress scenarios** (currently uniform multipliers).
 6. **Row-level security** to close 3.4-L L-1.
-7. **A second Gate 3 source** — `https://www.gov.uk/bank-holidays.json` is a candidate only: GOV.UK calls it an **unsupported API**, its **licence was not verified from GOV.UK itself**, and coverage runs 1–2 years ahead so an uncovered year must stay a refusal.
+7. ~~**A second Gate 3 source** — a candidate only, licence unverified~~ **Superseded, corrected 8 December 2026:** `https://www.gov.uk/bank-holidays.json` was **approved by Gate 3 on 6 December 2026** and its **licence is verified from the official text** (**L-G8 CLOSED**, `PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1). Still true: GOV.UK calls it an **unsupported API**, coverage runs 1–2 years ahead so an uncovered year must stay a refusal, and **display remains BLOCKED** under **L-G1′**. A **third** source is the open research item.
 8. **ScrapeGraphAI / C-13** — unapproved.
 9. **AMM-style slippage** simulator extension.
 10. **PHL / ARE / MEX / GBR knowledge coverage** (Gate 2 **O-4**, deferred; **L-1** stands).

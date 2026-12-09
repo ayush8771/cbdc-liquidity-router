@@ -46,6 +46,7 @@ COMPOSE = REPO / "infra" / "compose.yaml"
 OVERLAY = REPO / "infra" / "compose.observations.yaml"
 FAULT_OVERLAY = REPO / "infra" / "compose.observations-test.yaml"  # TEST-ONLY: the fake ingestion (infra/testing/fault_ingestion/)
 TLS_OVERLAY = REPO / "infra" / "compose.tls.yaml"  # Phase 3.7-L S1: the private TLS listener, off unless --tls
+ENGINE_OVERLAY = REPO / "infra" / "compose.engine-isolation.yaml"  # N-4 / B-4 inference side: off unless `engine`
 CERT_GENERATOR = REPO / "infra" / "scripts" / "gen_tls_cert.sh"
 HSTS_MAX_AGE = 60  # deliberately short (Q-2, BL-7): 127.0.0.1 is shared with every other local project
 SMOKE = REPO / "e2e" / "api-smoke.py"
@@ -115,7 +116,7 @@ ALLOWED_EXTRA_ENV = ("CBDC_INGESTION_LOAD_MODE", "CBDC_INGESTION_SPOOL_DIR", "OB
 
 
 def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: bool = False, load_users: int = 0, observations: bool = True,
-                   extra_env: dict | None = None, tls: bool = False) -> dict:
+                   extra_env: dict | None = None, tls: bool = False, engine: bool = False) -> dict:
     """Writes the disposable configuration for one project and returns its state. Secrets are written, never returned."""
     root = Path(root)
     if is_inside(root, REPO):
@@ -148,7 +149,7 @@ def prepare_config(root: Path, suffix: str, port: int, commit: str = "", fault: 
     unknown = sorted(set(extra) - set(ALLOWED_EXTRA_ENV))
     if unknown:
         raise HarnessError(f"refusing to set {', '.join(unknown)}: only {', '.join(ALLOWED_EXTRA_ENV)} may be injected")
-    state = {"project": project, "suffix": suffix, "port": port, "work": str(work), "commit": commit, "fault": bool(fault), "users": len(users), "observations": bool(observations), "extra_env": extra}
+    state = {"project": project, "suffix": suffix, "port": port, "work": str(work), "commit": commit, "fault": bool(fault), "users": len(users), "observations": bool(observations), "extra_env": extra, "engine": bool(engine)}
     if tls:
         # Phase 3.7-L S1: generated here, under the disposable work directory,
         # which is outside the checkout by the check at the top of this function.
@@ -189,7 +190,7 @@ def compose_args(state: dict, *extra_profiles: str) -> list[str]:
     work = Path(state["work"])
     plain = state.get("observations", True) is False  # the Phase 2 stack alone: the baseline for "observations absent" (AD-6 T-1)
     profiles = ["full", *([] if plain else ["observations"]), *extra_profiles]
-    files = [COMPOSE] + ([] if plain else [OVERLAY] + ([FAULT_OVERLAY] if state.get("fault") else [])) +             ([TLS_OVERLAY] if state.get("tls") else []) + [work / "images.yaml"]  # images last: they win
+    files = [COMPOSE] + ([] if plain else [OVERLAY] + ([FAULT_OVERLAY] if state.get("fault") else [])) +             ([TLS_OVERLAY] if state.get("tls") else []) +             ([ENGINE_OVERLAY] if state.get("engine") else []) + [work / "images.yaml"]  # images last: they win
     return ["docker", "compose", "-p", state["project"], *[a for f in files for a in ("-f", str(f))],
             *[a for p in profiles for a in ("--profile", p)]]
 
@@ -305,13 +306,13 @@ def seed(state: dict) -> None:
 
 
 def up(root: Path, port: int | None = None, fault: bool = False, load_users: int = 0, observations: bool = True, web_args: list | None = None,
-       extra_env: dict | None = None, tls: bool = False) -> dict:
+       extra_env: dict | None = None, tls: bool = False, engine: bool = False) -> dict:
     """`web_args`: web image build arguments, only for the browser acceptance (default: VITE_OBSERVATIONS=on, as before).
 
     `extra_env`: ALLOWED_EXTRA_ENV pass-throughs for one disposable stack (Phase 3.7-S).
     """
     suffix = new_suffix()
-    state = prepare_config(root, suffix, pick_port(port), git_commit(), fault, load_users, observations, extra_env, tls)
+    state = prepare_config(root, suffix, pick_port(port), git_commit(), fault, load_users, observations, extra_env, tls, engine)
     if web_args is not None:
         state["web_args"] = list(web_args)
         (Path(state["work"]) / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")

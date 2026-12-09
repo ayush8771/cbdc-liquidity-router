@@ -154,6 +154,8 @@ Other conditions:
 
 Until the admin configures this, ownership is a team agreement only.
 
+The [PR #50 exception record](reviews/PR50_REVIEW_FOLLOW_UP.md#owner-decision--manual-merge-control-for-pr-50) documents the owner's conditional manual enforcement for that PR alone. Required CI and independent approvals remain mandatory, and GitHub does not enforce these manual conditions.
+
 ---
 
 ## 4. Repository structure

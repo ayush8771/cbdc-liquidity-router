@@ -28,8 +28,12 @@ Exit status: 0 on success, 1 on failure, 2 on unusable arguments.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -48,10 +52,11 @@ DUMP_ARGS = ("--format=custom", "--no-owner", "--no-privileges")
 RESTORE_ARGS = ("--format=custom", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--exit-on-error")
 
 
-def dump_command() -> list:
+def dump_command(snapshot: str | None = None) -> list:
     """The shell run INSIDE the postgres container. The dump goes to stdout, binary."""
+    args = DUMP_ARGS if snapshot is None else (*DUMP_ARGS, f"--snapshot={checked_snapshot(snapshot)}")
     return ["exec", "-T", "postgres", "sh", "-c",
-            'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" ' + " ".join(DUMP_ARGS)]
+            'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" ' + " ".join(args)]
 
 
 def restore_command() -> list:
@@ -81,19 +86,52 @@ def _state(args) -> dict:
 
 
 def _compose(state: dict, argv: list, stdin=None, stdout=None, timeout: int = 600) -> int:
-    import subprocess
-
     cmd = p3.compose_args(state) + argv
     return subprocess.run(cmd, cwd=p3.REPO, env=p3.compose_env(state), stdin=stdin, stdout=stdout,
                           timeout=timeout, check=False).returncode
 
 
+PSQL = ["exec", "-T", "postgres", "sh", "-c",
+        'exec psql -X -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -tA -F"|" "$@"', "sh"]
+
+
+def checked_snapshot(snapshot: str) -> str:
+    if not re.fullmatch(r"[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9]+", snapshot):
+        raise p3.HarnessError("PostgreSQL did not return a valid exported snapshot")
+    return snapshot
+
+
+@contextmanager
+def exported_snapshot(state: dict):
+    """Keep the PostgreSQL transaction alive until all snapshot readers have finished."""
+    cmd = p3.compose_args(state) + PSQL
+    with subprocess.Popen(cmd, cwd=p3.REPO, env=p3.compose_env(state), text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            try:
+                proc.stdin.write("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n"
+                                 "SELECT pg_export_snapshot();\n")
+                proc.stdin.flush()
+                snapshot = reader.submit(proc.stdout.readline).result(timeout=30).strip()
+                yield {**state, "snapshot": checked_snapshot(snapshot)}
+            finally:
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
 def psql(state: dict, sql: str, timeout: int = 120) -> str:
-    out = p3.run(p3.compose_args(state) + ["exec", "-T", "postgres", "sh", "-c",
-                                           'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F"|" -c "$1"', "sh", sql],
+    args = []
+    if snapshot := state.get("snapshot"):
+        args = ["-c", "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+                "-c", f"SET TRANSACTION SNAPSHOT '{checked_snapshot(snapshot)}'"]
+    out = p3.run(p3.compose_args(state) + PSQL + args + ["-c", sql],
                  env=p3.compose_env(state), capture=True, check=False, timeout=timeout)
     if out.returncode != 0:
-        raise p3.HarnessError(f"psql failed: {out.stdout.strip()[:300]}")
+        raise p3.HarnessError(f"psql failed: {(out.stderr or out.stdout).strip()[:300]}")
     return out.stdout
 
 
@@ -114,14 +152,58 @@ def backup(state: dict, out_path: Path) -> dict:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     before = table_counts(state)
     with out_path.open("wb") as handle:
-        code = _compose(state, dump_command(), stdout=handle)
+        command = dump_command(state["snapshot"]) if "snapshot" in state else dump_command()
+        code = _compose(state, command, stdout=handle)
     if code != 0 or not out_path.exists() or out_path.stat().st_size == 0:
         raise p3.HarnessError(f"pg_dump failed (exit {code}, {out_path.stat().st_size if out_path.exists() else 0} bytes)")
     digest = hashlib.sha256(out_path.read_bytes()).hexdigest()
     return {"path": str(out_path), "bytes": out_path.stat().st_size, "sha256": digest, "counts": before}
 
 
-def restore(state: dict, from_path: Path) -> dict:
+def privilege_state(state: dict) -> dict:
+    """Does the restored database still carry AD-11 Part A's table privileges? (D-F2)
+
+    Read from the catalogue as the superuser the container already has. It needs no role
+    password, creates nothing and changes nothing.
+
+    Three verdicts, and the middle one is the measured defect:
+      `absent`  — no `cbdc_app` role, so this database has no privilege split to lose. That is
+                  the drills' disposable stack (3.7-L L-3), where `db-roles.sql` was never
+                  applied.
+      `lost`    — the role exists and holds NO table-level privilege. This is what
+                  `restore_privileges_check.py` measured: both DUMP_ARGS and RESTORE_ARGS carry
+                  `--no-privileges`, so `pg_restore` recreates every table with an empty ACL.
+      `present` — the role exists and holds table-level privileges.
+    """
+    role = psql(state, "select count(*) from pg_roles where rolname = 'cbdc_app'").strip()
+    if role not in ("0", "1"):
+        return {"role": "unknown", "tables": -1, "verdict": "unknown"}
+    if role == "0":
+        return {"role": "absent", "tables": 0, "verdict": "absent"}
+    text = psql(state, "select count(*) from information_schema.role_table_grants "
+                       "where grantee = 'cbdc_app'")
+    try:
+        tables = int(text.strip().splitlines()[0])
+    except (ValueError, IndexError):
+        tables = -1  # unreadable: fail closed, never pass
+    return {"role": "present", "tables": tables,
+            "verdict": "present" if tables > 0 else "lost"}
+
+
+# What an operator must still do when the restore left no privileges (AD-8 §8.3.1, R-5 steps 2
+# and 3). Printed, never run: re-applying the roles is the operator's step, not this script's.
+R5_REMAINING = (
+    "R-5 is NOT complete. The tables are restored and the privileges are not.\n"
+    "  step 2: re-apply the existing, unchanged infra/scripts/db-roles.sql through the shipped\n"
+    "          services/backend/scripts/apply-db-roles.mjs, as the database owner;\n"
+    "  step 3: run services/backend/scripts/verify-db-roles.mjs and see it green BEFORE\n"
+    "          restarting the services. A backend started against a privilege-less database\n"
+    "          fails with `permission denied` at its first query, which reads as an\n"
+    "          application fault rather than an incomplete recovery."
+)
+
+
+def restore(state: dict, from_path: Path, *, disposable_without_roles: bool = False) -> dict:
     if not from_path.is_file():
         raise p3.HarnessError(f"no dump at {from_path}")
     with from_path.open("rb") as handle:
@@ -130,7 +212,14 @@ def restore(state: dict, from_path: Path) -> dict:
     # have; --if-exists removes that case, so a non-zero status here is a real failure.
     if code != 0:
         raise p3.HarnessError(f"pg_restore failed (exit {code})")
-    return {"path": str(from_path), "counts": table_counts(state)}
+    # A count cannot establish the role matrix. Keep restricted recovery
+    # incomplete until the operator re-applies and runs the shipped verifier.
+    privileges = privilege_state(state)
+    if not (disposable_without_roles and privileges == {"role": "absent", "tables": 0, "verdict": "absent"}):
+        raise p3.HarnessError(
+            f"the restore completed but cbdc_app holds {privileges['tables']} table privileges.\n"
+            + R5_REMAINING)
+    return {"path": str(from_path), "counts": table_counts(state), "privileges": privileges}
 
 
 def main(argv=None) -> int:

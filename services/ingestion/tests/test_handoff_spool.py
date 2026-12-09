@@ -219,6 +219,22 @@ def test_c4_acknowledgement_discards_only_at_or_below_the_position(tmp_path):
     assert spool.counters()["discarded_acknowledged"] == 3
 
 
+def test_ack_persistence_failure_keeps_the_prefix_and_retries_the_same_position(tmp_path, monkeypatch):
+    spool = spool_at(tmp_path)
+    spool.append(envelope("retry"))
+    with monkeypatch.context() as fault:
+        def refuse(_position):
+            raise OSError("injected acknowledgement write failure")
+        fault.setattr(spool, "_write_ack", refuse)
+        with pytest.raises(OSError, match="injected acknowledgement"):
+            spool.acknowledge(1)
+    assert spool.acknowledged == 0
+    assert [entry.position for entry in spool_at(tmp_path).page()] == [1]
+    assert spool.acknowledge(1) == 1
+    assert spool_at(tmp_path).acknowledged == 1
+    assert spool_at(tmp_path).page() == []
+
+
 def test_c4_an_unacknowledged_entry_is_served_again_after_a_consumer_crash(tmp_path):
     spool = spool_at(tmp_path)
     for i in range(3):

@@ -24,6 +24,28 @@ Gate 2 stays CLOSED").
 > Historical exit and grant records are **not** rewritten: each was accurate
 > when granted, and this correction applies to the forward-looking documents.
 
+> **SUPERSEDED AS AN ASSESSMENT — dated correction, 8 December 2026.** Every
+> **unmet** verdict below was measured on a **pre-KP-1 tree** and is no longer
+> the state of the repository. On `main` today:
+>
+> | Item | This document's verdict | The state on `main` |
+> |---|---|---|
+> | **E2-1** real, cited facts | "the base holds exactly one fact, and it is not a real one" | **MET.** `data/knowledge/regulatory_facts.json` holds **five** entries: **four** with `verified: true`, `provenance_tag: "real_regulation"` and the non-feasibility `rule_type: "informational"`, plus the original `project_assumption` transfer cap |
+> | **E2-2** retrieval-quality measurement | unmet | **MET.** `scripts/eval_memory_retrieval.py`, 22 labelled queries (precision@1 1.0, recall@3 1.0, groundedness 1.0, **abstention accuracy 0.6**, recorded as a finding and not tuned away) |
+> | **E2-3** AD-12 as a document | met | **MET**, unchanged |
+> | **E2-4** P5 | undecided | **DECIDED: No** — a knowledge update never affects routing feasibility, enforced structurally by the `informational` rule type, which `StaticMemoryProvider._decide` does not read |
+>
+> KP-1 reached `main` in PR **#44** (`528878e`); `PHASE1_KP1_RESULTS.md` is
+> authoritative for the measurements and carries limitations **L-1 to L-9**.
+>
+> **Gate 2's verdict is not restated here.** It was **decided APPROVED on
+> 6 December 2026** in `PHASE1_GATE2_DECISION_RECORD.md` **v1.3**, which is the
+> only document that decides it. **This assessment decides nothing, reapproves
+> nothing, and should be read as history.** Its **O-2** still holds: the
+> approval authorized no implementation, and the knowledge write that did happen
+> was authorized separately, by the 3.6-L authorization
+> (`PHASE3_36L_ACCEPTANCE_AND_APPROVAL.md` v3.0).
+
 ## 1. What Gate 2 governs, exactly
 
 `PHASE3_SCOPE.md` §5 **D-4**: Gate 2 blocks **knowledge-layer updates only**.

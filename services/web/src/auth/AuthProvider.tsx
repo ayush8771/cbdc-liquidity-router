@@ -1,9 +1,47 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { API_BASE_PATH, ApiError, createApiClient, INVALID_RESPONSE, type ApiClient } from "../api/client";
 import { isMeResponse, type MeResponse } from "../api/types";
 import { AuthContext, type AuthContextValue, type AuthStatus, type SessionNotice, type SignInResult } from "./AuthContext";
 import { authModeFromEnv, CSRF_HEADER, CSRF_HEADER_VALUE, LOGIN_PATH, type AuthMode } from "./authMode";
 import { tokenStore, type TokenStore } from "./tokenStore";
+
+const LOGOUT_KEY = "cbdc.oidcLogoutPending";
+
+function logoutPending(): boolean | null {
+  try {
+    const storage = window.sessionStorage;
+    const pending = storage.getItem(LOGOUT_KEY) === "1";
+    // Reserve the same space for either state before restoring a cookie session.
+    storage.setItem(LOGOUT_KEY, pending ? "1" : "0");
+    return pending;
+  } catch {
+    // Restoration requires access to this tab's pending sign-out state.
+    return null;
+  }
+}
+
+// Only a fresh server callback can supply both halves of this short-lived receipt.
+function returnCookieName(): string {
+  return window.location.protocol === "https:" ? "__Host-cbdc_oidc_return" : "cbdc_oidc_return";
+}
+
+function clearReturnReceipt(): void {
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${returnCookieName()}=; Path=/; SameSite=Strict; Max-Age=0${secure}`;
+}
+
+function explicitLoginReturned(): boolean {
+  const match = /^#oidc-return=([A-Za-z0-9_-]{43})$/.exec(window.location.hash);
+  return match !== null && document.cookie.split("; ").includes(`${returnCookieName()}=${match[1]}`);
+}
+
+function rememberLogout(pending: boolean): void {
+  try {
+    window.sessionStorage.setItem(LOGOUT_KEY, pending ? "1" : "0");
+  } catch {
+    // Local sign-out and the server request still run.
+  }
+}
 
 type AuthProviderProps = {
   children: ReactNode;
@@ -92,14 +130,15 @@ async function fetchMe(client: ApiClient): Promise<MeResponse> {
 export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode, navigate }: AuthProviderProps) {
   const mode = authMode ?? authModeFromEnv(import.meta.env.VITE_AUTH_MODE);
   const cookieSession = mode === "oidc";
-  const [session, setSession] = useState<Session>(() => ({
-    // With a cookie session there is nothing to look for locally: the browser
-    // either still holds the HttpOnly cookie or it does not, and only
-    // GET /auth/me can say which. So the app always starts by asking.
-    status: cookieSession || store.get() ? "restoring" : "signedOut",
-    user: null,
-    notice: null,
-  }));
+  const [session, setSession] = useState<Session>(() => {
+    const storagePending = cookieSession ? logoutPending() : false;
+    const pending = storagePending === true || (storagePending === null && !explicitLoginReturned());
+    return {
+      status: !pending && (cookieSession || store.get()) ? "restoring" : "signedOut",
+      user: null,
+      notice: pending ? "logoutUnconfirmed" : null,
+    };
+  });
   // A newer sign-in attempt, sign-out or expiry makes an older answer irrelevant.
   const [attempts] = useState(() => new AttemptCounter());
 
@@ -123,6 +162,10 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
   // hold: check once, then decide.
   useEffect(() => {
     if (session.status !== "restoring") return;
+    if (explicitLoginReturned()) {
+      clearReturnReceipt();
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
     const attempt = attempts.next();
     void fetchMe(api).then(
       (user) => {
@@ -160,15 +203,22 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
     [store, fetchImpl, attempts, endSessionEpoch],
   );
 
+  const logoutInFlight = useRef(false);
   const signOut = useCallback(() => {
+    if (logoutInFlight.current) return;
     endSessionEpoch();
-    attempts.supersede();
+    const attempt = attempts.next();
     store.clear();
-    setSession({ status: "signedOut", user: null, notice: null });
+    if (cookieSession) {
+      rememberLogout(true);
+      clearReturnReceipt();
+    }
+    setSession({ status: "signedOut", user: null, notice: cookieSession ? "logoutUnconfirmed" : null });
     // The server-side session must end too (contract v0.5 §3). The local state
     // is cleared first and whatever the request does: a failed sign-out must
     // still sign the user out of this tab, and the session expires on its own.
     if (cookieSession) {
+      logoutInFlight.current = true;
       // A direct fetch, not the API client: logout answers 204 with no body,
       // which the client would reject as an invalid response.
       void (fetchImpl ?? ((input, init) => globalThis.fetch(input, init)))(`${API_BASE_PATH}/auth/logout`, {
@@ -177,17 +227,30 @@ export function AuthProvider({ children, store = tokenStore, fetchImpl, authMode
         credentials: "same-origin",
         redirect: "error",
         cache: "no-store",
-      }).catch(() => {});
+        signal: AbortSignal.timeout(15_000),
+      }).then((response) => {
+        if ((response.status === 204 || response.status === 401) && attempts.isLatest(attempt)) {
+          rememberLogout(false);
+          setSession({ status: "signedOut", user: null, notice: null });
+        }
+      }).catch(() => {
+        // The HttpOnly session cookie may still be valid. Keep the unconfirmed notice.
+      }).finally(() => {
+        logoutInFlight.current = false;
+      });
     }
   }, [store, attempts, endSessionEpoch, cookieSession, fetchImpl]);
 
   // Contract v0.5 §3: a plain top-level navigation, never a form submit, so
   // CSP form-action 'self' needs no identity-provider origin.
   const startSignIn = useCallback(() => {
-    if (!cookieSession) return;
-    if (navigate) navigate(LOGIN_PATH);
-    else globalThis.location.assign(LOGIN_PATH);
-  }, [cookieSession, navigate]);
+    if (!cookieSession || session.notice === "logoutUnconfirmed") return;
+    const pending = logoutPending();
+    if (pending === true) return;
+    const path = pending === null ? `${LOGIN_PATH}?storage=fallback` : LOGIN_PATH;
+    if (navigate) navigate(path);
+    else globalThis.location.assign(path);
+  }, [cookieSession, navigate, session.notice]);
 
   const openObservationStream = useCallback(
     async (signal: AbortSignal): Promise<Response> => {

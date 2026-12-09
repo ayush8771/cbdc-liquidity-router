@@ -31,9 +31,13 @@ import os
 import sys
 from typing import Mapping
 
-# The five checks, in the order they are reported. Keep in step with the job ids
+# The checks, in the order they are reported. Keep in step with the job ids
 # in .github/workflows/phase3-hardening.yml; the test asserts they match.
-JOBS: tuple[str, ...] = ("tls", "faults", "egress", "drills", "restore")
+JOBS: tuple[str, ...] = ("tls", "faults", "egress", "drills", "restore",
+                         # N-4/E-2: the inference-isolation harness, with its positive
+                         # AND negative controls. N-8: the retention maintenance path,
+                         # which runs only against a disposable database.
+                         "inference_egress", "retention", "tls_load")
 
 PASS = "success"
 
@@ -94,7 +98,8 @@ def render(selection: str, ok: bool, rows: list[tuple[str, str, str]]) -> str:
         "* A shared runner has **unknown contention**, so nothing timing-related "
         "here is comparable to 3.7-L's or 3.7-S's measurements.",
         "* **Official exit criterion 9's figures are 3.7-S's**, measured "
-        "**without TLS**. TLS capacity and latency remain **unmeasured**.",
+        "**without TLS**. The TLS load job measures request and SSE arrival "
+        "latency. Criterion 9's browser chain under TLS remains unmeasured.",
         "* **Official exit criterion 5 is NOT met**: its exposed half needs "
         "**Gate 4** and **E-8**, which **D-26 §1.1** says solo approval cannot "
         "substitute for.",

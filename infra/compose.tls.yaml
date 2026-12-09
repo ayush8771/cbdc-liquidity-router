@@ -25,6 +25,15 @@ services:
       # Deliberately short (Q-2, BL-7). 60 s is long enough for a test run and too short
       # to strand unrelated local work on 127.0.0.1.
       WEB_HSTS_MAX_AGE: ${WEB_HSTS_MAX_AGE:-60}
+      # N-3. Both are ALWAYS set, empty by default: the nginx entrypoint only substitutes
+      # variables that exist in the environment, so an unset WEB_HSTS_EXTRA would leave
+      # `${WEB_HSTS_EXTRA}` in the rendered header. Empty renders `max-age=60`, byte-identical
+      # to what 3.7-L measured.
+      WEB_HSTS_EXTRA: ${WEB_HSTS_EXTRA:-}
+      # The origin this stack serves, read ONLY by 15-cbdc-hsts-policy.sh. Unset or loopback is
+      # the private stack and requires nothing; a named https origin must then carry a one-year
+      # max-age and includeSubDomains or the container refuses to start.
+      WEB_HSTS_ORIGIN: ${WEB_HSTS_ORIGIN:-}
     ports:
       # Compose MERGES ports across files, so 8080 -> 80 from the base file stays and the
       # plaintext path keeps working beside TLS, which criterion 1 requires.

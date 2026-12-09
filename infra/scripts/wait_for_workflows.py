@@ -23,6 +23,10 @@ import urllib.request
 
 REQUIRED = ("tests", "phase2-docker")
 OPTIONAL = ("phase2-integration", "phase2-stack")
+DOCKER_CORE_JOBS = {"changed areas", "tracked secret files"}
+DOCKER_DISPATCH_JOBS = DOCKER_CORE_JOBS | {"compose configuration", "backend images",
+                                          "web image", "inference image"}
+WORKFLOW_PATHS = {f".github/workflows/{name}.yml": name for name in REQUIRED + OPTIONAL}
 
 
 # A conclusion that says "this run was superseded or stopped", not "the code is
@@ -62,8 +66,24 @@ def judge(runs: list, required=REQUIRED, optional=OPTIONAL) -> tuple:
             else:
                 notes.append(f"{name}: did not run for this commit (path filter); nothing is claimed for it")
             continue
-        if any(r["status"] == "completed" and r["conclusion"] == "success" for r in mine):
+        successful = [r for r in mine if r["status"] == "completed" and r["conclusion"] == "success"]
+        if name == "phase2-docker":
+            complete = [r for r in successful if (
+                not r.get("event") or (
+                    DOCKER_DISPATCH_JOBS if r["event"] == "workflow_dispatch" else DOCKER_CORE_JOBS
+                ) <= set(r.get("successful_jobs", []))
+            )]
+            if successful and not complete and all(r["status"] == "completed" for r in mine):
+                source = "dispatch" if all(r.get("event") == "workflow_dispatch" for r in successful) else "run"
+                failures.append(f"{name}: successful {source} lacks full Docker job coverage")
+                continue
+            successful = complete
+        if successful:
             notes.append(f"{name}: success")
+            if name == "phase2-docker" and "successful_jobs" in successful[0]:
+                missing = DOCKER_DISPATCH_JOBS - set(successful[0]["successful_jobs"])
+                if missing:
+                    notes.append(f"{name}: no successful job evidence for {', '.join(sorted(missing))}")
             continue
         running = [r for r in mine if r["status"] != "completed"]
         if running:
@@ -80,13 +100,17 @@ def judge(runs: list, required=REQUIRED, optional=OPTIONAL) -> tuple:
     return not pending, failures, pending, notes
 
 
-def wait(get_runs, timeout: float, poll: float, clock=time.monotonic, sleep=time.sleep, grace: float = 900) -> int:
+def wait(get_runs, timeout: float, poll: float, clock=time.monotonic, sleep=time.sleep, grace: float = 900, optional_grace: float = 0) -> int:
     """`grace`: a REQUIRED workflow that has not appeared at all after this many seconds never will (path filter, rename), so fail then."""
     start = clock()
     end = start + timeout
     while True:
         finished, failures, pending, notes = judge(get_runs())
-        if failures or finished:  # a failure ends the wait at once
+        waiting_for_registration = (
+            clock() - start < optional_grace
+            and any("did not run" in note for note in notes)
+        )
+        if failures or (finished and not waiting_for_registration):  # a failure ends the wait at once
             for n in notes:
                 print(f"INFO {n}")
             for f in failures:
@@ -103,11 +127,32 @@ def wait(get_runs, timeout: float, poll: float, clock=time.monotonic, sleep=time
         sleep(poll)
 
 
-def fetch(repo: str, sha: str, token: str) -> list:
+def matching_run(run: dict, sha: str, event: dict) -> bool:
+    if run.get("path") not in WORKFLOW_PATHS or run.get("head_sha") != sha:
+        return False
+    pr = event.get("pull_request")
+    if pr:
+        return run.get("event") == "pull_request" and any(
+            item["number"] == pr["number"] and item["base"]["sha"] == pr["base"]["sha"]
+            for item in run.get("pull_requests", [])
+        )
+    return run.get("event") in {"push", "workflow_dispatch"}
+
+
+def fetch(repo: str, sha: str, token: str, event: dict) -> list:
     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/actions/runs?head_sha={sha}&per_page=100",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)["workflow_runs"]
+        runs = [run for run in json.load(r)["workflow_runs"] if matching_run(run, sha, event)]
+    for run in runs:
+        run["name"] = WORKFLOW_PATHS[run["path"]]
+        if run["name"] == "phase2-docker" and run["conclusion"] == "success":
+            url = (f"https://api.github.com/repos/{repo}/actions/runs/{int(run['id'])}"
+                   f"/attempts/{int(run['run_attempt'])}/jobs?per_page=100")
+            with urllib.request.urlopen(urllib.request.Request(url, headers=dict(req.header_items())), timeout=30) as r:
+                run["successful_jobs"] = [j["name"] for j in json.load(r)["jobs"]
+                                          if j["conclusion"] == "success"]
+    return runs
 
 
 def main(argv=None) -> int:
@@ -122,7 +167,12 @@ def main(argv=None) -> int:
     if not token or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo) or not re.fullmatch(r"[0-9a-f]{40}", args.sha):
         print("GITHUB_TOKEN, --repo OWNER/NAME and a 40-character --sha are required", file=sys.stderr)
         return 2
-    return wait(lambda: fetch(args.repo, args.sha, token), args.timeout, args.poll, grace=args.grace)
+    event = {}
+    if event_path := os.environ.get("GITHUB_EVENT_PATH"):
+        with open(event_path, encoding="utf-8") as handle:
+            event = json.load(handle)
+    return wait(lambda: fetch(args.repo, args.sha, token, event), args.timeout, args.poll,
+                grace=args.grace, optional_grace=120)
 
 
 if __name__ == "__main__":

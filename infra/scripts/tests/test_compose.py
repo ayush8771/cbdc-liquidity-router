@@ -205,7 +205,11 @@ def test_pilot_overlay_is_oidc_only_and_fails_closed_against_dev_auth():
     """D-28: the pilot sets AUTH_MODE=oidc and blanks the ALLOW_DEV_AUTH opt-in that
     backend.env carries for the preserved Phase 2 / D-24 regression stack. A blank value
     counts as unset, so this stack refuses to start if AUTH_MODE is ever changed to `dev`."""
-    overlay = yaml.safe_load(OIDC_OVERLAY.read_text(encoding="utf-8"))
+    text = OIDC_OVERLAY.read_text(encoding="utf-8")
+    assert "volumes: !reset []" in text
+    # The only custom tag is Compose's reset of the base token mount.
+    overlay = yaml.safe_load(text.replace("!reset []", "[]"))
+    assert services(overlay)["backend"]["volumes"] == []
     env = services(overlay)["backend"]["environment"]
     assert env["AUTH_MODE"] == "oidc"
     assert env["ALLOW_DEV_AUTH"] == ""

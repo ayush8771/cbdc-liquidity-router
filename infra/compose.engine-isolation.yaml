@@ -1,0 +1,60 @@
+# N-4 / E-2 / AD-6 B-4, inference side: DEFAULT-DENY egress for the engine container.
+#
+# AD-10 §3.2 and §3.6 specify this: the inference service moves to an `engine` network that is
+# `internal: true`, so Docker installs no gateway for it and the container has no route to the
+# internet, to the host, or to any network it is not on. The backend remains the only bridge
+# (AD-10 §9 item 1): it joins `engine` as well as the default network, so `INFERENCE_URL` keeps
+# working unchanged, while the engine itself can reach nothing.
+#
+# It is an OVERLAY, used as a further -f after the base file:
+#
+#   CBDC_ENV_DIR=... docker compose -f infra/compose.yaml \
+#                   -f infra/compose.engine-isolation.yaml --profile full up
+#
+# Without this -f nothing below applies and the stack is byte-for-byte the D-24 default. The
+# acceptance evidence is e2e/p3_inference_egress.py (T-13, AD-10 §3.6 probes 1 to 8), which
+# brings up a disposable stack WITH this overlay and runs the shipped probe inside the real
+# inference container, against sentinels and a host listener it proves reachable first.
+#
+# It adds NO service, no volume, no port, no privilege, no credential and no environment file,
+# publishes nothing (D-16), and makes no provider request. It is Compose-only: AD-10 §3.7 records
+# that any change under services/inference/ would fail the AD-6 T-7 protected-paths gate, which
+# is why the hardening below is set here and not in the image.
+#
+# IPv6 is off, deliberately: the probe verifies isolation for IPv4 only and FAILS if the
+# container has any non-loopback IPv6 address, so enabling IPv6 stays a decision with its own
+# checks rather than an accident.
+services:
+  inference:
+    networks:
+      # `engine` ONLY. Leaving the default network is the point: postgres, the ingestion
+      # component and the web container become unreachable by name and by address.
+      - engine
+    # AD-10 §3.2 hardening. The image already runs as `cbdc` (services/inference/Dockerfile:57);
+    # these are the container-level settings an image cannot set for itself.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      # The engine's own scratch space. `read_only: true` makes the whole root filesystem
+      # read-only, and Python, uvicorn and torch all want a writable /tmp. `noexec` and `nosuid`
+      # so the one writable path cannot be used to run anything new.
+      - /tmp:mode=1777,size=64m,noexec,nosuid
+
+  backend:
+    networks:
+      # The bridge, and the only service on both: the API path web -> backend -> inference keeps
+      # working, and nothing else can address the engine.
+      - default
+      - engine
+
+networks:
+  engine:
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      # No address on the bridge itself, so the host is not reachable through a gateway address
+      # (AD-1 §3.6). `internal: true` already removes the default route; this removes the
+      # gateway address as well, which is what the observations network does.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated

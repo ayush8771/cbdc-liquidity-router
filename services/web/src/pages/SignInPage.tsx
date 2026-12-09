@@ -18,7 +18,7 @@ import { cx } from "../lib/cx";
 const LEDGER = [
   { term: "Default policy", detail: "Liquidity-aware waterfall" },
   { term: "Data", detail: "Synthetic daily bridge state, up to 30 September 2025" },
-  { term: "Scope", detail: "Historical replay and synthetic simulation only" },
+  { term: "Scope", detail: "Routing uses historical replay and synthetic simulation. The observations panel labels separately sourced data." },
 ];
 
 /** What the last real attempt came to. The wording is the same as the previews' (SignInStatus). */
@@ -134,9 +134,20 @@ export function SignInPage() {
 
               {cookieSession ? (
                 <div className="space-y-6">
-                  <Button type="button" className="w-full" iconEnd={<Icon name="arrowRight" size={16} />} onClick={auth.startSignIn}>
-                    Continue to sign-in
-                  </Button>
+                  {auth.sessionNotice === "logoutUnconfirmed" ? (
+                    <>
+                      <Notice tone="warning" role="alert" title="Server sign-out was not confirmed">
+                        This tab stays signed out. Retry to end your server session before signing in again.
+                      </Notice>
+                      <Button type="button" className="w-full" onClick={auth.signOut}>
+                        Retry sign-out
+                      </Button>
+                    </>
+                  ) : (
+                    <Button type="button" className="w-full" iconEnd={<Icon name="arrowRight" size={16} />} onClick={auth.startSignIn}>
+                      Continue to sign-in
+                    </Button>
+                  )}
                   <div aria-live="polite" className="space-y-3">
                     {real ? (
                       <Notice tone={real.tone} role={real.role} title={real.title}>

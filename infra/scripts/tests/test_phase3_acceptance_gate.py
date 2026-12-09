@@ -267,7 +267,7 @@ def test_the_gate_always_runs_on_the_platform_branch_and_cannot_be_path_skipped(
     on = gate_wf[True]
     assert set(on) == {"pull_request", "push", "workflow_dispatch"} and "pull_request_target" not in GATE and "workflow_run" not in on
     for event in ("pull_request", "push"):
-        assert on[event] == {"branches": ["feature/phase3-platform"]}, "no `paths` or `paths-ignore`: an unrelated pull request still gets the check"
+        assert on[event] == {"branches": ["main", "feature/phase3-platform"]}, "no `paths` or `paths-ignore`: an unrelated pull request still gets the check"
     assert not any("paths" in str(v) for v in on.values())
 
 

@@ -16,6 +16,7 @@ Checks (each prints PASS or FAIL; exit status 1 on any FAIL):
   5  401, 429, 503 and 405 arrive with status, headers and JSON body intact, and request headers are forwarded
   7  the Phase 3.2-S1 security headers arrive on every response: the stream, /healthz, the SPA route /, an
      /assets/ 404 and a proxied 401   control: the headers are read from real responses, not from the template
+  8  D-F5: /metrics and /ready answer 404 AT THE ORIGIN and are not proxied   control: a proxied path still reaches the stub
   6  a 502 while the backend is gone, and recovery after it returns on a NEW address   control: the address did change
      (a filler container takes the freed address first, because Docker would otherwise hand it to the restarted backend)
 Every socket and docker call has a deadline. Everything created is named with $P3_PROJECT and removed at the end.
@@ -189,6 +190,30 @@ def check_security_headers(rig: Rig) -> None:
             check(bool(denied) and all(p.endswith("=()") for p in denied),
                   f"7 {label} denies every feature it lists in Permissions-Policy", permissions[:120])
 
+# ---- 8: D-F5, the observability surface is not served on this origin --------------------------------------------------
+# /metrics and /ready belong to a SECOND listener on the backend container's loopback
+# (services/backend/src/metrics/surface.ts), never to the API, so nginx has never proxied them. That
+# argument rested on `location /` not matching them, and `location /` serves the app -- so the two
+# paths are now refused explicitly. Only a live response shows that the refusal, and not the SPA
+# fallback or a proxy, is what answers.
+def check_observability_surface_not_served(rig: Rig) -> None:
+    # Control first: a proxied path really does reach the stub through this rig, so a 404 below
+    # cannot come from a rig where nothing works.
+    with rig.get(ECHO) as r:
+        check(r.status == 200, "8 control: a proxied path still reaches the backend", f"status {r.status}")
+    for path in ("/metrics", "/ready", "/metrics?x=1"):
+        with rig.get(path) as r:
+            h = r.headers
+            check(r.status == 404, f"8 {path} answers 404 at the origin", f"status {r.status}")
+            # Nginx's own 404, not the stub's: a proxied answer would carry the stub's JSON type
+            # and its X-Request-Id.
+            check("application/json" not in h.get("content-type", ""),
+                  f"8 {path} is answered by nginx, not proxied to a backend", h.get("content-type", ""))
+            check("x-request-id" not in h, f"8 {path} carries no backend request id", repr(h.get("x-request-id")))
+            check(h.get("x-frame-options") == "DENY" and h.get("x-content-type-options") == "nosniff",
+                  f"8 {path} still carries the server-level security headers", repr(h.get("x-frame-options")))
+
+
 # ---- 2: updates are not batched ----------------------------------------------------------------------------------------
 def check_unbuffered(rig: Rig) -> None:
     with rig.get() as r:
@@ -346,7 +371,7 @@ def main() -> int:
     try:
         rig.up()
         print(f"nginx published on {rig.host}:{rig.port}", flush=True)
-        for step in (check_snapshot_and_headers, check_security_headers, check_unbuffered, check_abort, check_errors_and_forwarding, check_quiet_stream, check_502_and_recovery):
+        for step in (check_snapshot_and_headers, check_security_headers, check_observability_surface_not_served, check_unbuffered, check_abort, check_errors_and_forwarding, check_quiet_stream, check_502_and_recovery):
             try:
                 step(rig)
             except Exception as exc:  # noqa: BLE001 - a check that cannot run is a failure, never a pass

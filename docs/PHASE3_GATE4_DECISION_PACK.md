@@ -1,11 +1,14 @@
 # Gate 4 Decision Pack — exposure beyond the private development environment
 
-**Status: `[PREPARED FOR DECISION. GATE 4 IS NOT OPEN, NOT APPROVED AND NOT
-CONDITIONALLY APPROVED. Nothing here exposes, deploys, activates or authorizes
-anything. The decisions G4-A to G4-D are UNDECIDED and CANNOT be decided
-today.]` v1.0, 8 December 2026.**
-Branch `release/option-b-finalization`; prepared against **`origin/main` =
-`5e243ac`**. **Prepared under D-26: no independent human review of this document
+**Status: `[GATE 4 IS NOT OPEN, NOT APPROVED AND NOT CONDITIONALLY APPROVED.
+Nothing here exposes, deploys, activates or authorizes anything. G4-B, G4-C and
+G4-D were DECIDED by the owner on 8 December 2026 (see §7) and none of those
+three decisions approves exposure: they REQUIRE the N-3 and N-4 prerequisites
+without waivers, adopt research-only wording, and keep /metrics and /ready off
+the exposed origin. G4-A — the gate itself — and G4-E — recording B-4 closed —
+remain UNDECIDED, and G4-A CANNOT be decided today.]` v1.1, 8 December 2026.**
+Branch `release/option-b-finalization-2`; prepared against `origin/main` =
+`5e243ac` and updated against **`cfc699e`**. **Prepared under D-26: no independent human review of this document
 exists, and D-20 is NOT satisfied.**
 
 **This pack cannot be approved by the project owner.** Decision **D-26 §1.1**
@@ -77,7 +80,7 @@ measured for this pack.**
 |---|---|
 | The privilege model holds live | `verify-db-roles.mjs` green; **107/107** checks at 3.4-L; **101/101** plus **14/14 R-A to R-D** at 3.3-L; **43/43** append-only checks at 3.6-S; **8/8** in `restore_privileges_check.py` |
 | AD11-D5 provenance isolation | **Live for `ObservationEvent`**: two views, `cbdc_app` narrowed to `INSERT` + `SELECT ("seq")` + the synthetic view, and the read-only `cbdc_obs_reader_observed` role. Asserted live in 3.5-L: `cbdc_app` **cannot** read the observed view; the observed reader **cannot** read the synthetic view, UPDATE or DELETE |
-| Minimality | Every grant derived statement by statement (`PHASE3_37S_HANDOFF_GRANT.md`, `PHASE3_34L_REPLAY_GRANT_PROPOSAL.md`): **no DELETE, no TRUNCATE**, no `UPDATE` at all on `ObservationEvent`, column-scoped `UPDATE` on the two cursors only, **no new role, no schema change**, `cbdc_retention` **granted nothing** |
+| Minimality | Every grant derived statement by statement (`PHASE3_37S_HANDOFF_GRANT.md`, `PHASE3_34L_REPLAY_GRANT_PROPOSAL.md`): **no DELETE, no TRUNCATE**, no `UPDATE` at all on `ObservationEvent`, column-scoped `UPDATE` on the two cursors only, **no new role, no schema change**, `cbdc_retention` **granted nothing** | **Scope corrected 8 December 2026:** those grant records are about the *handoff and replay* statements, and they are accurate. The **blanket** form of the claim is not: `db-roles.sql:293` gives `cbdc_retention` `SELECT, DELETE` on **`Session`** and **`SecurityEvent`**, and `cbdc_app` holds `DELETE` on **`Session`** (AD-10 §5.6). Measured, disclosed in `PHASE3_RETENTION_POLICY.md` §1.1, and **KEPT by owner decision R-5 (option A, private use)**. No application role may `DELETE` from any audit, review, knowledge, quarantine or observation table |
 | Append-only auditing | The quarantine, review, reviewer and `KnowledgeUpdate` families are `SELECT, INSERT` and nothing else, so **no role can erase a quarantined item or a decision** |
 
 ### 3.3 Egress confinement — AD-13 **G4-3**, partial
@@ -86,7 +89,7 @@ measured for this pack.**
 |---|---|
 | A-7, the ingestion side | The fetcher's Compose network is `internal: true` with **no gateway**; the only service on both networks is a **CONNECT-only proxy admitting one host on port 443**. **22/22, `RESULT: OK`**, including that **direct outbound is impossible even to the allowlisted host** |
 | A-9 **T-5**, from inside the service container | **23/23, `RESULT: OK`** (3.7-L S3), with the adapter mounted and `CBDC_S3_SERVICE_CONTAINER=1`, so a missing mount **fails** |
-| **Not** covered | **B-4 — inference has no route to the internet — is OPEN (`E-2`).** D-25 waives the inference side for the D-24 slice only; **T-5 is ingestion-side only** and **T-13 has never been run**. **AD-10 §3.6 stages 1 to 4 with probes 1 to 8 are outstanding.** This is a **G4-3 gap**, not a pass |
+| **Open** | **B-4 / E-2 remains open.** T-5 covers ingestion. T-13 has run with the opt-in inference overlay in private verification. AD-10 §3.6 still requires independent review, the full overlay-scoped matrix on the merged commit, and the owner's G4-E decision. D-25 remains in force for the D-24 slice. |
 
 ### 3.4 Monitoring, alerts and recovery
 
@@ -129,12 +132,12 @@ the owner, must sign.
 |---|---|---|
 | **N-1** | **E-8 does not exist.** No external security review of any part of this system has ever been performed | **Gate 4 cannot be decided.** D-26 §1.1 is explicit |
 | **N-2** | **D-20 is unsatisfied on every grant** in the project's history. No independent human review exists anywhere | The entire evidence base in §3 is **self-certified**. It may well be correct; it is not independently confirmed |
-| **N-3** | **HSTS is `max-age=60`**, with no `includeSubDomains` and no `preload` — deliberately short because `127.0.0.1` is shared with other local projects (**BL-7**) | **Wrong for any exposed origin.** A named origin needs a real max-age. **This must change before exposure**, and the change is a prerequisite, not a waiver |
-| **N-4** | **`E-2` / B-4 is OPEN** — inference egress is unproven. T-5 is ingestion-side only; **T-13 never run**; AD-10 §3.6 stages 1 to 4 outstanding | **G4-3 is not met.** An exposed deployment would run a component whose outbound isolation has never been positively tested |
+| **N-3** | **PARTLY CLOSED, 8 December 2026.** HSTS stays `max-age=60` privately, deliberately (**BL-7**), but the deployment case is now **enforced rather than left to a reader**: `services/web/15-cbdc-hsts-policy.sh`, in the image's entrypoint, **refuses to start the container** when a non-loopback `WEB_HSTS_ORIGIN` is paired with a private-length policy (it requires `https`, `max-age ≥ 31536000` and `includeSubDomains`). 22 tests, six of them deployment-shaped misconfigurations that must refuse | **The failure mode is closed; the value itself is still the deployer's to set.** An external reviewer should confirm the chosen `max-age` and whether `preload` is wanted — it is deliberately **not** required, submission being effectively irreversible |
+| **N-4** | **SUBSTANTIALLY CLOSED as evidence, 8 December 2026; the gate record is still the owner's.** **T-13 has now been run**: `infra/compose.engine-isolation.yaml` puts the engine on an `internal` network with an isolated gateway (the backend the only bridge), and `e2e/p3_inference_egress.py` ran the **shipped probe inside the real inference container** — **21/21, `RESULT: OK`**, 17 probe assertions, with positive controls proving the sentinels, the engine's own listener and a Docker-host listener reachable first, and the end-to-end API smoke still routing through the isolated engine. AD-10 §3.6 **stages 1 to 3** are therefore satisfied for probes 1 to 8 | **Stage 4 — the owner recording B-4 closed and retiring D-25 — has NOT happened, so `E-2` stays open.** The evidence is a developer machine, not CI (**L-13**), and the overlay is **off by default**, so the default stack is still the unisolated D-24 default |
 | **N-5** | **No capacity or latency evidence under TLS.** Criterion 9's figures were measured **without** TLS | The exposed configuration's performance is unmeasured |
 | **N-6** | **`E-9` rate limits in Gate 4's sense.** Functional checks pass (`run_rate_checks.py` 8/8); the **TLS hop collapses AD10-D7's per-IP `limit_req` zones into one bucket**, and nginx already sees the Docker gateway rather than the client (§5.3.1) | **Per-IP limiting is a weak control on an exposed origin.** The backend's per-user limit is the real one. An external reviewer should decide whether that suffices |
 | **N-7** | **`/ready` is unauthenticated** and `/metrics` is loopback-only behind a token | Acceptable privately; **`G4-D`** is the explicit decision for the exposed case |
-| **N-8** | **Retention is unenforced** (**D-5**); the 90-day figure in AD-10 §6 is aspirational | An exposed pilot accumulates audit and observation data indefinitely |
+| **N-8** | **Mandatory and unmet.** R-1 adopted the schedule for all 17 table families. R-2/R-3 maintenance is owner-controlled, dry-run by default, and demonstrated only on disposable fixtures. R-5 option A retains the existing private grants. | Before exposure, resolve the authorized enforcement target and privilege path and the C-1 User deactivation prerequisite. Any persistent grant or enforcement change requires separate owner authorization. |
 | **N-9** | **`E-12`, `E-13`, `E-5`, `E-14` open** — AD-11's separate schema, `cbdc_obs_writer`, the definer functions and append-only **triggers** are proposals; AD-6 is **not enforced on either half**; AD10-D14's definer function is preserved as a future design only; `confirmed: false` is unimplemented | Several controls described in the architecture are **designs, not controls** |
 | **N-10** | **AD11-D5 is closed for `ObservationEvent` only.** Elsewhere synthetic and observed data are separated **by query and a CHECK constraint, not by privilege**, and the project's own rule is that **real observed data must not be admitted** on those paths | Exposure widens who can reach those paths |
 | **N-11** | **`L-13`** — none of the TLS, fault, egress, drill or restore checks ran in CI when the figures were recorded; all are developer-machine evidence. **D-F6** adds a dispatch-only workflow, which does not retrospectively change how §3 was measured | Reproducibility of §3 is newly possible, not yet demonstrated on a runner |
@@ -145,6 +148,51 @@ the owner, must sign.
 
 ---
 
+### 4.1 Every remaining prerequisite, classified — 8 December 2026
+
+The owner asked for the remainder to be assessed with the three kinds
+**distinguished**, because they need different things: an **implementation gap**
+is work this project can do; an **external-review requirement** cannot be
+closed by any amount of implementation; an **accepted limitation** is carried
+into the release with its disclosure.
+
+| # | Prerequisite | Kind | State and what would close it |
+|---|---|---|---|
+| **N-1** | **E-8**, an external security review | **EXTERNAL REVIEW** | **Blocks `G4-A` outright.** D-26 §1.1 forecloses substituting the owner's approval. One competent second person |
+| **N-2** | **D-20** on every grant | **EXTERNAL REVIEW** | Upgrades the standing of everything on record; blocks nothing technical |
+| **N-3** | HSTS for a named origin | **IMPLEMENTATION GAP — now CLOSED as a mechanism** | The wrong combination **cannot start the container**. What remains is a **value judgement** for the deployer and E-8: the chosen `max-age`, and whether `preload` is wanted (deliberately not required) |
+| **N-4** | B-4 / T-13 | **IMPLEMENTATION GAP, partly closed** | Probes 1 to 8 pass with a working negative control (**23/23**). Three things remain, all this project's own work: the evidence must run **in CI on the merged commit**; the overlay is **off by default**, so the control is not in force; and AD-10 §3.6 stage 2's named reviewers do not exist (**that part is an EXTERNAL REVIEW requirement**). Recorded as **G4-E**, undecided |
+| **N-5** | No capacity or latency evidence **under TLS** | **IMPLEMENTATION GAP, now measured — see §4.2** | `e2e/p3_tls_load.py` (the `tls_load` job, 8 December 2026) measures request latency **TLS against plaintext on the same stack, interleaved**, SSE arrival latency over TLS, and the same under the authorized synthetic **`sustained`** mode (20 events/s; never `peak_a` or `peak_b`), against AD-8 §3.1 as a **necessary condition**. **It is NOT criterion 9's T1 → T6 chain** — T6 is a browser paint behind the harness-only probe and this driver opens no browser — so **criterion 9's figures remain 3.7-S's, measured without TLS**. What N-5 asked for and now exists: a figure for the TLS configuration |
+| **N-6** | `E-9` rate limits in Gate 4's sense | **ACCEPTED LIMITATION, pending E-8's view** | The TLS hop collapses AD10-D7's per-IP zones into one bucket, which was already weak behind Docker's published ports. The backend's per-user limit is the real control. **An E-8 reviewer should decide whether that suffices** |
+| **N-7** | `/ready` unauthenticated, `/metrics` behind a token | **CLOSED as a decision (G4-D)** | Neither is served on the exposed origin, enforced and mutation-checked. `/ready` stays open on the loopback listener deliberately |
+| **N-8** | Retention unenforced outside disposable fixtures | **IMPLEMENTATION GAP, partly closed; MANDATORY and UNMET** | R-1 is decided, and R-5 option A retains the existing private grants. The maintenance path is evidenced on disposable databases only. Before exposure, resolve the privilege path, C-1 (a `User` deactivation timestamp), and the authorized enforcement target. |
+| **N-9** | `E-12`, `E-13`, `E-5`, `E-14` — designs described as controls | **ACCEPTED LIMITATION** | AD-11's separate schema, `cbdc_obs_writer`, the definer functions and append-only **triggers** are proposals; AD-6 is **not enforced on either half**. Each needs its own authorization; none is sought |
+| **N-10** | AD11-D5 closed for `ObservationEvent` only | **ACCEPTED LIMITATION** | Elsewhere synthetic and observed are separated **by query and a CHECK constraint, not by privilege**, and **real observed data must not be admitted** on those paths |
+| **N-11** | `L-13` — the hardening checks were developer-machine evidence | **IMPLEMENTATION GAP, substantially closed** | `phase3-hardening.yml` runs on a runner (§4.2) and now carries **eight** jobs, including **`inference_egress`** (T-13, with its negative control), **`retention`** (disposable-database only) and **`tls_load`** (N-5). **It does not retrospectively change how §3 was measured**, and it is **not a required check**, by design |
+| **N-12** | `BL-5` — three alert windows no test can cover | **ACCEPTED LIMITATION** | Q-1's 15 min, F-1's 24 h, L-1/L-2's 5 min. They rest on `metricsAlerts.test.ts` |
+| **N-13** | `P-12` — no drain headroom at the 100/s burst | **ACCEPTED LIMITATION** | Harmless inside §6.2's 10 s burst; an exposed system has no such guarantee |
+| **N-14** | No deployment has ever been performed | **BLOCKED BY N-1** | §3 is evidence about a private stack |
+| **N-15** | The research findings do not support a product claim | **ACCEPTED LIMITATION, and now bounded by a decision** | **G4-C adopts research-only wording**, and **D-F9 removes the `ppo_projected` surface entirely** |
+
+**Count:** **2 external-review requirements** (N-1, N-2, plus N-4's stage-2
+review), **5 implementation gaps** of which 3 are now wholly or substantially
+closed (N-3, N-4, N-8, and N-5 and N-11 remaining), **6 accepted limitations**,
+and **2 closed by decision** (N-7, and N-15 bounded).
+
+**The shape of the remainder has not changed: `G4-A` is blocked on one external
+review, and no implementation moves it.**
+
+### 4.2 `phase3-hardening` on a runner — the record
+
+The workflow's **first ever** dispatch (run **47993494354**, on `main`) failed
+**4 of 5** checks: the runner ships OpenSSL 3.0.13 so `tls` refused as designed
+and `faults` crashed unguarded, `drills` failed on an uninstalled declared
+dependency, and `restore` failed at its own baseline for a missing third role
+URL. All four are fixed, and the corrected run is recorded in
+`PHASE3_OPTION_B_FINALIZATION_ROUND2.md` §12.2. **A green hardening run is not
+release-security acceptance evidence and must not be cited as such** (its own
+**H-5** says so in every run summary).
+
 ## 5. Waivers
 
 **None are sought, and none should be granted.** Two candidates were considered
@@ -153,7 +201,7 @@ and are recommended against:
 | Candidate | Why not |
 |---|---|
 | Waiving **E-8** on the ground that the pilot is small and access-controlled | **D-26 §1.1 forecloses it.** An exposure decision taken without an external review is exactly the decision the project's own governance says the owner may not take alone |
-| Waiving **N-3**, the short HSTS max-age, as "private-stack heritage" | It is a one-line configuration change with a real security purpose. **Fix it, do not waive it** |
+| Waiving **N-3**, the short HSTS max-age, as "private-stack heritage" | It is a one-line configuration change with a real security purpose. **Fix it, do not waive it.** **G4-B decided exactly that on 8 December 2026: N-3 and N-4 are required, without waivers** |
 
 ---
 
@@ -170,12 +218,16 @@ under **D-26**.
 | # | Decision | State |
 |---|---|---|
 | **G4-A** | **Gate 4 PASSES** for the §2 exposure surface, on §3's evidence and subject to §4 | ☐ **not decided — BLOCKED on E-8** |
-| **G4-B** | The §4 prerequisites **N-3** (a real HSTS max-age) and **N-4** (B-4 / T-13 positively tested) must be closed **before** exposure, not waived | ☐ **not decided** |
-| **G4-C** | The §4.2 wording restrictions are adopted as the limit for the exposed pilot, and the pilot presents itself as **research**, never as production | ☐ **not decided** |
-| **G4-D** | Whether `/metrics` may be published at all on the exposed origin, and whether `/ready` stays unauthenticated there | ☐ **not decided** |
+| **G4-B** | The §4 prerequisites **N-3** (a real HSTS max-age) and **N-4** (B-4 / T-13 positively tested) must be closed **before** exposure, not waived | ☒ **DECIDED, 8 December 2026: REQUIRED, NO WAIVERS.** The owner's words: *"Require N-3/N-4 without waivers."* **N-3**'s failure mode is now enforced at container start (`services/web/15-cbdc-hsts-policy.sh`); the **value** is still the deployer's and an E-8 reviewer's to confirm. **N-4**'s stages 1 to 3 are evidenced (T-13, 21/21), **stage 4 is NOT granted** — see **G4-E** |
+| **G4-C** | The §4.2 wording restrictions are adopted as the limit for the exposed pilot, and the pilot presents itself as **research**, never as production | ☒ **DECIDED, 8 December 2026: ADOPTED — research-only wording.** The owner's words: *"adopt research-only wording."* §4.2's permitted and forbidden wording is the limit: experimental only, never the default, amount-based reward labelled as such, placeholder weights labelled, **no claim that PPO is liquidity-aware or beats the waterfall**, no raw PPO (**D-10**), no "best route" or "optimal", no production reliance. **Gate 1 being DECIDED-CLOSED (D-F9) removes the `ppo_projected` surface entirely**, so the restriction binds the baselines' presentation and any future G1-A |
+| **G4-D** | Whether `/metrics` may be published at all on the exposed origin, and whether `/ready` stays unauthenticated there | ☒ **DECIDED, 8 December 2026: NEITHER IS SERVED ON THE EXPOSED ORIGIN.** The owner's words: *"keep /metrics and /ready off the exposed origin."* Enforced, not merely intended: `services/web/nginx.conf.template` refuses both exact paths with a `404` — verified live in the pinned nginx image and mutation-checked — and the surface is a second listener that **refuses any non-loopback bind at construction**. `/ready` stays open **on that loopback listener** so a token can never block a restart. **Publishing the metrics surface remains a Gate 4 capability and is not sought** |
+| **G4-E** | **AD-10 §3.6 stage 4** — recording **B-4 closed** and retiring **D-25** on T-13's evidence | ☐ **not decided, and deliberately so.** The owner's words: *"Approve the default-deny inference-isolation design for private verification, not automatic closure… Close B-4 only when its documented criteria are genuinely satisfied."* §4's **N-4** row states what is and is not satisfied. **`E-2` stays OPEN** |
 
 **Until G4-A is recorded by an approver who is not the sole developer, nothing
 may be exposed beyond the private development environment.** `D-16` holds.
+**G4-B, G4-C and G4-D are decided; G4-A and G4-E are not**, and neither G4-B's
+nor G4-C's nor G4-D's decision approves exposure, a deployment or B-4's
+closure.
 
 ---
 

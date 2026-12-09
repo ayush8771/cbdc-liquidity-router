@@ -78,7 +78,7 @@ function ResultBody({ decision }: { decision: ComparedDecisionView }) {
         items={[
           { term: "Executed", detail: formatUsd(decision.totals.executedUsd) },
           { term: "Unrouted", detail: formatUsd(decision.totals.unroutedAmountBasedUsd) },
-          { term: "Completion", detail: formatPercent(decision.totals.completionRatio) },
+          { term: "Completion", detail: formatPercent(Math.min(1, decision.totals.completionRatio)) },
           { term: "Bridges used", detail: decision.totals.bridgesUsed },
           ...(decision.feasibility.reason ? [{ term: "Reason", detail: decision.feasibility.reason }] : []),
         ]}

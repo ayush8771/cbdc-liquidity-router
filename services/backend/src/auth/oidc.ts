@@ -52,6 +52,7 @@ interface Flow {
   nonce: string;
   pkceCodeVerifier: string;
   createdAt: number;
+  storageFallback: boolean;
 }
 
 export interface OidcAuthOptions {
@@ -187,7 +188,10 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
           );
           return;
         }
-        flows.set(flowId, { state, nonce, pkceCodeVerifier, createdAt: now() });
+        flows.set(flowId, {
+          state, nonce, pkceCodeVerifier, createdAt: now(),
+          storageFallback: req.query?.storage === "fallback",
+        });
 
         const url = client.buildAuthorizationUrl(configured, {
           redirect_uri: config.redirectUri,
@@ -327,7 +331,16 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
         requestId,
       });
       // A fixed local path: never a redirect target taken from the request.
-      res.redirect(302, options.appOrigin === undefined ? "/" : `${options.appOrigin}/`);
+      const landing = options.appOrigin === undefined ? "/" : `${options.appOrigin}/`;
+      if (flow.storageFallback) {
+        // UI resume receipt only. The HttpOnly session remains the sole credential.
+        const receipt = randomBytes(32).toString("base64url");
+        const name = secure ? "__Host-cbdc_oidc_return" : "cbdc_oidc_return";
+        appendSetCookie(res, `${name}=${receipt}; Path=/; SameSite=Strict; Max-Age=60${secure ? "; Secure" : ""}`);
+        res.redirect(302, `${landing}#oidc-return=${receipt}`);
+        return;
+      }
+      res.redirect(302, landing);
     })();
   };
 

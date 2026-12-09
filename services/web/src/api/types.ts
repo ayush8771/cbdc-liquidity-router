@@ -115,6 +115,13 @@ export type ApiComparedDecision = Omit<ApiDecision, "allocations" | "diagnostics
   };
 };
 
+const isAllocationShare = (value: unknown): value is number =>
+  isNumber(value) && value >= 0 && value <= 1;
+
+// v0.4 section 2.8 permits a float32 overshoot in the aggregate ratio alone.
+const isCompletionRatio = (value: unknown): value is number =>
+  isNumber(value) && value >= 0 && value <= 1.000001;
+
 export type ApiComparison = {
   id: string;
   createdAt: string;
@@ -153,18 +160,18 @@ const isComparedDecisionShape = shape({
       dataSourceTag: isString,
       feePct: isNumber,
       liquidityUsd: isNumber,
-      shareRequested: isNumber,
+      shareRequested: isAllocationShare,
       amountRequestedUsd: isNumber,
       amountExecutedUsd: isNumber,
       amountClippedUsd: isNumber,
-      shareBeforeProjection: orNull(isNumber),
+      shareBeforeProjection: orNull(isAllocationShare),
     }),
   ),
   totals: shape({
     requestedUsd: isNumber,
     executedUsd: isNumber,
     unroutedAmountBasedUsd: isNumber,
-    completionRatio: isNumber,
+    completionRatio: isCompletionRatio,
     completed: isBoolean,
     bridgesUsed: isNumber,
   }),
@@ -588,7 +595,7 @@ const isApiDecision = shape({
       dataSourceTag: isString,
       feePct: isNumber,
       liquidityUsd: isNumber,
-      shareRequested: isNumber,
+      shareRequested: isAllocationShare,
       amountRequestedUsd: isNumber,
       amountExecutedUsd: isNumber,
       amountClippedUsd: isNumber,
@@ -598,7 +605,7 @@ const isApiDecision = shape({
     requestedUsd: isNumber,
     executedUsd: isNumber,
     unroutedAmountBasedUsd: isNumber,
-    completionRatio: isNumber,
+    completionRatio: isCompletionRatio,
     completed: isBoolean,
     bridgesUsed: isNumber,
   }),
@@ -737,7 +744,7 @@ const SUMMARY_FIELDS: Record<string, (v: unknown) => boolean> = {
   status: isString,
   allowed: orNull(isBoolean),
   completed: orNull(isBoolean),
-  completionRatio: orNull(isNumber),
+  completionRatio: orNull(isCompletionRatio),
   executedUsd: orNull(isNumber),
 };
 

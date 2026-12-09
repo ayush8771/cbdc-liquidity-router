@@ -41,7 +41,7 @@ def test_an_addition_is_authorized_only_by_name():
 
 # --- the Phase 3.2 modification allowlist (docs/PHASE3_T7_EXCEPTION.md) -------------------------------------------
 
-@pytest.mark.parametrize("path", sorted(sg.AUTHORIZED_MODIFICATIONS))
+@pytest.mark.parametrize("path", sorted(sg.AUTHORIZED_MODIFICATIONS.keys() - sg.PINNED_OPENAPI_MODIFICATIONS.keys()))
 def test_each_authorized_modification_passes_as_a_modification_only(path):
     """The exception is narrow in BOTH directions: modifying is allowed, nothing else is."""
     assert sg.protected_problems([("M", path)]) == []
@@ -82,6 +82,57 @@ def test_a_neighbour_of_an_authorized_file_is_still_protected():
 
 def git(cwd, *a):
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize(("path", "has_legacy"), [
+    ("contracts/openapi/app.v1.yaml", True),
+    ("contracts/openapi/inference.v1.yaml", False),
+])
+def test_openapi_exception_checks_actual_content_and_mode(tmp_path, monkeypatch, path, has_legacy):
+    git(tmp_path, "init", "-q")
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"baseline\n")
+    git(tmp_path, "add", "."), git(tmp_path, "commit", "-qm", "base")
+    monkeypatch.setattr(sg, "REPO", tmp_path)
+    base = sg.git("rev-parse", "HEAD").strip()
+    hashes = []
+    for content in (b"prior auth only\n", b"reviewed completion ratio only\n"):
+        target.write_bytes(content)
+        hashes.append(sg.git("hash-object", "--", path).strip())
+    monkeypatch.setitem(sg.PINNED_OPENAPI_MODIFICATIONS, path, tuple(hashes if has_legacy else hashes[1:]))
+
+    git(tmp_path, "add", "--", path)
+    assert sg.protected_problems(sg.changes_since(base)) == []
+
+    target.write_bytes(b"unauthorized staged content\n")
+    git(tmp_path, "add", "--", path)
+    target.write_bytes(b"reviewed completion ratio only\n")
+    assert sg.protected_problems(sg.changes_since(base)) == [
+        f"{path}: modification does not match reviewed OpenAPI content and mode"
+    ]
+    target.write_bytes(b"baseline\n")
+    assert sg.protected_problems(sg.changes_since(base))
+
+    target.write_bytes(b"prior auth only\n")
+    git(tmp_path, "add", "--", path)
+    if has_legacy:
+        target.write_bytes(b"reviewed completion ratio only\n")
+        assert sg.protected_problems(sg.changes_since(base))
+        target.write_bytes(b"prior auth only\n")
+    assert bool(sg.protected_problems(sg.changes_since(base))) is not has_legacy
+    target.write_bytes(b"reviewed completion ratio only\nunrelated modification\n")
+    assert sg.protected_problems(sg.changes_since(base))
+
+    target.write_bytes(b"reviewed completion ratio only\n")
+    git(tmp_path, "add", "--", path)
+    git(tmp_path, "update-index", "--chmod=+x", path)
+    assert sg.protected_problems([("M", path)])
+
+    for status in ("A", "D", "R", "T"):
+        assert sg.protected_problems([(status, path)])
+    assert sg.protected_problems([("M", "contracts/openapi/other.v1.yaml")])
+    assert sg.protected_problems([("M", "src/envs/cbdc_env.py")])
 
 
 def test_changes_since_sees_commits_working_tree_and_untracked(tmp_path, monkeypatch):

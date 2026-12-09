@@ -275,8 +275,15 @@ def drill_r5(ctx, work: Path) -> None:
     ctx.check(all(value is None for value in lost.values()), "R-5: the loss is real: every table is gone",
               json.dumps(lost))
 
-    restored = db_backup.restore(state, dump)
+    restored = db_backup.restore(state, dump, disposable_without_roles=True)
     counts = restored["counts"]
+    # D-F2: the restore now refuses to report success when a privilege split exists and was lost.
+    # This stack never had `db-roles.sql` applied (3.7-L L-3), so the expected verdict is `absent`
+    # — asserted rather than assumed, so a future stack that DOES carry the roles cannot pass here
+    # by accident.
+    ctx.check(restored["privileges"]["verdict"] == "absent",
+              "R-5: D-F2's privilege gate reports `absent` on this stack, which never had db-roles.sql applied",
+              json.dumps(restored["privileges"]))
     same = {t: (before.get(t), counts.get(t)) for t in db_backup.PHASE2_TABLES}
     ctx.check(all(a == b for a, b in same.values()), "R-5: every Phase 2 record is back, row for row",
               json.dumps({t: v for t, v in same.items()}))

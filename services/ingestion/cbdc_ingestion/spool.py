@@ -234,6 +234,12 @@ class HandoffSpool:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, self._ack_path)
+        if os.name == "posix":
+            directory = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
 
     # ------------------------------------------------------------------ writing
     def append(self, envelope: dict) -> int:
@@ -295,8 +301,8 @@ class HandoffSpool:
         with self._lock:
             if position <= self._acknowledged:
                 return 0
-            self._acknowledged = position
             self._write_ack(position)
+            self._acknowledged = position
             keep = [e for e in self._entries if e.position > position]
             discarded = len(self._entries) - len(keep)
             # Positions only increase, so what goes is always the prefix.

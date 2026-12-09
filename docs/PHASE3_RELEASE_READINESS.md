@@ -29,6 +29,36 @@ person. The pilot is technically complete and governance-blocked.
 > licensing decision as RESOLVED** (**L-G1′**). The post-merge CI record in the
 > release gate is also final.
 
+> **Dated addendum, 8 December 2026 — NO VERDICT CHANGES.** The consolidated
+> round-2 finalization work (`PHASE3_OPTION_B_FINALIZATION_ROUND2.md`, branch
+> `release/option-b-finalization-2` from `cfc699e`) closed implementation gaps
+> that several criteria *mention* without changing what any criterion requires:
+> **D-F2**'s fail-closed restore (criterion 5's recovery half), **N-3**'s HSTS
+> start-up guard, **T-13** and the engine-isolation overlay (criterion 5's
+> isolation half, **stages 1 to 3 only**), **D-F5**'s origin refusal of
+> `/metrics` and `/ready`, the retention position (**N-8**), and the OpenAPI
+> reconciliation (criterion 8's neighbourhood, Phase 2 **M0**).
+>
+> **Second addendum, 8 December 2026, after the owner's decisions.** **Criterion
+> 10 moves from 2 of 4 to 3 of 4**: Gate 1 is **DECIDED-CLOSED**, which is what
+> the criterion asks for — a *decision*, with its rationale. Nothing else moves.
+> **Criterion 5 is still NOT MET**; **criterion 9's figures are still 3.7-S's,
+> measured without TLS**, even though the TLS checks now run in CI
+> (`phase3-hardening` run 47997106240: tls 24/24, faults 32/32, egress 27/27 and
+> 26/26, drills 58 passed, restore 9/9, verdict `RESULT: OK`) — **a green
+> hardening run is not release-security acceptance evidence**, and its own H-5
+> summary says so. Retention's **R-1 is decided** and the maintenance path is
+> evidenced **on disposable databases only**, so **N-8 stays MANDATORY and
+> UNMET**. The OpenAPI files are the owner's **normative candidates** with the
+> independent sign-offs **not** claimed, so **Phase 2 M0 stays OPEN**.
+>
+> **Criterion 5 stays NOT MET** — its exposed half needs **Gate 4** and
+> **E-8**, which **D-26 §1.1** says solo approval cannot substitute for — and
+> **criterion 10 stays PARTIAL**, two of four gates decided, until **Gate 1** is
+> recorded (**D-F9**, free, recommended: DECIDED-CLOSED). **The tally is
+> unchanged: 10 MET, 1 PARTIAL, 1 NOT MET.** No criterion was raised on the
+> strength of self-certified developer-machine evidence, and none may be.
+
 | # | Criterion | Verdict |
 |---|---|---|
 | 1 | Approved live sources integrated, with limitations and provenance | **MET**, for **two** sources |
@@ -40,7 +70,7 @@ person. The pilot is technically complete and governance-blocked.
 | 7 | Every presented value carries a provenance and freshness label | **MET** |
 | 8 | No user-facing claim exceeds Phase 1 evidence or breaks §4.2 | **MET** in code; the wording limit is not formally adopted (`G1-B`) |
 | 9 | The latency budget is a recorded number and load tests measure against it | **MET** |
-| 10 | Each gate has a written decision record, with any waiver and rationale | **PARTIAL** — 2 of 4 |
+| 10 | Each gate has a written decision record, with any waiver and rationale | **PARTIAL — 3 of 4** since 8 December 2026. **Gate 1 is DECIDED-CLOSED** (**D-F9**, `PHASE3_GATE1_APPROVAL.md` v1.1: G1-A declined, G1-B/C moot, activation preserved through a fresh G1-A plus G1-C). Gate 2 **APPROVED**, Gate 3 **APPROVED** for two sources. **Gate 4 alone is undecided**, and it is undecidable without **E-8** |
 | 11 | Criterion 1 met only by Gate-3-passed providers at 3.3-L; status documents name the exit reached | **MET**, with one documentation conflict |
 | 12 | The pilot boundary holds: no funds, no settlement, no real CBDC ledger | **MET** |
 
@@ -71,8 +101,11 @@ provenance class `real`, keyless, **OGL v3.0** — approved 6 December 2026
 was made and succeeded, and the captured item was approved by an authenticated
 human reviewer, writing one real `KnowledgeUpdate` row. Durable record:
 `infra/govuk_fetch/evidence/review_knowledge_write_20261207T142220Z.json`.
-**Display of a GOV.UK value stays BLOCKED** under **L-G1′**, and **L-G8**
-stands — the OGL licence text itself is **UNREAD**.
+**Display of a GOV.UK value stays BLOCKED** under **L-G1′**. **L-G8 is CLOSED**
+— corrected 8 December 2026: the official OGL v3.0 and GOV.UK terms PDFs were
+supplied by the owner on 7 December 2026 and are archived in-repo
+(`docs/phase3-evidence/d1_ogl/`), so the attribution wording is retrieved and
+recorded rather than unread (`PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1).
 
 **Limitations carried.** Two sources, one event type each, two real values. Egress
 confinement is **this adapter's** (`internal: true` network, no gateway, a
@@ -83,11 +116,18 @@ covers **2026 and 2027 only** — an uncovered year is a **refusal**. The
 third-party licensing residual is **accepted, not resolved** (N-10, L-C5).
 **D-20 is not satisfied** (N-14).
 
-**For a second source**, `https://www.gov.uk/bank-holidays.json` is a
-**candidate only**: GOV.UK calls it an **unsupported API that may change without
-notice**, its **licence was not verified from GOV.UK itself**, and coverage runs
-1–2 years ahead. No provider evaluation, licence decision, egress review or
-Gate 3 approval exists for it.
+**Corrected 8 December 2026.** This paragraph described
+`https://www.gov.uk/bank-holidays.json` as a **candidate only** with an
+**unverified licence**. Both halves are superseded: **Gate 3 approved it on
+6 December 2026** (`PHASE3_GATE3_GOVUK_DECISION_PACK.md`, `bank_holiday` only,
+private environment only, under **L-G1 to L-G8** and **W-1**), and the
+**licence is verified from the official text** — **L-G8 is CLOSED** on the OGL
+v3.0 and GOV.UK terms PDFs archived under `docs/phase3-evidence/d1_ogl/`
+(`PHASE3_36L_D1_LICENSING_EVIDENCE.md` v1.1). What **does** still stand: GOV.UK
+calls it an **unsupported API that may change without notice**, coverage runs
+1–2 years ahead so an **uncovered year must stay a refusal**, and **GOV.UK
+dashboard display remains BLOCKED** under **L-G1′**. A **third** source would
+need a Gate 3 approval of its own.
 
 ---
 
@@ -207,7 +247,7 @@ exposed half cannot be completed by the owner alone.
 
 - **Authentication and sessions.** Real OIDC through Keycloak end to end; the session cookie over private TLS is **`path=/; Secure; HttpOnly; SameSite=Lax`**, with a **paired control** that makes it evidence — the flow cookie from the same `GET /api/v1/auth/login` is `Secure` over TLS and **not** over the same stack's plaintext listener, one stack, one code path (`isSecureRequest`), two answers (**10/10, RESULT: OK**). Keycloak published no port. **L-10 CLOSED.**
 - **TLS and HSTS privately** (**E-7**, **M-7**): `e2e/p3_tls.py --up` **24/24, RESULT: OK** — the six headers exactly once, the CSP byte-identical to the plaintext server's, an untrusting client refused **on verification**, TLS 1.1 refused by the server with `TLSV1_ALERT_PROTOCOL_VERSION`, and the plaintext listener still answering and carrying no HSTS. `tls.conf.template` is **not in the image**; a default build has **no TLS listener**. Certificates are generated at run time outside the checkout, valid one day, **never committed**.
-- **Privilege model.** `verify-db-roles.mjs` green; **107/107** live privilege checks at 3.4-L; **101/101** plus **14/14** at 3.3-L; **43/43** append-only checks at 3.6-S. **AD11-D5 provenance isolation is live for `ObservationEvent`**: two views, `cbdc_app` narrowed, the read-only `cbdc_obs_reader_observed` role, asserted live in 3.5-L. Every grant is minimal and derived statement by statement (`PHASE3_37S_HANDOFF_GRANT.md`, `PHASE3_34L_REPLAY_GRANT_PROPOSAL.md`): **no DELETE, no TRUNCATE, no new role, no schema change**, and `cbdc_retention` **granted nothing**.
+- **Privilege model.** `verify-db-roles.mjs` green; **107/107** live privilege checks at 3.4-L; **101/101** plus **14/14** at 3.3-L; **43/43** append-only checks at 3.6-S. **AD11-D5 provenance isolation is live for `ObservationEvent`**: two views, `cbdc_app` narrowed, the read-only `cbdc_obs_reader_observed` role, asserted live in 3.5-L. Every grant is minimal and derived statement by statement (`PHASE3_37S_HANDOFF_GRANT.md`, `PHASE3_34L_REPLAY_GRANT_PROPOSAL.md`): **no DELETE, no TRUNCATE, no new role, no schema change**, and `cbdc_retention` **granted nothing**. **Corrected 8 December 2026 and measured live (29/29):** `cbdc_retention` is **not** granted nothing — `db-roles.sql:293` gives it `SELECT, DELETE` on `Session` and `SecurityEvent` — and `cbdc_app` holds `DELETE` on `Session` by the AD-10 §5.6 exception. Both are **KEPT** by owner decision **R-5 (option A, private use)**, with the disclosure standing. What holds, per table: **no application role may `DELETE` from `AuditLog`, `ContextClaim`, `ReviewRecord`, `KnowledgeUpdate`, `QuarantinedEvent` or `ObservationEvent`**, and no long-running service receives the `cbdc_retention` credential.
 - **Auditing.** Append-only by privilege across the quarantine, review, reviewer, `KnowledgeUpdate`, `AuditLog` and `SecurityEvent` families. **D-2** is structural: the intake **refuses the `reviewer` role**, so self-review is impossible and **no waiver exists**. A review mutation is **atomic with its `SecurityEvent`**, rolling back to 503 on a logging failure.
 - **Egress confinement.** **A-9 T-5** asserted from **inside** the service container (**23/23**); direct outbound impossible even to the allowlisted host.
 - **Recovery, documented and tested.** Drills **R-1 to R-7** plus a PostgreSQL-consistent backup and restore, re-run on the TLS configuration (`p3_drills.py --tls`: **57 passed, 0 failed**). **The privilege half of recovery is now MET**: `restore_privileges_check.py` (**8/8, RESULT: OK**) measured that `pg_restore` restores **0 of 32** grants, and `PHASE3_AD8_BUDGETS.md` §8.3.1 (v0.9) now records R-5's **three** steps — restore, **re-apply the unchanged `db-roles.sql`** via `apply-db-roles.mjs`, then **`verify-db-roles.mjs` green BEFORE restarting the services**, verification first because a backend started against a grant-less database fails with `permission denied` at its first query and reads as an application fault. **L-3 and L-14 CLOSED.**
@@ -223,7 +263,7 @@ exposed half cannot be completed by the owner alone.
 | **`verify-db-roles.mjs` is not re-run inside the drill stack** | That stack never had `db-roles.sql` applied; applying it there is the privilege change criterion 6 forbids. Needs its own proposal |
 | **AD-10's catalogue gap** — §6's Events row and AD11-D8's action set omit the case-(a) mutations §6 demands events for; `boundary` is the backend's class, not AD-5 §7.1's; `auth_failure` appears in no path | Documentation amendment, **D-F4** |
 | **`/ready` is unauthenticated** | Deliberate — a token can never block a restart. Its exposure is a Gate 4 matter |
-| **Retention is unenforced** | Owner **D-5**. A written position is proposed (**D-F3**) |
+| **Retention is unenforced outside disposable fixtures** | R-1 adopted the written schedule. N-8 remains mandatory and unmet. R-5 option A retains existing private grants. |
 | **No capacity or latency evidence under TLS** | Criterion 9's figures were measured **without** TLS |
 | **L-13 — none of the TLS, live-fault, egress-service or restore checks runs in CI** | Every figure is developer-machine evidence. **D-F6** proposes a dispatch-only workflow. **L-12** — `gen_tls_cert.sh` needs OpenSSL ≥ 3.5 |
 | **L-15** — one login and two cookies were read, with **no browser involved** | Accepted |
@@ -383,7 +423,7 @@ are DRAFT.
 | 7 | Release notes carry the accepted limitations, the OpenAPI status and the **D-20 unsatisfied** disclosure | **OPEN** — drafting work, no decision needed |
 | 8 | **N-3** — a real HSTS max-age for the exposed origin (today `max-age=60`, **BL-7**) | **OPEN.** A Gate 4 **prerequisite**, not a waiver |
 | 9 | **N-4 / E-2** — B-4 and **T-13** positively tested, AD-10 §3.6 stages 1 to 4 | **OPEN.** A Gate 4 **prerequisite** |
-| 10 | A **written retention schedule** per table family | **OPEN.** `D-F3` part 2 makes it Gate 4 prerequisite **N-8**, not an accepted limitation |
+| 10 | **Retention enforcement** under the written schedule | **OPEN.** R-1 adopted the per-table schedule. N-8 still requires an authorized enforcement target, privilege path and resolution of C-1. |
 
 **Items 4 to 7 are hours of work; items 8 to 10 are days. Items 1 to 3 need one
 competent second person, and nothing else will do.**

@@ -18,6 +18,34 @@ set -euo pipefail
 # without this, `/CN=x` reaches openssl as `C:/Program Files/Git/CN=x`. Harmless elsewhere.
 export MSYS2_ARG_CONV_EXCL='/CN='
 
+# 3.7-L L-12: `openssl x509 -not_before/-not_after`, which only the `expired` kind uses, exists
+# from OpenSSL 3.5. Ubuntu 24.04 runners ship 3.0.13, which is why the phase3-hardening `tls` and
+# `faults` jobs could not run (run 47993494354). CBDC_OPENSSL_IMAGE names a PINNED container image
+# whose openssl is used instead of the host's; the workflow sets it and verifies the version
+# inside the image before any check runs.
+#
+# It is a REPLACEMENT, not a fallback: when the variable is set, every openssl invocation below
+# goes to that image, and a failure to run it fails this script. Nothing is skipped and no
+# certificate is produced by a weaker route. The image is used only to make TEST material; no
+# service path touches it.
+#
+# Every openssl argument that is a path lives under "$abs", which is bind-mounted at the SAME
+# path inside the container, so the command line needs no rewriting. --network none: certificate
+# generation needs no network, and this makes that structural.
+if [ -n "${CBDC_OPENSSL_IMAGE:-}" ]; then
+  openssl() {
+    case "$abs" in
+      /*) ;;
+      *) echo "CBDC_OPENSSL_IMAGE needs a POSIX absolute output directory; got '$abs'. Unset it" \
+              "and use a host openssl >= 3.5 on this platform." >&2; return 2 ;;
+    esac
+    # MSYS_NO_PATHCONV: Git Bash would rewrite the mount and -w into Windows paths, which the
+    # daemon refuses. No effect on Linux, where this delegation is actually used.
+    MSYS_NO_PATHCONV=1 docker run --rm --network none -u "$(id -u):$(id -g)" \
+      -v "$abs:$abs" -w "$abs" "$CBDC_OPENSSL_IMAGE" "$@"
+  }
+fi
+
 dir=${1:?usage: gen_tls_cert.sh <directory outside the checkout> [good|expired|wronghost|untrusted] [cn]}
 kind=${2:-good}
 cn=${3:-localhost}

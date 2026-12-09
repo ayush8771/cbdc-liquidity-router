@@ -59,6 +59,15 @@ def test_a_real_failure_still_fails_at_once(conclusion):
     assert failures == [f"tests: {conclusion}"] and finished is True
 
 
+def test_inference_only_docker_dispatch_is_not_full_regression_evidence():
+    dispatch = dict(run("phase2-docker", "success"), event="workflow_dispatch",
+                    successful_jobs=["inference image"])
+    _, failures, _, _ = wfw.judge(both([run("tests", "success")], [dispatch]))
+    assert failures == ["phase2-docker: successful dispatch lacks full Docker job coverage"]
+    dispatch["successful_jobs"] = list(wfw.DOCKER_DISPATCH_JOBS)
+    assert wfw.judge(both([run("tests", "success")], [dispatch]))[:3] == (True, [], [])
+
+
 def test_a_run_still_going_is_pending():
     finished, failures, pending, _ = wfw.judge(both([run("tests", None, status="in_progress")]))
     assert (finished, failures) == (False, [])
@@ -117,3 +126,36 @@ def test_a_required_workflow_that_never_appears_fails_after_the_grace_window(cap
     code = wfw.wait(lambda: [run("phase2-docker", "success")], timeout=10_000, poll=10,
                     clock=clock, sleep=lambda s: setattr(clock, "t", clock.t + s), grace=100)
     assert code == 1 and "never started for this commit" in capsys.readouterr().out
+
+def test_pr_evidence_requires_workflow_path_head_pr_and_base():
+    event = {"pull_request": {"number": 50, "base": {"sha": "base"}}}
+    candidate = {"path": ".github/workflows/phase2-docker.yml", "head_sha": "head",
+                 "event": "pull_request",
+                 "pull_requests": [{"number": 50, "base": {"sha": "base"}}]}
+    assert wfw.matching_run(candidate, "head", event)
+    assert not wfw.matching_run(dict(candidate, path=".github/workflows/lookalike.yml"), "head", event)
+    assert not wfw.matching_run(candidate, "other-head", event)
+    assert not wfw.matching_run(dict(candidate, event="workflow_dispatch"), "head", event)
+    assert not wfw.matching_run(
+        dict(candidate, pull_requests=[{"number": 50, "base": {"sha": "old-base"}}]), "head", event
+    )
+
+
+def test_successful_pr_docker_without_core_jobs_cannot_pass():
+    docker = dict(run("phase2-docker", "success"), event="pull_request",
+                  successful_jobs=["inference image"])
+    _, failures, _, _ = wfw.judge(both([run("tests", "success")], [docker]))
+    assert failures == ["phase2-docker: successful run lacks full Docker job coverage"]
+
+
+def test_optional_failure_registering_late_is_seen():
+    clock = _Clock()
+
+    def runs():
+        evidence = both([run("tests", "success")])
+        if clock() >= 10:
+            evidence.append(run("phase2-integration", "failure"))
+        return evidence
+
+    assert wfw.wait(runs, timeout=100, poll=10, optional_grace=30,
+                    clock=clock, sleep=lambda s: setattr(clock, "t", clock.t + s)) == 1

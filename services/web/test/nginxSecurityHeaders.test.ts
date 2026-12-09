@@ -175,6 +175,20 @@ describe("web response security headers (AD-10 §5.2, slice 3.2-S1)", () => {
     expect(config).not.toMatch(/report_to|Reporting-Endpoints/);
   });
 
+  // D-F5: neither /metrics nor /ready is served on the origin this file defines. The
+  // observability surface is a second listener on the backend container's loopback
+  // (src/metrics/surface.ts), so it was never proxied -- but that rests on `location /` not
+  // matching those paths, and `location /` serves the app. These refusals make it structural.
+  it("refuses /metrics and /ready at the origin, and proxies neither", () => {
+    expect(config).toContain("location = /metrics;access_log off;return 404");
+    expect(config).toContain("location = /ready;access_log off;return 404");
+    // Named nowhere else: not in a proxy_pass, not in a rewrite, not in an upstream.
+    const mentions = allStatements.filter((s) => /\/metrics|\/ready\b/.test(s.text));
+    expect(mentions.map((s) => s.text)).toEqual(["location = /metrics", "location = /ready"]);
+    // The refusing locations declare no add_header, so the server-level set still applies to
+    // their 404s (nginx REPLACES rather than merges) -- covered by the depth test above.
+  });
+
   it("adds no HSTS and no upgrade-insecure-requests", () => {
     // No TLS exists (AD10-D8 unapproved) and the stack is plain HTTP on loopback.
     expect(all.map((d) => d.name)).not.toContain("Strict-Transport-Security");

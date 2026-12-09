@@ -1,0 +1,10 @@
+# CBDC Liquidity Router
+
+- Start with `git status --short --branch`, recent commits, the existing diff and the PR head. Preserve unfinished work and prior research outputs. Get owner approval before committing, pushing, rewriting history or removing files. Keep credentials and certificates out of the checkout.
+- Read `CLAUDE.md` for project conventions and Phase 1 invariants. Preserve Stage 1A–1D behavior, data provenance and AD-6 T-7 protected paths. Use new output directories for experiments and keep held-out data out of tuning.
+- For Option B, read `docs/PHASE3_OPTION_B_FINALIZATION_ROUND2.md`, `docs/PHASE3_FINALIZATION_PLAN.md`, `docs/PHASE3_OWNER_DECISIONS_OPTION_B.md`, `docs/PHASE3_RETENTION_POLICY.md`, `docs/PHASE3_RELEASE_READINESS.md` and `docs/PHASE3_GATE4_DECISION_PACK.md`. Use the latest scoped decision and verify evidence against its commit and run. The takeover started on draft PR #50 at `18d3643`.
+- N-8 remains mandatory and unmet. R-5 option A keeps the existing private grants. Keep maintenance owner-controlled, dry-run by default and disposable-only. Real grants, revocations, schema changes and enforcement require separate owner authorization.
+- N-4/E-2 is private verification only. Keep the inference overlay opt-in and preserve T-13's positive and negative controls. AD-10 §3.6 still needs merged-commit evidence, its independent review and the owner's G4-E decision. Preserve D-25 until that closure.
+- N-5 verification uses paired loopback listeners, certificate validation and synthetic sustained load only. Criterion 9 uses 3.7-S's plaintext browser evidence. Preserve the dispatch-only, fail-closed hardening workflow and its evidence limits.
+- Keep all gate and review decisions in force. D-26 does not satisfy D-20 or E-8. No exposure, deployment or merge without explicit authorization and the required reviews.
+- Run targeted tests with `python -m pytest -q infra/scripts/tests` for this work. Phase 1 tests live under `tests/`. Report the exact commands, totals, environment limits and any pending live verification.

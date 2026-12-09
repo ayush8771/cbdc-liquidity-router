@@ -59,6 +59,10 @@ ENV BACKEND_HOST=backend \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     NGINX_ENVSUBST_FILTER="^(BACKEND_|IDP_|NGINX_LOCAL_RESOLVERS)"
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+# N-3: the HSTS policy guard. It runs before the templates are rendered and refuses to start the
+# container when a non-loopback WEB_HSTS_ORIGIN is paired with the private-length HSTS policy.
+# With no origin declared -- every build and every private stack today -- it exits 0 at once.
+COPY --chmod=755 15-cbdc-hsts-policy.sh /docker-entrypoint.d/15-cbdc-hsts-policy.sh
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \

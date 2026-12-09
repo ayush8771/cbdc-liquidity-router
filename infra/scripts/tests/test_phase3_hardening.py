@@ -20,6 +20,7 @@ is never a pass.**
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -32,7 +33,10 @@ sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 import hardening_summary as hs  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "phase3-hardening.yml"
-CHECK_JOBS = ("tls", "faults", "egress", "drills", "restore")
+# Kept in step with hardening_summary.JOBS deliberately: the summary's judgement and this
+# file's expectations must never disagree about what a run contains.
+CHECK_JOBS = ("tls", "faults", "egress", "drills", "restore", "inference_egress",
+              "retention", "tls_load")
 ALL_PASS = {job: "success" for job in CHECK_JOBS}
 
 
@@ -208,6 +212,14 @@ def test_the_summary_job_runs_the_tested_script(jobs: dict):
     assert "--selection" in body and "--results" in body
 
 
+def test_summary_receives_each_dependency_result(jobs: dict):
+    step = next(step for step in jobs["summary"]["steps"] if step.get("name") == "verdict")
+    expression = step["env"]["RESULTS"]
+    template = expression.split("'")[1]
+    dependencies = re.findall(r"needs\.(\w+)\.result", expression)
+    assert json.loads(template.format(*dependencies)) == {job: job for job in CHECK_JOBS}
+
+
 def test_the_openssl_prerequisite_fails_closed(jobs: dict):
     """H-2. An older runner must fail the job, not skip its only real step.
 
@@ -258,7 +270,7 @@ def test_the_workflow_documents_its_evidence_limitations():
     assert "EVIDENCE LIMITATIONS" in prose
     assert "NOT release evidence" in prose
     assert "L-13" in prose and "criterion 5" in prose and "criterion 9" in prose
-    assert "UNMEASURED" in prose, "TLS capacity and latency must be stated as unmeasured"
+    assert "browser chain under TLS remains UNMEASURED" in prose
 
 
 def test_the_safeguards_are_preserved():
@@ -273,3 +285,134 @@ def test_the_safeguards_are_preserved():
         "weakens no security assertion",
     ):
         assert promise in prose, promise
+
+
+# ---- the fixes for the first dispatch's four failures (run 47993494354) -----------------------
+#
+# What failed, and what each test below holds:
+#   tls      the runner ships OpenSSL 3.0.13, so H-2's prerequisite refused. A pinned image now
+#            provides >= 3.5, and the refusal remains if neither route does.
+#   faults   the same missing OpenSSL, but UNGUARDED: it crashed inside make_certs. It now
+#            carries the same provisioning step.
+#   drills   ModuleNotFoundError: rfc8785, declared in infra/scripts/requirements.txt and never
+#            installed.
+#   restore  its own baseline failed for a missing third role URL; that fix is in
+#            infra/scripts/tests/test_restore_privileges_check.py.
+
+OPENSSL_JOBS = ("tls", "faults")
+
+
+def openssl_step(jobs: dict, job: str) -> dict:
+    steps = jobs[job]["steps"]
+    found = [s for s in steps if "openssl" in (s.get("name") or "").lower()]
+    assert len(found) == 1, f"{job} must carry exactly one OpenSSL provisioning step, got {len(found)}"
+    return found[0]
+
+
+@pytest.mark.parametrize("job", OPENSSL_JOBS)
+def test_every_job_that_generates_certificates_provisions_openssl(jobs: dict, job: str):
+    # `faults` had no prerequisite at all, so it crashed with a traceback instead of a reason.
+    step = openssl_step(jobs, job)
+    assert "exit 1" in step["run"], "the prerequisite must fail, not warn"
+    assert "if" not in step, "the provisioning step itself must never be conditional"
+
+
+@pytest.mark.parametrize("job", OPENSSL_JOBS)
+def test_the_fallback_image_is_pinned_by_digest(jobs: dict, job: str):
+    run = openssl_step(jobs, job)["run"]
+    assert "alpine/openssl@sha256:" in run, (
+        "a floating tag makes security evidence non-reproducible: pin the image by digest"
+    )
+    assert "--network none" in run, "certificate material needs no network"
+
+
+@pytest.mark.parametrize("job", OPENSSL_JOBS)
+def test_the_version_inside_the_image_is_verified_not_assumed(jobs: dict, job: str):
+    run = openssl_step(jobs, job)["run"]
+    # Pulling an image proves nothing about what it contains.
+    assert "docker run" in run and "version" in run
+    assert "in_image" in run, "the image's own openssl version must be read and checked"
+    assert run.count("at_least_35") >= 3, "both routes must go through the same version test"
+
+
+@pytest.mark.parametrize("job", OPENSSL_JOBS)
+def test_the_substantive_step_is_never_conditional(jobs: dict, job: str):
+    scripts = {"tls": "p3_tls.py", "faults": "live_fault_check.py"}
+    step = next(s for s in jobs[job]["steps"] if scripts[job] in (s.get("run") or ""))
+    assert "if" not in step, (
+        "a check skipped because a prerequisite failed reports success and asserts nothing"
+    )
+
+
+def test_the_drills_job_installs_its_declared_dependencies(jobs: dict):
+    steps = jobs["drills"]["steps"]
+    install = next((s for s in steps if "pip install" in (s.get("run") or "")), None)
+    assert install is not None, "the drills harness imports rfc8785; it must be installed"
+    assert "infra/scripts/requirements.txt" in install["run"], "install the DECLARED set"
+    assert "pip check" in install["run"], "a broken dependency set must fail here, not later"
+    # And the install must come before the check that needs it.
+    names = [s.get("name") or s.get("uses") or "" for s in steps]
+    assert names.index(install.get("name")) < next(
+        i for i, s in enumerate(steps) if "p3_drills.py" in (s.get("run") or "")
+    )
+
+
+def test_the_generator_delegates_to_the_image_only_when_it_is_asked_to():
+    text = (ROOT / "infra" / "scripts" / "gen_tls_cert.sh").read_text(encoding="utf-8")
+    assert "CBDC_OPENSSL_IMAGE" in text
+    # Unset means the host's openssl, exactly as before: no silent container use.
+    assert 'if [ -n "${CBDC_OPENSSL_IMAGE:-}" ]; then' in text
+    assert "--network none" in text, "the generator's container needs no network either"
+    # It must not fall back to a weaker route when the delegation fails.
+    assert "return 2" in text
+
+
+# ---- the two jobs added for N-4 and N-8 ------------------------------------------------------
+
+def test_the_inference_egress_job_runs_the_harness_with_both_controls(jobs: dict):
+    steps = jobs["inference_egress"]["steps"]
+    run = next(s for s in steps if "p3_inference_egress.py" in (s.get("run") or ""))
+    assert "--up" in run["run"], "it must bring up its own disposable stack"
+    assert "if" not in run, "a skipped isolation check asserts nothing"
+    # The harness itself carries the negative control; assert that here so the job cannot be
+    # pointed at a positive-only script later.
+    harness = (ROOT / "e2e" / "p3_inference_egress.py").read_text(encoding="utf-8")
+    assert "NEGATIVE CONTROL" in harness
+    assert "negative_control(state, rig)" in harness
+
+
+def test_the_retention_job_is_disposable_only_and_grants_nothing(jobs: dict):
+    steps = jobs["retention"]["steps"]
+    run = next(s for s in steps if "retention_maintenance_check.py" in (s.get("run") or ""))
+    assert "if" not in run
+    script = (ROOT / "infra" / "scripts" / "retention_maintenance.py").read_text(encoding="utf-8")
+    # The refusal that makes this job safe to run in CI at all.
+    assert "guard_disposable" in script and "DISPOSABLE = re.compile" in script
+    # SQL-SHAPED statements, not the words: the script's own prose has to be able to say
+    # "no TRUNCATE is sought" and "cbdc_app is never granted deletion".
+    import re as _re
+    for pattern in (r"GRANT\s+\w+(\s*\([^)]*\))?\s+ON", r"CREATE\s+ROLE",
+                    r"ALTER\s+ROLE", r"TRUNCATE\s+TABLE", r"DROP\s+TABLE"):
+        found = _re.search(pattern, script.upper())
+        assert found is None, f"{found.group(0)}: outside R-2's authorization"
+
+
+def test_both_new_jobs_are_pinned_and_upload_their_evidence(jobs: dict):
+    for name in ("inference_egress", "retention"):
+        assert jobs[name]["runs-on"] == "ubuntu-24.04", name
+        upload = [s for s in jobs[name]["steps"] if "upload-artifact" in (s.get("uses") or "")]
+        assert upload and all(s.get("if") == "always()" for s in upload), name
+
+
+def test_the_tls_load_job_provisions_openssl_and_uses_only_the_authorized_load_mode(jobs: dict):
+    steps = jobs["tls_load"]["steps"]
+    gate = next(s for s in steps if "openssl" in (s.get("name") or "").lower())
+    assert "exit 1" in gate["run"], "it generates a certificate, so the prerequisite must fail closed"
+    run = next(s for s in steps if "p3_tls_load.py" in (s.get("run") or ""))
+    assert "if" not in run
+    driver = (ROOT / "e2e" / "p3_tls_load.py").read_text(encoding="utf-8")
+    assert '"sustained"' in driver, "the authorized synthetic mode"
+    for forbidden in ('"peak_a"', '"peak_b"'):
+        assert forbidden not in driver, f"{forbidden} is not authorized here"
+    # And it must disclaim criterion 9 rather than imply it.
+    assert "NOT criterion 9" in driver

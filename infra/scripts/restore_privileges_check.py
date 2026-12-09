@@ -107,7 +107,13 @@ def prepare(work: Path) -> dict:
     (work / "dev-tokens.json").chmod(0o644)
     project = f"cbdc-37l-rp-{secrets.token_hex(4)}"
     return {"project": project, "work": str(work), "owner_pw": owner_pw,
-            "app_pw": passwords["db_app_password"], "obs_pw": passwords["db_obs_reader_password"]}
+            "app_pw": passwords["db_app_password"], "obs_pw": passwords["db_obs_reader_password"],
+            # 3.6-L-partial S2 added a THIRD role. Omitting its URL made verify-db-roles.mjs
+            # report `not run` for the review-reader checks, which the verifier counts as a
+            # failure -- correctly -- so this check's own BASELINE failed on the first CI
+            # dispatch (run 47993494354, "FAIL R-Q7 rev observed view expected allowed got not
+            # run (no CBDC_REVIEW_READER_DATABASE_URL)").
+            "review_pw": passwords["db_review_reader_password"]}
 
 
 def compose_args(state: dict, *extra_profiles: str) -> list:
@@ -161,15 +167,20 @@ def apply_roles(state: dict) -> None:
 
 
 def verify_roles(state: dict) -> tuple:
-    """`verify-db-roles.mjs` in the same image, as the two roles. Returns (ok, summary)."""
+    """`verify-db-roles.mjs` in the same image, as ALL THREE roles. Returns (ok, summary)."""
     work = Path(state["work"])
     app_url = f"postgresql://cbdc_app:{state['app_pw']}@postgres:5432/cbdc"
     obs_url = f"postgresql://cbdc_obs_reader_observed:{state['obs_pw']}@postgres:5432/cbdc"
+    review_url = (f"postgresql://cbdc_review_reader_observed:{state['review_pw']}"
+                  "@postgres:5432/cbdc")
     done = subprocess.run(
         compose_args(state) + [
             "run", "--rm", "--no-deps",
             "-e", f"CBDC_APP_DATABASE_URL={app_url}",
             "-e", f"CBDC_OBS_READER_DATABASE_URL={obs_url}",
+            # All THREE roles the current db-roles.sql creates: a `not run` check is a failure
+            # in the verifier, so a missing URL is a missing assertion, never a pass.
+            "-e", f"CBDC_REVIEW_READER_DATABASE_URL={review_url}",
             "--entrypoint", "node", "db-roles", "scripts/verify-db-roles.mjs",
         ],
         cwd=REPO, env=compose_env(state), capture_output=True, text=True, timeout=900)
@@ -180,6 +191,11 @@ def verify_roles(state: dict) -> tuple:
                    if text.strip() else "")
     failing = [line.strip() for line in text.splitlines()
                if line.strip().startswith("FAIL") or "permission denied" in line]
+    not_run = [line for line in failing if "not run" in line]
+    if not_run:
+        # Loud, because this is exactly how the first CI dispatch failed and the reason was
+        # one line deep in the output.
+        info(f"{len(not_run)} verifier check(s) did NOT RUN; the first is: {not_run[0][:160]}")
     return done.returncode == 0, (summary or "")[:200] + (
         f" | first problem: {failing[0][:120]}" if failing and done.returncode != 0 else "")
 
@@ -239,7 +255,18 @@ def main(argv=None) -> int:
         lost = table_privilege_count(state)
         record("the loss is real: the schema is gone, so no grant remains", lost == 0,
                f"{lost} grants")
-        db_backup.restore(backup_state, dump)
+        # D-F2 option (ii) made the restore FAIL CLOSED when the privilege split is missing, so
+        # the refusal is now part of R-5 rather than an error in this check. It is caught here
+        # and asserted, and the measurement below is unchanged.
+        refusal = ""
+        try:
+            db_backup.restore(backup_state, dump)
+        except p3.HarnessError as exc:
+            refusal = str(exc)
+        record("D-F2: the restore REFUSES to report success while cbdc_app holds no table "
+               "privileges, and names R-5's remaining steps",
+               bool(refusal) and "R-5 is NOT complete" in refusal and "db-roles.sql" in refusal,
+               refusal.splitlines()[0] if refusal else "the restore reported success")
         restored_rows = db_backup.table_counts(backup_state)
         record("R-5's pg_restore brought the tables back",
                any(v for v in restored_rows.values() if v), json.dumps(restored_rows)[:140])
