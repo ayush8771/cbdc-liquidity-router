@@ -162,7 +162,12 @@ def ipv6_addresses(path):
 
 
 v6 = ipv6_addresses(os.environ.get("PROBE_IF_INET6_PATH", "/proc/net/if_inet6"))
-report(v6 == [], "IPv6 is disabled for this container (only loopback ::1)",
-       "unreadable or malformed IPv6 table" if v6 is None else ", ".join(v6))
+if v6 is None:
+    detail = "unreadable or malformed IPv6 table"
+elif v6:
+    detail = "IPv6 addresses present: " + ", ".join(v6) + ". Isolation is verified for IPv4 only."
+else:
+    detail = ""
+report(v6 == [], "IPv6 is disabled for this container (only loopback ::1)", detail)
 
 sys.exit(1 if failed else 0)

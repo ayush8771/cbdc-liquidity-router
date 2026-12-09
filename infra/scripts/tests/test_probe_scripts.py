@@ -156,6 +156,13 @@ def test_a_missing_ipv6_table_means_no_ipv6(tmp_path):
     assert lines(out, "PASS", "IPv6 is disabled for this container")
 
 
+def test_t13_refuses_a_missing_ipv6_table(tmp_path):
+    with listener() as own:
+        code, out = run_probe(base_env(own, PROBE_T13="1",
+                                      PROBE_IF_INET6_PATH=str(tmp_path / "missing")))
+    assert code == 1 and lines(out, "FAIL", "unreadable or malformed IPv6 table")
+
+
 # ---- the read-only-filesystem check must not pass for the wrong reason (found reusing this
 # probe for T-13: the inference container has no /app, so the write simply raised OSError and the
 # check reported a read-only filesystem without having tested one) -----------------------------

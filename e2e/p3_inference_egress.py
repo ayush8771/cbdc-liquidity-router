@@ -399,6 +399,8 @@ def main(argv=None) -> int:
 
         ordinary = p3.up(args.root, observations=False)
         try:
+            if not state.get("commit") or ordinary.get("commit") != state["commit"]:
+                raise p3.HarnessError("comparison stacks must use the same recorded Git commit")
             baseline = parity.collect(parity.sp.make_ctx(ordinary), "ordinary engine network")
         finally:
             p3.cleanup(ordinary, args.root)

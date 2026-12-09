@@ -11,7 +11,7 @@ What it does, against ONE disposable stack:
   Stage 1  Brings the stack up normally, so the `migrate` service applies all migrations as the
            schema OWNER. Nothing else could: cbdc_app holds no DDL privilege, by design.
   Stage 2  Applies the REAL infra/scripts/db-roles.sql inside the postgres container, substituting
-           the three :NAME placeholders exactly as services/backend/scripts/apply-db-roles.mjs
+           the current password placeholders exactly as services/backend/scripts/apply-db-roles.mjs
            does. The file is never copied or edited: a divergent copy would prove nothing.
   Stage 3  Asserts the privileges AS cbdc_app, by connecting as that role:
              - INSERT into "ContextClaim" succeeds (the grant works);
@@ -93,8 +93,10 @@ def apply_roles(state: dict) -> str:
     """Applies the real db-roles.sql with fresh passwords. Returns cbdc_app's password."""
     app_password = secrets.token_hex(16)
     sql = ROLES_SQL.read_text(encoding="utf-8")
-    for name, value in (("app_password", app_password), ("retention_password", secrets.token_hex(16)),
-                        ("seed_password", secrets.token_hex(16))):
+    passwords = {name: secrets.token_hex(16) for name in (
+        "retention_password", "seed_password", "obs_reader_password", "review_reader_password"
+    )}
+    for name, value in {"app_password": app_password, **passwords}.items():
         sql = sql.replace(f":{name}", sql_literal(value))
     if re.search(r":\w*password", sql):
         raise RuntimeError("a :NAME placeholder was left unsubstituted in db-roles.sql")

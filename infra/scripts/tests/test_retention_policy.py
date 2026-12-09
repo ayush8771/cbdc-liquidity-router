@@ -104,7 +104,10 @@ def test_no_long_running_service_receives_the_retention_credential():
     import yaml
     holders = []
     for path in compose_files():
-        spec = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        text = path.read_text(encoding="utf-8")
+        if path.name == "compose.oidc.yaml":
+            text = text.replace("volumes: !reset []", "volumes: []")
+        spec = yaml.safe_load(text) or {}
         for name, service in (spec.get("services") or {}).items():
             blob = str(service)
             if "db_retention_password" in blob or "DB_RETENTION_PASSWORD" in blob:

@@ -14,11 +14,12 @@
    prepared, statement by statement, and **UNAPPLIED**, in
    `docs/PHASE3_RETENTION_GRANT_PROPOSAL.md`.
 2. **Append-only protection is not weakened.** Nothing here grants, revokes, alters a role,
-   drops a constraint or touches a trigger. `cbdc_retention` stays granted nothing.
+   drops a constraint or touches a trigger. R-5's existing private grants are unchanged.
 3. **It will not delete existing data.** `apply` refuses unless the target is a **disposable**
    project this repository's own harnesses created (`cbdc-p3s-<8 hex>`, `cbdc-37l-*`,
    `cbdc-ret-*`) AND the caller repeats the project name in `--disposable-confirm`. On anything
-   else it is a `plan`-only tool. R-4's **N-8** stays mandatory before exposure.
+   else it is a `plan`-only tool. A matching retention-fixture identity is also required
+   on the running PostgreSQL container. R-4's **N-8** stays mandatory before exposure.
 4. **It takes a backup first.** `apply` runs the shipped `db_backup.backup()` — the same
    `pg_dump` drill R-5 uses — and **refuses to delete if the dump is missing or empty**. The
    dump's path and SHA-256 go into the run record, so recovery is the documented R-5 procedure
@@ -28,7 +29,7 @@
 
 * refuses any table not in `POLICY` (§3 of `docs/PHASE3_RETENTION_POLICY.md`);
 * refuses a table whose adopted period is **not computable** — `User` has no deactivation
-  timestamp at all (conflict **C-1**), so it is never a delete target here;
+  timestamp at all (conflict **C-1**), so the disposable exercise requires an explicit ID and horizon;
 * refuses to delete a `User` while any retained row references it (**C-2**), by counting the
   four foreign keys rather than cascading;
 * refuses to delete an `ObservationEvent` at or beyond the **oldest consumer position**
