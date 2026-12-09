@@ -136,6 +136,41 @@ def test_completed_must_use_amount_based_unrouted(root):
     assert_reported(problems(root), "totals.completed")
 
 
+@pytest.mark.parametrize("floored", [True, False], ids=["zero-floor", "negative-remainder"])
+def test_amount_based_unrouted_is_floored_when_float32_shares_overshoot(floored):
+    rel = "inference/route/200_waterfall_replay.json"
+    fixture = json.loads((REPO / FIX / rel).read_text(encoding="utf-8"))
+    route = fixture["response"]["body"]
+    allocation = route["allocations"][0]
+    totals, metrics = route["totals"], route["metrics"]
+    amount = totals["amount_usd"]
+    # 0.5 plus one float32 step. Keep the requested and executed amounts in sync.
+    share_delta = 2 ** -24
+    delta = amount * share_delta
+    amount_based_unrouted = 0.0 if floored else -delta
+    allocation["share_requested"] += share_delta
+    allocation["amount_requested_usd"] += delta
+    allocation["amount_executed_usd"] += delta
+    totals["requested_usd"] += delta
+    totals["executed_usd"] += delta
+    totals["completion_ratio"] = totals["executed_usd"] / amount
+    totals["unrouted_amount_based_usd"] = amount_based_unrouted
+    metrics["fee_cost_usd"] += delta * allocation["fee_pct"]
+    metrics["cost_term"] += share_delta * (metrics["baseline_cost_pct"] - allocation["fee_pct"])
+    metrics["latency_term"] += share_delta * allocation["congestion"]
+    metrics["reward_env"] = metrics["cost_term"] - metrics["latency_term"]
+    metrics["unrouted_term_amount_based"] = amount_based_unrouted / amount
+    metrics["reward_amount_based"] = metrics["reward_env"] - metrics["unrouted_term_amount_based"]
+
+    checker = check_contracts.Checker(REPO)
+    checker.check_route(rel, fixture["request"]["body"], route)
+    if floored:
+        assert checker.problems == []
+    else:
+        assert len(checker.problems) == 1
+        assert_reported(checker.problems, "totals.unrouted_amount_based_usd")
+
+
 def test_missing_partial_completion_warning_is_reported(root):
     edit(root, "inference/route/200_cheapest_feasible_partial.json",
          lambda d: d["response"]["body"].update(warnings=[]))
