@@ -28,8 +28,12 @@ Exit status: 0 on success, 1 on failure, 2 on unusable arguments.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -48,10 +52,11 @@ DUMP_ARGS = ("--format=custom", "--no-owner", "--no-privileges")
 RESTORE_ARGS = ("--format=custom", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--exit-on-error")
 
 
-def dump_command() -> list:
+def dump_command(snapshot: str | None = None) -> list:
     """The shell run INSIDE the postgres container. The dump goes to stdout, binary."""
+    args = DUMP_ARGS if snapshot is None else (*DUMP_ARGS, f"--snapshot={checked_snapshot(snapshot)}")
     return ["exec", "-T", "postgres", "sh", "-c",
-            'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" ' + " ".join(DUMP_ARGS)]
+            'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" ' + " ".join(args)]
 
 
 def restore_command() -> list:
@@ -88,9 +93,44 @@ def _compose(state: dict, argv: list, stdin=None, stdout=None, timeout: int = 60
                           timeout=timeout, check=False).returncode
 
 
+PSQL = ["exec", "-T", "postgres", "sh", "-c",
+        'exec psql -X -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -tA -F"|" "$@"', "sh"]
+
+
+def checked_snapshot(snapshot: str) -> str:
+    if not re.fullmatch(r"[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9]+", snapshot):
+        raise p3.HarnessError("PostgreSQL did not return a valid exported snapshot")
+    return snapshot
+
+
+@contextmanager
+def exported_snapshot(state: dict):
+    """Keep the PostgreSQL transaction alive until all snapshot readers have finished."""
+    cmd = p3.compose_args(state) + PSQL
+    with subprocess.Popen(cmd, cwd=p3.REPO, env=p3.compose_env(state), text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            try:
+                proc.stdin.write("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n"
+                                 "SELECT pg_export_snapshot();\n")
+                proc.stdin.flush()
+                snapshot = reader.submit(proc.stdout.readline).result(timeout=30).strip()
+                yield {**state, "snapshot": checked_snapshot(snapshot)}
+            finally:
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
 def psql(state: dict, sql: str, timeout: int = 120) -> str:
-    out = p3.run(p3.compose_args(state) + ["exec", "-T", "postgres", "sh", "-c",
-                                           'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -tA -F"|" -c "$1"', "sh", sql],
+    args = []
+    if snapshot := state.get("snapshot"):
+        args = ["-c", "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+                "-c", f"SET TRANSACTION SNAPSHOT '{checked_snapshot(snapshot)}'"]
+    out = p3.run(p3.compose_args(state) + PSQL + args + ["-c", sql],
                  env=p3.compose_env(state), capture=True, check=False, timeout=timeout)
     if out.returncode != 0:
         raise p3.HarnessError(f"psql failed: {(out.stderr or out.stdout).strip()[:300]}")
@@ -114,7 +154,8 @@ def backup(state: dict, out_path: Path) -> dict:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     before = table_counts(state)
     with out_path.open("wb") as handle:
-        code = _compose(state, dump_command(), stdout=handle)
+        command = dump_command(state["snapshot"]) if "snapshot" in state else dump_command()
+        code = _compose(state, command, stdout=handle)
     if code != 0 or not out_path.exists() or out_path.stat().st_size == 0:
         raise p3.HarnessError(f"pg_dump failed (exit {code}, {out_path.stat().st_size if out_path.exists() else 0} bytes)")
     digest = hashlib.sha256(out_path.read_bytes()).hexdigest()

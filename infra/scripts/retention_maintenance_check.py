@@ -246,7 +246,36 @@ def main(argv=None) -> int:
         record("DB-2: a same-count expired-row replacement after pg_dump refuses the batch",
                drift_refused and replacement_count == "1" and counts_now(state) == before)
 
-        result = rm.apply(state, out_dir, confirmation=state["project"])
+        def update_after_backup(target, path):
+            meta = original_backup(target, path)
+            db_backup.psql(state, f"""UPDATE "SecurityEvent" SET "requestId" = 'db2-update'
+                                      WHERE id = '{replacement}'""")
+            return meta
+
+        with patch.object(db_backup, "backup", side_effect=update_after_backup):
+            try:
+                rm.apply(state, out_dir, confirmation=state["project"])
+            except rm.Refusal as exc:
+                update_refused = "retention snapshot changed" in str(exc)
+            else:
+                update_refused = False
+        request_id = db_backup.psql(
+            state, f"""SELECT "requestId" FROM "SecurityEvent" WHERE id = '{replacement}'"""
+        ).strip()
+        record("DB-2: an in-place update after pg_dump refuses the batch",
+               update_refused and request_id == "db2-update" and counts_now(state) == before)
+
+        def advance_unrelated_xid(target, path):
+            meta = original_backup(target, path)
+            before_xid = db_backup.psql(state, "SELECT pg_current_snapshot()").strip()
+            db_backup.psql(state, "SELECT pg_current_xact_id()")
+            after_xid = db_backup.psql(state, "SELECT pg_current_snapshot()").strip()
+            record("DB-3: unrelated XID allocation changes global visibility",
+                   before_xid != after_xid, f"{before_xid} -> {after_xid}")
+            return meta
+
+        with patch.object(db_backup, "backup", side_effect=advance_unrelated_xid):
+            result = rm.apply(state, out_dir, confirmation=state["project"])
         record("apply took a pre-deletion dump with R-5's own command",
                bool(result["dump"]) and result["dump"]["bytes"] > 0,
                f"{result['dump']['bytes']} bytes, sha256 {result['dump']['sha256'][:12]}")

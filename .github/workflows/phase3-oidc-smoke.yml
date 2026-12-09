@@ -65,7 +65,8 @@ jobs:
           pg="$(gen)"; oidc="$(gen)"; kcadm="$(gen)"; app="$(gen)"; ret="$(gen)"; sd="$(gen)"; obs="$(gen)"
           # Phase 3.6-L-partial S2 (Z-7, Z-9): the review queue's observed-family reader.
           rev="$(gen)"
-          for v in "$pg" "$oidc" "$kcadm" "$app" "$ret" "$sd" "$obs" "$rev"; do echo "::add-mask::$v"; done
+          smoke_password="Aa9!$(gen)"
+          for v in "$pg" "$oidc" "$kcadm" "$app" "$ret" "$sd" "$obs" "$rev" "$smoke_password"; do echo "::add-mask::$v"; done
           # Secret FILES, outside the checkout: no value reaches an image, a build argument, a
           # VITE_* variable or `docker inspect` (AD10-D9, verified by X-1 below).
           printf '%s' "postgresql://cbdc:$pg@postgres:5432/cbdc"     > "$w/secrets/database_url"
@@ -121,6 +122,7 @@ jobs:
             echo "CBDC_SECRETS_DIR=$w/secrets"
             echo "CBDC_DEV_TOKENS_FILE=$w/dev-tokens.json"
             echo "CBDC_GIT_COMMIT=$GITHUB_SHA"
+            echo "OIDC_SMOKE_PASSWORD=$smoke_password"
           } >> "$GITHUB_ENV"
 
       # The Phase 2 stack must still render byte-identically without the overlay: the overlay adds,
@@ -208,7 +210,20 @@ jobs:
           python3 infra/testing/oidc_smoke/run_smoke.py \
             --origin "http://localhost:$WEB_HOST_PORT" \
             --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password" \
+            --password "$OIDC_SMOKE_PASSWORD" \
             --user-id u-analyst-1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Browser logout failure, reload and recovery
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          npm --prefix e2e ci
+          (cd e2e && npx playwright install --with-deps chromium)
+          node e2e/oidc_logout.mjs "http://localhost:$WEB_HOST_PORT"
 
       # The limits must not throttle ordinary use, and must still cap a flood (AD-10 §5.3.1).
       # --settle-seconds: the smoke step above performs four logins and several admin calls, and the
@@ -221,6 +236,7 @@ jobs:
           python3 infra/testing/oidc_smoke/run_rate_checks.py \
             --origin "http://localhost:$WEB_HOST_PORT" \
             --user-id u-analyst-1 \
+            --password "$OIDC_SMOKE_PASSWORD" \
             --skip-user-setup \
             --settle-seconds 75
 
@@ -244,6 +260,7 @@ jobs:
           python3 infra/testing/oidc_smoke/run_review_checks.py \
             --origin "http://localhost:$WEB_HOST_PORT" \
             --admin-password-file "$CBDC_SECRETS_DIR/keycloak_admin_password" \
+            --password "$OIDC_SMOKE_PASSWORD" \
             --reviewer-id u-reviewer-1 \
             --submitter-id u-analyst-1 \
             --settle-seconds 75

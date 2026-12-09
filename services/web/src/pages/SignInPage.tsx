@@ -135,13 +135,19 @@ export function SignInPage() {
               {cookieSession ? (
                 <div className="space-y-6">
                   {auth.sessionNotice === "logoutUnconfirmed" ? (
-                    <Notice tone="warning" role="alert" title="Server sign-out was not confirmed">
-                      Reloading may restore the session. If it does, retry sign-out.
-                    </Notice>
-                  ) : null}
-                  <Button type="button" className="w-full" iconEnd={<Icon name="arrowRight" size={16} />} onClick={auth.startSignIn}>
-                    Continue to sign-in
-                  </Button>
+                    <>
+                      <Notice tone="warning" role="alert" title="Server sign-out was not confirmed">
+                        This tab stays signed out. Retry to end your server session before signing in again.
+                      </Notice>
+                      <Button type="button" className="w-full" onClick={auth.signOut}>
+                        Retry sign-out
+                      </Button>
+                    </>
+                  ) : (
+                    <Button type="button" className="w-full" iconEnd={<Icon name="arrowRight" size={16} />} onClick={auth.startSignIn}>
+                      Continue to sign-in
+                    </Button>
+                  )}
                   <div aria-live="polite" className="space-y-3">
                     {real ? (
                       <Notice tone={real.tone} role={real.role} title={real.title}>

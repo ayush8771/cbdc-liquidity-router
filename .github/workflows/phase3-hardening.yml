@@ -363,7 +363,12 @@ jobs:
       - name: retention_maintenance_check.py (disposable database only)
         run: |
           set -o pipefail
-          python -I infra/scripts/retention_maintenance_check.py 2>&1 | tee "$RUNNER_TEMP/retention-output.txt"
+          {
+            for fixture in 1 2 3; do
+              echo "Fresh disposable retention fixture $fixture of 3"
+              python -I infra/scripts/retention_maintenance_check.py || exit $?
+            done
+          } 2>&1 | tee "$RUNNER_TEMP/retention-output.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -56,6 +56,7 @@ function renderOidc(options: { fetchImpl: typeof fetch; navigate?: (url: string)
 }
 
 beforeEach(() => {
+  globalThis.sessionStorage.clear();
   tokenStore.clear();
 });
 
@@ -149,25 +150,38 @@ describe("oidc mode: sign-in and sign-out", () => {
   });
 
   it.each(["offline", "server error"])("warns when server sign-out is unconfirmed (%s)", async (failure) => {
-    const { impl } = fetchDouble([
+    const navigate = vi.fn();
+    const { impl, calls } = fetchDouble([
       () => json(ME),
       () => {
         if (failure === "offline") throw new Error("offline");
         return envelope(500, "INTERNAL_ERROR");
       },
-      () => json(ME),
+      () => new Response(null, { status: 204 }),
+      () => envelope(401, "UNAUTHENTICATED"),
     ]);
     const seen = renderOidc({ fetchImpl: impl });
-    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
+    await waitFor(() => expect(seen.value?.status).toBe("signedIn"));
 
     seen.value!.signOut();
-    // The local state is cleared first: a failed sign-out must not leave the
-    // user apparently signed in. The server cookie may still be valid.
-    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedOut"));
-    expect(seen.value?.sessionNotice).toBe("logoutUnconfirmed");
+    await waitFor(() => expect(seen.value?.sessionNotice).toBe("logoutUnconfirmed"));
     seen.unmount();
-    const reloaded = renderOidc({ fetchImpl: impl });
-    await waitFor(() => expect(reloaded.value?.status).toBe("signedIn"));
+    const reloaded = renderOidc({ fetchImpl: impl, navigate });
+    expect(reloaded.value?.status).toBe("signedOut");
+    expect(reloaded.value?.sessionNotice).toBe("logoutUnconfirmed");
+    expect(calls).toHaveLength(2);
+    reloaded.value!.startSignIn();
+    expect(navigate).not.toHaveBeenCalled();
+
+    reloaded.value!.signOut();
+    await waitFor(() => expect(reloaded.value?.sessionNotice).toBeNull());
+    expect(calls[2]?.url).toContain("/auth/logout");
+    reloaded.unmount();
+    const recovered = renderOidc({ fetchImpl: impl, navigate });
+    await waitFor(() => expect(recovered.value?.status).toBe("signedOut"));
+    expect(calls[3]?.url).toContain("/auth/me");
+    recovered.value!.startSignIn();
+    expect(navigate).toHaveBeenCalledWith(LOGIN_PATH);
   });
 
   it("keeps no credential in sessionStorage at any point", async () => {
@@ -175,7 +189,7 @@ describe("oidc mode: sign-in and sign-out", () => {
     renderOidc({ fetchImpl: impl });
     await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("signedIn"));
     expect(tokenStore.get()).toBeNull();
-    expect(globalThis.sessionStorage.length).toBe(0);
+    expect(Object.entries(globalThis.sessionStorage)).toEqual([["cbdc.oidcLogoutPending", "0"]]);
   });
 });
 

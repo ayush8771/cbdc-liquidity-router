@@ -273,6 +273,15 @@ def guard_user_references(state: dict) -> None:
                           "while a retained row references it")
 
 
+def fingerprint_sql(table: str) -> str:
+    # Include row identity and version, even for an update that leaves the column values equal.
+    row = "to_jsonb(t)::text || ':' || t.xmin::text || ':' || t.ctid::text"
+    return ("SELECT encode(sha256(convert_to(coalesce(string_agg(h, '' ORDER BY h), ''), "
+            "'UTF8')), 'hex') FROM "
+            f"(SELECT encode(sha256(convert_to({row}, 'UTF8')), 'hex') AS h "
+            f"FROM public.{quote(table)} AS t) AS rows")
+
+
 def apply(state: dict, out_dir: Path, now: datetime | None = None,
           operator_ids: dict | None = None, *, confirmation: str | None = None) -> dict:
     """Back up, then validate and execute the disposable plan in one transaction."""
@@ -281,31 +290,36 @@ def apply(state: dict, out_dir: Path, now: datetime | None = None,
     try:
         guard_disposable(state, confirmation)
         verify_disposable_target(state)
-        # Capture visibility before planning. A matching snapshot under the write locks
-        # proves that the plan, pg_dump and DELETE see the same committed row versions.
-        snapshot = db_backup.psql(state, "SELECT pg_current_snapshot()").strip()
-        if not re.fullmatch(r"\d+:\d+:(?:\d+(?:,\d+)*)?", snapshot):
-            raise Refusal("could not identify the pre-backup PostgreSQL snapshot")
-        record["snapshot"] = snapshot
-        planned = plan(state, now, operator_ids)
-        record["plan"] = planned
-        if planned["total_selected"] == 0:
-            record["note"] = "nothing has expired under the adopted periods; no row was deleted"
-            record["outcome"] = "no_changes"
-            return record
+        with db_backup.exported_snapshot(state) as source:
+            record["snapshot"] = source["snapshot"]
+            planned = plan(source, now, operator_ids)
+            record["plan"] = planned
+            if planned["total_selected"] == 0:
+                record["note"] = "nothing has expired under the adopted periods; no row was deleted"
+                record["outcome"] = "no_changes"
+                return record
 
-        dump = out_dir / f"retention-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.dump"
-        meta = db_backup.backup({"project": state["project"], "work": state["work"]}, dump)
-        if not meta.get("bytes"):
-            raise Refusal("the pre-deletion backup is missing or empty; refusing to delete")
-        record["dump"] = {key: meta[key] for key in ("path", "bytes", "sha256")}
+            before = {table: count for table, count in planned["counts_before"].items()
+                      if count is not None}
+            fingerprints = {
+                table: db_backup.psql(source, fingerprint_sql(table)).strip()
+                for table in before
+            }
+            if any(not re.fullmatch(r"[0-9a-f]{64}", value) for value in fingerprints.values()):
+                raise Refusal("could not fingerprint the pre-backup retention snapshot")
+            record["row_fingerprints"] = fingerprints
+            dump = out_dir / f"retention-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.dump"
+            meta = db_backup.backup(source, dump)
+            if not meta.get("bytes"):
+                raise Refusal("the pre-deletion backup is missing or empty; refusing to delete")
+            record["dump"] = {key: meta[key] for key in ("path", "bytes", "sha256")}
 
-        before = {table: count for table, count in planned["counts_before"].items() if count is not None}
         cutoff = datetime.fromisoformat(planned["at"]).isoformat()
         selected = {}
         statements = [
-            f"IF pg_current_snapshot()::text <> '{snapshot}' THEN "
-            "RAISE EXCEPTION 'retention snapshot changed since planning and backup'; END IF;"
+            f"IF ({fingerprint_sql(table)}) IS DISTINCT FROM '{value}' THEN "
+            f"RAISE EXCEPTION 'retention snapshot changed since planning and backup: {table}'; END IF;"
+            for table, value in fingerprints.items()
         ]
         for table, count in before.items():
             statements.append(f"IF (SELECT count(*) FROM {quote(table)}) <> {count} THEN "

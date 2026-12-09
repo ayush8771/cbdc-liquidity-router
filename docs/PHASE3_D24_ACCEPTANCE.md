@@ -93,7 +93,7 @@ A listed document that is missing, or an empty UI folder, **fails** the check; i
 
 ## 6. The required gate: `phase3-acceptance`
 
-`phase3-observations.yml` is path-filtered, and GitHub creates no check for a workflow that a pull request's files do not trigger. A required check of that kind would stay "Expected" and block every unrelated pull request. The gate is a separate workflow, `.github/workflows/phase3-acceptance-gate.yml`, with **no path filter**, so it always reports one check, `phase3-acceptance`, on pull requests into `feature/phase3-platform` (and on pushes to it).
+`phase3-observations.yml` is path-filtered, and GitHub creates no check for a workflow that a pull request's files do not trigger. A required check of that kind would stay "Expected" and block every unrelated pull request. The gate is a separate workflow, `.github/workflows/phase3-acceptance-gate.yml`, with **no path filter**. The PR #50 candidate reports `phase3-acceptance` on pull requests into `main` and `feature/phase3-platform`, and on pushes to those branches.
 
 **What it does** (`infra/scripts/phase3_acceptance_gate.py`):
 - **Not required:** no changed file matches the trusted path list. The check passes at once and says so. An unrelated pull request is never blocked.
@@ -122,7 +122,7 @@ For `feature/phase3-platform` (a branch protection rule, or an equivalent rulese
 
 - **Do not require** `phase2-integration`, `phase2-stack` or any individual `phase3-observations` job: they are path-filtered at the workflow level and would block unrelated pull requests. (The `phase2-docker` image jobs are skipped by a job-level condition, which GitHub treats as passing, but they are not needed here.)
 - **Select the check by its name,** `phase3-acceptance`, and confirm in the settings dialog that the source is the GitHub Actions app. The check appears in the list only after the workflow has run once on the branch, so the first run must precede the rule.
-- **`main`:** add `main` to the gate workflow's `branches` and apply the same rule when Phase 3 is merged there. Nothing about `main` changes now.
+- **`main`:** use the same settings, with an exact `main` target and active enforcement. The candidate already includes the trigger. Require approval of the most recent reviewable push by someone other than the pusher. Require `oidc-smoke` from GitHub Actions to enforce the live OIDC regression. The hardening dispatch remains separate review evidence. GitHub approval counts cannot establish independence for authored areas, so reviewers still record that separately.
 
 ### Residual risks
 
