@@ -729,12 +729,13 @@ class Checker:
         # Allocation invariant: requested_usd is the sum of per-venue requested amounts, never amount_usd.
         requested = sum(a["amount_requested_usd"] for a in allocs)
         executed = sum(a["amount_executed_usd"] for a in allocs)
+        amount_unrouted = max(amount - executed, 0.0)
         checks = [
             ("totals.amount_usd", totals["amount_usd"], amount),
             ("totals.requested_usd", totals["requested_usd"], requested),
             ("totals.executed_usd", totals["executed_usd"], executed),
             ("totals.unrouted_env_usd", totals["unrouted_env_usd"], requested - executed),
-            ("totals.unrouted_amount_based_usd", totals["unrouted_amount_based_usd"], amount - executed),
+            ("totals.unrouted_amount_based_usd", totals["unrouted_amount_based_usd"], amount_unrouted),
             ("totals.completion_ratio", totals["completion_ratio"], executed / amount),
             ("totals.bridges_used", totals["bridges_used"],
              sum(1 for a in allocs if a["share_requested"] > MEANINGFUL_ALLOCATION_THRESHOLD)),
@@ -759,7 +760,7 @@ class Checker:
         for name, got, want in checks:
             if not close(got, want):
                 self.fail(at, f"{name} = {got}, but the §2.8 definition gives {want}")
-        completed = max(amount - executed, 0.0) <= RELATIVE_UNROUTED_TOLERANCE * amount
+        completed = amount_unrouted <= RELATIVE_UNROUTED_TOLERANCE * amount
         if totals["completed"] != completed:
             self.fail(at, "totals.completed disagrees with the Stage 1F rule (max(amount − executed, 0) ≤ 1e-4 × amount)")
 
