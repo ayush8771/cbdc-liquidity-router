@@ -263,7 +263,7 @@ exposed half cannot be completed by the owner alone.
 | **`verify-db-roles.mjs` is not re-run inside the drill stack** | That stack never had `db-roles.sql` applied; applying it there is the privilege change criterion 6 forbids. Needs its own proposal |
 | **AD-10's catalogue gap** — §6's Events row and AD11-D8's action set omit the case-(a) mutations §6 demands events for; `boundary` is the backend's class, not AD-5 §7.1's; `auth_failure` appears in no path | Documentation amendment, **D-F4** |
 | **`/ready` is unauthenticated** | Deliberate — a token can never block a restart. Its exposure is a Gate 4 matter |
-| **Retention is unenforced** | Owner **D-5**. A written position is proposed (**D-F3**) |
+| **Retention is unenforced outside disposable fixtures** | R-1 adopted the written schedule. N-8 remains mandatory and unmet. R-5 option A retains existing private grants. |
 | **No capacity or latency evidence under TLS** | Criterion 9's figures were measured **without** TLS |
 | **L-13 — none of the TLS, live-fault, egress-service or restore checks runs in CI** | Every figure is developer-machine evidence. **D-F6** proposes a dispatch-only workflow. **L-12** — `gen_tls_cert.sh` needs OpenSSL ≥ 3.5 |
 | **L-15** — one login and two cookies were read, with **no browser involved** | Accepted |
@@ -423,7 +423,7 @@ are DRAFT.
 | 7 | Release notes carry the accepted limitations, the OpenAPI status and the **D-20 unsatisfied** disclosure | **OPEN** — drafting work, no decision needed |
 | 8 | **N-3** — a real HSTS max-age for the exposed origin (today `max-age=60`, **BL-7**) | **OPEN.** A Gate 4 **prerequisite**, not a waiver |
 | 9 | **N-4 / E-2** — B-4 and **T-13** positively tested, AD-10 §3.6 stages 1 to 4 | **OPEN.** A Gate 4 **prerequisite** |
-| 10 | A **written retention schedule** per table family | **OPEN.** `D-F3` part 2 makes it Gate 4 prerequisite **N-8**, not an accepted limitation |
+| 10 | **Retention enforcement** under the written schedule | **OPEN.** R-1 adopted the per-table schedule. N-8 still requires an authorized enforcement target, privilege path and resolution of C-1. |
 
 **Items 4 to 7 are hours of work; items 8 to 10 are days. Items 1 to 3 need one
 competent second person, and nothing else will do.**
