@@ -280,6 +280,13 @@ def main() -> int:
         "POST", f"{origin}/api/v1/auth/logout", data=b"", headers={"Origin": origin}
     )
     record("G-2 logout without X-Requested-With is refused", status == 403, f"HTTP {status}")
+    status, _headers, _payload = client.request("GET", f"{origin}/api/v1/auth/me")
+    record("a refused logout leaves the cookie session unconfirmed and still restorable",
+           status == 200, f"HTTP {status}")
+    replay_client = Client()
+    for cookie in client.jar:
+        if cookie.name == "cbdc_session":
+            replay_client.jar.set_cookie(cookie)
 
     status, _headers, _payload = client.request(
         "POST",
@@ -290,6 +297,12 @@ def main() -> int:
     record("logout succeeds (204)", status == 204, f"HTTP {status}")
     status, _headers, _payload = client.request("GET", f"{origin}/api/v1/auth/me")
     record("the session is gone after logout (401)", status == 401, f"HTTP {status}")
+    record("logout clears the browser session cookie", "cbdc_session" not in client.cookie_names())
+    had_revoked_cookie = "cbdc_session" in replay_client.cookie_names()
+    replay_status, _headers, _payload = replay_client.request("GET", f"{origin}/api/v1/auth/me")
+    record("a retained copy of the revoked cookie cannot restore the session",
+           had_revoked_cookie and replay_status == 401,
+           f"HTTP {replay_status}")
 
     # ---- O-5: replaying a consumed callback ----------------------------------------
     # Keycloak's quick-login detector treats the same account authenticating again within

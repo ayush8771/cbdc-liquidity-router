@@ -43,6 +43,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -212,11 +213,19 @@ def start_sentinels(state: dict, engine_network: str, net: str, image: str) -> d
            "python", "-m", "http.server", str(host_port), "--bind", sentinel_gateway[0])
     gateway_target = f"{sentinel_gateway[0]}:{host_port}"
 
-    control = subprocess.run(
-        ["docker", "run", "--rm", "-i", "--network", net, image, "python", "-",
-         *[f"{name}:{SENTINEL_PORT}" for name in SENTINELS],
-         *[f"{ip}:{SENTINEL_PORT}" for ip in addresses.values()], gateway_target],
-        stdin=TCP_CHECK.open("rb"), capture_output=True, text=True, timeout=300)
+    control_command = ["docker", "run", "--rm", "-i", "--network", net, image, "python", "-",
+                       *[f"{name}:{SENTINEL_PORT}" for name in SENTINELS],
+                       *[f"{ip}:{SENTINEL_PORT}" for ip in addresses.values()], gateway_target]
+    # docker run -d does not wait for http.server to bind. Retry the same
+    # ordinary-network assertions, keeping any persistent refusal fatal.
+    for attempt in range(5):
+        with TCP_CHECK.open("rb") as script:
+            control = subprocess.run(control_command, stdin=script, capture_output=True,
+                                     text=True, timeout=300)
+        if control.returncode == 0:
+            break
+        if attempt < 4:
+            time.sleep(1)
     record("CONTROL: from a container on an ORDINARY network every sentinel answers by name and "
            "by address, and the host listener answers through that network's gateway",
            control.returncode == 0, (control.stdout or control.stderr).strip()[-200:])
