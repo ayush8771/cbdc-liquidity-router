@@ -190,7 +190,7 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
         }
         flows.set(flowId, {
           state, nonce, pkceCodeVerifier, createdAt: now(),
-          storageFallback: req.query.storage === "fallback",
+          storageFallback: req.query?.storage === "fallback",
         });
 
         const url = client.buildAuthorizationUrl(configured, {
