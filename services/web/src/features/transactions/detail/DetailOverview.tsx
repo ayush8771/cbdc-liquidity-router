@@ -1,4 +1,5 @@
 import { MandatoryLabel } from "../../../components/labels/MandatoryLabel";
+import { MeterBar } from "../../../components/ui/MeterBar";
 import { Card, CardHeader } from "../../../components/ui/Card";
 import { DescriptionList } from "../../../components/ui/DescriptionList";
 import { Notice } from "../../../components/ui/Notice";
@@ -9,10 +10,11 @@ import { OutcomeBadge } from "../OutcomeBadge";
 import { PolicyCell } from "../PolicyCell";
 import { STATE_MODE_NAMES, type Outcome } from "../types";
 import { Dash, orDash } from "./dash";
+import { JourneyTimeline } from "./JourneyTimeline";
 
 const OUTCOME_TEXT: Record<Outcome, string> = {
-  completed: "Routed and fully executed.",
-  partial: "Routed, but only part of the amount was executed.",
+  completed: "The recorded simulation outcome is completed.",
+  partial: "The recorded simulation outcome is partial.",
   rejected: "Not allowed by the feasibility rules. This is a valid routing result, not an error.",
   failed: "The routing call failed, so there is no decision.",
 };
@@ -59,17 +61,32 @@ export function DetailOverview({ detail }: { detail: TransactionDetailView }) {
       <OutcomeNotice detail={detail} />
 
       <Card aria-label="Amounts">
+        {/* Money is champagne; the share bar below is a plain proportion of the same two figures. */}
         <div className="grid grid-cols-3 gap-8">
-          <Stat size="sm" label="Requested" value={formatUsd(detail.amountUsd)} />
-          <Stat size="sm" label="Executed" value={totals ? formatUsd(totals.executedUsd) : "—"} />
+          <Stat size="sm" variant="financial" label="Requested" value={formatUsd(detail.amountUsd)} />
+          <Stat size="sm" variant={totals ? "financial" : "default"} label="Executed" value={totals ? formatUsd(totals.executedUsd) : "—"} />
           <Stat
             size="sm"
+            variant={totals ? "financial" : "default"}
             label="Unrouted"
             value={totals ? formatUsd(totals.unroutedAmountBasedUsd) : "—"}
             meta={<span className="text-meta text-ink-muted">Requested amount minus executed</span>}
           />
         </div>
+        {totals ? (
+          <div className="mt-6 border-t border-line-subtle pt-5">
+            <MeterBar
+              label="Executed share of the requested amount"
+              value={totals.executedUsd}
+              max={detail.amountUsd}
+              valueText={formatPercent(Math.min(1, totals.completionRatio))}
+              tone="champagne"
+            />
+          </div>
+        ) : null}
       </Card>
+
+      <JourneyTimeline detail={detail} />
 
       <Card aria-label="Transaction">
         <CardHeader title="Transaction" />

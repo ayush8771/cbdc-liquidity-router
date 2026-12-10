@@ -25,8 +25,10 @@ export default {
         bone: rgb("bone"),
         "paper-white": rgb("paper-white"),
         black: rgb("black"),
-        copper: rgb("copper"),
+        copper: rgb("copper"), // champagne
         gilded: rgb("gilded"),
+        signal: rgb("signal"), // electric cyan: interactive, selected, focus
+        iris: rgb("iris"), // restrained violet: secondary series, informational
 
         // DESIGN.md "Surfaces"
         surface: {
@@ -96,6 +98,14 @@ export default {
       },
       boxShadow: {
         subtle: "var(--shadow-subtle)",
+        glow: "var(--shadow-glow)",
+      },
+      transitionTimingFunction: {
+        command: "var(--ease-command)",
+      },
+      transitionDuration: {
+        hover: "var(--dur-hover)",
+        panel: "var(--dur-panel)",
       },
     },
   },

@@ -7,21 +7,27 @@ export type ButtonSize = "md" | "sm";
 
 const base =
   "inline-flex items-center justify-center gap-2 rounded-pill font-sans text-ui font-medium " +
-  "transition-colors duration-150 disabled:cursor-not-allowed aria-disabled:cursor-not-allowed";
+  "transition-[color,background-color,border-color,box-shadow,filter] duration-hover ease-command " +
+  // The keyboard focus ring is a box-shadow: leave it out of the transition while focus-visible so it
+  // appears immediately. Hover colour and glow transitions are unchanged.
+  "focus-visible:[transition-property:color,background-color,border-color,filter] " +
+  "disabled:cursor-not-allowed aria-disabled:cursor-not-allowed";
 
 const variants: Record<ButtonVariant, string> = {
-  // DESIGN.md "Primary Action Button": white fill, black 14px/500 text, 10px 20px.
-  // The single most important action in a viewport.
+  // The single most important action in a viewport: signal-cyan fill, navy text.
+  // The glow appears on hover only; resting buttons never glow.
   primary:
-    "bg-paper-white text-black hover:bg-bone active:bg-silver " +
-    "disabled:bg-graphite disabled:text-ink-disabled",
-  // DESIGN.md "Ghost Outline Button": transparent, 1px white border, white text.
+    "bg-signal text-black hover:brightness-110 hover:shadow-glow active:brightness-95 active:shadow-none " +
+    "disabled:bg-graphite disabled:text-ink-disabled disabled:shadow-none disabled:brightness-100",
+  // Glass outline: a signal hairline over the surface, tinted on hover.
   secondary:
-    "border border-paper-white bg-transparent text-paper-white hover:bg-paper-white/[0.06] " +
-    "disabled:border-line disabled:text-ink-disabled disabled:hover:bg-transparent",
+    "border border-signal/50 bg-surface-panel/40 text-paper-white " +
+    "hover:border-signal hover:bg-signal/10 active:bg-signal/[0.16] " +
+    "disabled:border-line disabled:bg-transparent disabled:text-ink-disabled disabled:hover:bg-transparent",
   // Minimal text action.
   tertiary:
-    "bg-transparent text-ink-muted hover:text-paper-white disabled:text-ink-disabled disabled:hover:text-ink-disabled",
+    "bg-transparent text-ink-muted hover:text-signal active:text-paper-white " +
+    "disabled:text-ink-disabled disabled:hover:text-ink-disabled",
 };
 
 const sizes: Record<ButtonSize, Record<ButtonVariant, string>> = {

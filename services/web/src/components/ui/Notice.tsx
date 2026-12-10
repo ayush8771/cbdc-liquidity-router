@@ -5,12 +5,24 @@ import { Icon } from "./Icon";
 export type NoticeTone = "info" | "warning" | "danger" | "success";
 
 const tones: Record<NoticeTone, { box: string; icon: string; name: "info" | "alert" | "check" }> = {
-  // Surface steps and 1px borders only; status colour stays on the border and
-  // icon, never as a fill (DESIGN.md: no chromatic accents).
-  info: { box: "border-line-subtle bg-surface-card", icon: "text-ink-muted", name: "info" },
-  warning: { box: "border-status-warning/40 bg-surface-card", icon: "text-status-warning", name: "alert" },
-  danger: { box: "border-status-danger/40 bg-surface-card", icon: "text-status-danger", name: "alert" },
-  success: { box: "border-status-success/40 bg-surface-card", icon: "text-status-success", name: "check" },
+  // Surface fill, 1px border and icon. Status tones add a 3px inset accent on the
+  // leading edge; colour is never the only signal (icon and title text carry it too).
+  info: { box: "border-line-subtle bg-surface-card", icon: "text-signal", name: "info" },
+  warning: {
+    box: "border-status-warning/40 bg-surface-card shadow-[inset_3px_0_0_rgb(var(--c-warning)/0.7)]",
+    icon: "text-status-warning",
+    name: "alert",
+  },
+  danger: {
+    box: "border-status-danger/40 bg-surface-card shadow-[inset_3px_0_0_rgb(var(--c-danger)/0.7)]",
+    icon: "text-status-danger",
+    name: "alert",
+  },
+  success: {
+    box: "border-status-success/40 bg-surface-card shadow-[inset_3px_0_0_rgb(var(--c-success)/0.7)]",
+    icon: "text-status-success",
+    name: "check",
+  },
 };
 
 type NoticeProps = {

@@ -17,7 +17,7 @@ type ErrorStateProps = {
 export function ErrorState({ title, message, reference, action }: ErrorStateProps) {
   return (
     <div role="alert" className="flex flex-col items-center px-6 py-12 text-center">
-      <span className="mb-5 flex h-11 w-11 items-center justify-center rounded-pill border border-status-danger/50 text-status-danger">
+      <span className="mb-5 flex h-11 w-11 items-center justify-center rounded-pill border border-status-danger/50 bg-status-danger/[0.08] text-status-danger">
         <Icon name="alert" size={20} />
       </span>
       <h2 className="text-body-sm font-medium text-ink-primary">{title}</h2>

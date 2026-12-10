@@ -12,8 +12,8 @@ type EmptyStateProps = {
 export function EmptyState({ icon = "info", title, children, actions }: EmptyStateProps) {
   return (
     <div className="flex flex-col items-center px-6 py-14 text-center">
-      {/* DESIGN.md "Elevation": icon wells use the 1px white/20% ring. */}
-      <span className="mb-5 flex h-11 w-11 items-center justify-center rounded-pill bg-surface-panel text-ink-muted shadow-subtle">
+      {/* Icon well: a 1px signal hairline ring. */}
+      <span className="mb-5 flex h-11 w-11 items-center justify-center rounded-pill border border-signal/30 bg-surface-panel text-signal">
         <Icon name={icon} size={20} />
       </span>
       <h2 className="text-body-sm font-medium text-ink-primary">{title}</h2>

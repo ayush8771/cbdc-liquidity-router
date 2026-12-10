@@ -1,6 +1,8 @@
 import { NAVIGATION } from "../../app/navigation";
+import { useDataMode } from "../../api/dataMode";
 import { useAuth } from "../../auth/AuthContext";
 import { Button, ButtonLink } from "../ui/Button";
+import { StatusIndicator } from "../ui/StatusIndicator";
 import { NavItem } from "./NavItem";
 import { Wordmark } from "./Wordmark";
 
@@ -52,18 +54,28 @@ export function SessionPanel() {
   );
 }
 
-/** Fixed left sidebar, shown from the lg breakpoint. */
+/**
+ * Left sidebar, shown from the lg breakpoint. It is the app's one glass surface in
+ * the shell (a single blur, nothing nested), and it stays in view while the page scrolls.
+ */
 export function Sidebar() {
+  const live = useDataMode() === "live";
   return (
-    <aside className="hidden w-sidebar shrink-0 border-r border-line-subtle bg-surface-card lg:flex lg:flex-col">
-      <div className="px-6 pb-6 pt-7">
-        <Wordmark />
-      </div>
-      <nav aria-label="Main" className="flex-1 overflow-y-auto px-3">
-        <SidebarNav />
-      </nav>
-      <div className="p-4">
-        <SessionPanel />
+    <aside className="glass hidden w-sidebar shrink-0 border-0 border-r border-line-subtle lg:block">
+      {/* The glass spans the full page height; its content sticks to the top while the page scrolls.
+          Its height is the viewport minus the banner's measured height (--banner-h, set by AppShell), so the
+          session area stays on screen whatever size the banner is. */}
+      <div className="lg:sticky lg:top-0 lg:flex lg:h-[calc(100dvh-var(--banner-h,0px))] lg:flex-col">
+        <div className="space-y-5 px-6 pb-5 pt-7">
+          <Wordmark />
+          <StatusIndicator tone={live ? "success" : "neutral"} label={live ? "API mode" : "Preview data"} />
+        </div>
+        <nav aria-label="Main" className="flex-1 overflow-y-auto px-3">
+          <SidebarNav />
+        </nav>
+        <div className="p-4">
+          <SessionPanel />
+        </div>
       </div>
     </aside>
   );

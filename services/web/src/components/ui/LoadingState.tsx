@@ -2,7 +2,7 @@ import { cx } from "../../lib/cx";
 
 /** A grey placeholder block. Decorative: pair it with LoadingState for the announcement. */
 export function Skeleton({ className }: { className?: string }) {
-  return <span aria-hidden="true" className={cx("block animate-pulse rounded-card bg-surface-floating", className)} />;
+  return <span aria-hidden="true" className={cx("block animate-pulse rounded-card bg-surface-floating motion-reduce:animate-none", className)} />;
 }
 
 type LoadingStateProps = {

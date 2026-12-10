@@ -37,7 +37,7 @@ export function Table<T>({ caption, showCaption = false, columns, rows, getRowKe
       <table className="w-full border-collapse text-left">
         <caption className={showCaption ? "pb-3 text-left text-ui text-ink-muted" : "sr-only"}>{caption}</caption>
         <thead>
-          <tr className="border-b border-line-subtle">
+          <tr className="border-b border-line">
             {columns.map((col) => (
               <th
                 key={col.key}
@@ -55,7 +55,10 @@ export function Table<T>({ caption, showCaption = false, columns, rows, getRowKe
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={getRowKey(row)} className="border-b border-line-subtle">
+            <tr
+              key={getRowKey(row)}
+              className="border-b border-line-subtle transition-colors duration-hover ease-command hover:bg-signal/[0.04]"
+            >
               {columns.map((col) => (
                 <td
                   key={col.key}

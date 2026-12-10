@@ -18,9 +18,11 @@ export function Select({ invalid, className, children, ...rest }: SelectProps) {
         aria-invalid={invalid || undefined}
         className={cx(
           "block w-full appearance-none rounded-pill border bg-surface-panel py-2.5 pl-5 pr-11 font-sans text-body-xs text-ink-body",
-          "transition-colors duration-150 hover:border-line-strong",
-          "disabled:cursor-not-allowed disabled:border-line disabled:text-ink-disabled",
-          invalid ? "border-status-danger" : "border-line-control",
+          "transition-colors duration-hover ease-command",
+          "disabled:cursor-not-allowed disabled:text-ink-disabled",
+          invalid
+            ? "border-status-danger"
+            : "border-line-control enabled:[&:hover:not(:focus-visible)]:border-line-strong enabled:focus-visible:border-signal disabled:border-line",
           className,
         )}
         {...rest}

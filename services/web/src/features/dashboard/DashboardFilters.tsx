@@ -1,3 +1,4 @@
+import { useRef, type ReactNode } from "react";
 import { Button } from "../../components/ui/Button";
 import { FormField } from "../../components/ui/FormField";
 import { Input } from "../../components/ui/Input";
@@ -12,10 +13,13 @@ type DashboardFiltersProps = {
   /** Values the URL carried that can't be applied. Shown on their fields, never corrected. */
   problems: FilterProblems;
   onChange: (next: Filters) => void;
+  /** The effective window (a chip), shown at the end of the footer row so it sits with the filters that set it. */
+  windowChip?: ReactNode;
 };
 
 /** The four filters GET /api/v1/dashboard/summary supports, all optional, and no others. */
-export function DashboardFilters({ filters, problems, onChange }: DashboardFiltersProps) {
+export function DashboardFilters({ filters, problems, onChange, windowChip }: DashboardFiltersProps) {
+  const corridorRef = useRef<HTMLSelectElement>(null);
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
 
   return (
@@ -26,6 +30,8 @@ export function DashboardFilters({ filters, problems, onChange }: DashboardFilte
           {({ invalid, ...control }) => (
             <Select
               {...control}
+              ref={corridorRef}
+              data-focus-target="first-filter"
               invalid={invalid}
               value={filters.corridor ?? ""}
               onChange={(e) => set({ corridor: e.target.value || undefined })}
@@ -86,10 +92,19 @@ export function DashboardFilters({ filters, problems, onChange }: DashboardFilte
       <div className="flex flex-wrap items-center gap-3">
         <p className="text-meta text-ink-muted">Dates are UTC midnight. Leave both empty for all time.</p>
         {hasDashboardFilters(filters) ? (
-          <Button variant="tertiary" size="sm" onClick={() => onChange({})}>
+          <Button
+            variant="tertiary"
+            size="sm"
+            onClick={() => {
+              onChange({});
+              // The button goes away once the filters are clear: keep keyboard focus on the first filter, not on the page.
+              corridorRef.current?.focus();
+            }}
+          >
             Clear filters
           </Button>
         ) : null}
+        {windowChip ? <div className="ml-auto">{windowChip}</div> : null}
       </div>
     </section>
   );

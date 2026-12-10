@@ -8,7 +8,7 @@ export function Label({ className, required, children, ...rest }: LabelProps) {
     <label className={cx("block text-ui font-medium text-ink-body", className)} {...rest}>
       {children}
       {required ? (
-        <span className="ml-1 text-ink-muted" aria-hidden="true">
+        <span className="ml-1 text-accent" aria-hidden="true">
           *
         </span>
       ) : null}

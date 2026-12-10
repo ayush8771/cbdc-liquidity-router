@@ -31,9 +31,10 @@ const columns: TableColumn<TransactionSummaryView>[] = [
     key: "corridor",
     header: "Corridor",
     // A failed transaction has no confirmed corridor, and it is never worked out from anything else.
-    cell: (r) => (r.corridor ? formatCorridor(r.corridor) : <Unavailable label="Not confirmed" />),
+    cell: (r) => (r.corridor ? <span className="whitespace-nowrap">{formatCorridor(r.corridor)}</span> : <Unavailable label="Not confirmed" />),
   },
-  { key: "amount", header: "Amount", numeric: true, cell: (r) => formatUsd(r.amountUsd) },
+  // Money is champagne.
+  { key: "amount", header: "Amount", numeric: true, cell: (r) => <span className="text-accent">{formatUsd(r.amountUsd)}</span> },
   { key: "status", header: "Status", cell: (r) => <OutcomeBadge outcome={outcomeOf(r)} /> },
   { key: "policy", header: "Policy", cell: (r) => <PolicyCell policy={r.policy} tier={r.policyStatus} /> },
   {
@@ -56,7 +57,7 @@ const columns: TableColumn<TransactionSummaryView>[] = [
         <Unavailable />
       ) : (
         <span className="block">
-          <span className="block">{formatUsd(r.executedUsd)}</span>
+          <span className="block text-accent">{formatUsd(r.executedUsd)}</span>
           <span className="block text-meta text-ink-muted">
             {r.completionRatio === null ? <Unavailable /> : formatPercent(Math.min(1, r.completionRatio))}
           </span>
@@ -76,7 +77,7 @@ const columns: TableColumn<TransactionSummaryView>[] = [
       <Link
         to={`/transactions/${r.id}`}
         aria-label={`View transaction ${shortId(r.id)}`}
-        className="inline-flex items-center gap-1 rounded-pill text-ui font-medium text-ink-muted hover:text-paper-white"
+        className="inline-flex items-center gap-1 rounded-pill text-ui font-medium text-ink-muted transition-colors duration-hover hover:text-signal"
       >
         View
         <Icon name="arrowRight" size={14} />

@@ -18,9 +18,14 @@ export function Input({ invalid, className, ...rest }: InputProps) {
       aria-invalid={invalid || undefined}
       className={cx(
         "block w-full rounded-pill border bg-surface-panel px-5 py-2.5 font-sans text-body-xs text-ink-body",
-        "placeholder:text-ink-subtle transition-colors duration-150",
-        "hover:border-line-strong disabled:cursor-not-allowed disabled:border-line disabled:text-ink-disabled",
-        invalid ? "border-status-danger" : "border-line-control",
+        "placeholder:text-ink-subtle transition-colors duration-hover ease-command",
+        // A date input's calendar button takes keyboard focus inside the control, and then the input itself
+        // matches :focus-within but not :focus-visible, so give it the same ring as every other control.
+        "focus-within:ring-2 focus-within:ring-signal focus-within:ring-offset-2 focus-within:ring-offset-obsidian",
+        "disabled:cursor-not-allowed disabled:text-ink-disabled",
+        invalid
+          ? "border-status-danger"
+          : "border-line-control enabled:[&:hover:not(:focus-within)]:border-line-strong enabled:focus-within:border-signal disabled:border-line",
         className,
       )}
       {...rest}

@@ -21,6 +21,34 @@ const LEDGER = [
   { term: "Scope", detail: "Routing uses historical replay and synthetic simulation. The observations panel labels separately sourced data." },
 ];
 
+const SPINNER =
+  "h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none motion-reduce:border-t-current";
+
+/**
+ * Decoration only: a faint static wireframe sphere. It shows no countries, bridges or data,
+ * and is hidden from assistive technology and below 1360px wide, where the left pane is too narrow to keep it clear of the text.
+ */
+function GraticuleMark() {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 200 200"
+      className="pointer-events-none absolute -bottom-10 -right-32 hidden h-80 w-80 text-signal opacity-[0.12] min-[1360px]:block"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="0.6"
+    >
+      <circle cx="100" cy="100" r="90" />
+      <ellipse cx="100" cy="100" rx="90" ry="30" />
+      <ellipse cx="100" cy="100" rx="90" ry="62" />
+      <ellipse cx="100" cy="100" rx="30" ry="90" />
+      <ellipse cx="100" cy="100" rx="62" ry="90" />
+      <path d="M100 10v180M10 100h180" />
+    </svg>
+  );
+}
+
 /** What the last real attempt came to. The wording is the same as the previews' (SignInStatus). */
 type Failure = "invalid" | "unavailable";
 
@@ -91,7 +119,8 @@ export function SignInPage() {
         </div>
 
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-16 lg:self-center xl:grid-cols-[minmax(0,1fr)_26rem] xl:gap-24">
-          <section aria-labelledby="intro-heading" className="flex flex-col justify-between gap-12">
+          <section aria-labelledby="intro-heading" className="relative flex flex-col justify-between gap-12">
+            <GraticuleMark />
             <div className="space-y-6">
               <p className="eyebrow-category">Cross-border CBDC routing</p>
               <h1 id="intro-heading" className="font-serif-display text-heading-lg text-ink-primary lg:text-balance">
@@ -105,7 +134,7 @@ export function SignInPage() {
 
             {/* "Gilded ledger lines" as hairlines: DESIGN.md reserves the gold
                 gradient for charts and keeps Copper off borders. */}
-            <dl className="max-w-xl border-t border-line-subtle">
+            <dl className="relative max-w-xl border-t border-line-subtle lg:border-line">
               {LEDGER.map((row) => (
                 <div
                   key={row.term}
@@ -119,7 +148,7 @@ export function SignInPage() {
           </section>
 
           <section aria-labelledby="signin-heading" className="flex items-center lg:items-start">
-            <Card className="w-full p-6 sm:p-8">
+            <Card className="w-full p-6 sm:p-8 lg:glass">
               <PreviewModeStrip active={preview.state !== null} />
               <div className="mb-8 space-y-2">
                 <h2 id="signin-heading" className="font-serif-display text-title text-ink-primary">
@@ -196,7 +225,7 @@ export function SignInPage() {
                     iconStart={
                       <span
                         aria-hidden="true"
-                        className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+                        className={SPINNER}
                       />
                     }
                   >
@@ -219,7 +248,7 @@ export function SignInPage() {
                       iconStart={
                         <span
                           aria-hidden="true"
-                          className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+                          className={SPINNER}
                         />
                       }
                     >

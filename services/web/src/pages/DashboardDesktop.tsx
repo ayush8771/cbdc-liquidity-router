@@ -9,9 +9,11 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
 import { Notice } from "../components/ui/Notice";
-import { PageHeading } from "../components/ui/PageHeading";
-import { StatusIndicator } from "../components/ui/StatusIndicator";
-import { ActivityBars } from "../features/dashboard/ActivityBars";
+import { Tooltip } from "../components/ui/Tooltip";
+import { DashboardHeader } from "../features/dashboard/DashboardHeader";
+import { OutcomeBars, SegmentLegend, type OutcomeRow, type SegmentKind } from "../features/dashboard/OutcomeBars";
+import { OutcomeMix } from "../features/dashboard/OutcomeMix";
+import { dashboardOutcomes } from "../features/dashboard/outcomes";
 import { describeDashboardError, fetchDashboardSummary, fetchRecentTransactions, toDashboardApiQuery } from "../features/dashboard/dashboardApi";
 import { DashboardFilters } from "../features/dashboard/DashboardFilters";
 import {
@@ -22,10 +24,11 @@ import {
   writeDashboardParams,
   type DashboardFilters as Filters,
 } from "../features/dashboard/dashboardQuery";
-import { KpiGrid } from "../features/dashboard/KpiGrid";
-import { CorridorMetricsTable, PolicyMetricsTable } from "../features/dashboard/PolicyMetricsTable";
+import { KpiOverview } from "../features/dashboard/KpiOverview";
+import { CorridorMetricsTable, POLICY_TIER, PolicyMetricsTable } from "../features/dashboard/PolicyMetricsTable";
 import { ObservationsSection } from "../features/observations/ObservationPanel";
 import { describeHistoryError } from "../features/transactions/historyApi";
+import { PolicyCell } from "../features/transactions/PolicyCell";
 import { TransactionList } from "../features/transactions/TransactionList";
 import { POLICY_NAMES } from "../features/transactions/types";
 import { formatCorridor } from "../lib/format";
@@ -77,7 +80,7 @@ export function DashboardDesktop() {
     : hasProblems
       ? null
       : queryPreviewDashboard({ corridor: filters.corridor, policy: filters.policy, window: toWindow(filters) });
-  const summaryLoading = live && !hasProblems && summaryQuery.status === "loading";
+  const summaryLoading = live && !hasProblems && summaryQuery.status === "loading" && summary === null;
   const summaryFailure = live && !hasProblems && summaryQuery.status === "error" ? describeDashboardError(summaryQuery.error) : null;
 
   const update = (next: Filters) => {
@@ -87,6 +90,10 @@ export function DashboardDesktop() {
     setParams(nextParams);
   };
 
+  // Elements that go away when an action completes would drop keyboard focus onto the page: hand it to a stable one.
+  const focusFirstFilter = () => document.querySelector<HTMLElement>('[data-focus-target="first-filter"]')?.focus();
+  const focusTitle = () => document.getElementById("dashboard-title")?.focus();
+
   const filtersActive = hasDashboardFilters(filters);
   const isEmpty = state === "empty" || (summary !== null && summary.totals.transactions === 0);
   const recent = PREVIEW_TRANSACTIONS.slice(0, RECENT_COUNT);
@@ -95,24 +102,53 @@ export function DashboardDesktop() {
   const showTail = live ? !hasProblems : summary !== null && state !== "error" && !hasProblems;
   const recentFailure = live && recentQuery.status === "error" ? describeHistoryError(recentQuery.error) : null;
 
+  // The chart rows, from the summary's own fields only (see features/dashboard/outcomes.ts).
+  const outcomes = summary ? dashboardOutcomes(summary) : null;
+  const composition = outcomes?.composition;
+  const activitySegments: SegmentKind[] = composition?.completed == null ? ["allowed"] : ["completed", "partial", "notAllowed"];
+  const corridorRows: OutcomeRow[] = (outcomes?.corridorRows ?? []).map(({ group: c, breakdown, completionRate }) => ({
+    key: c.corridor,
+    name: formatCorridor(c.corridor),
+    breakdown,
+    completionRate,
+    restName: "not allowed",
+    restKind: "notAllowed",
+  }));
+  const policyRows: OutcomeRow[] = (outcomes?.policyRows ?? []).map(({ group: p, breakdown, completionRate }) => ({
+    key: p.policy,
+    name: POLICY_NAMES[p.policy] ?? p.policy,
+    // The same policy rendering as the metrics table below, so a policy reads one way on the page.
+    label: <PolicyCell policy={p.policy} tier={p.policy === "waterfall" ? null : (POLICY_TIER[p.policy] ?? null)} />,
+    breakdown,
+    completionRate,
+    restName: "not allowed or call failed",
+    restKind: "notAllowed",
+  }));
+
   return (
     <div className="space-y-8">
-      <PageHeading
-        eyebrow="Overview"
-        title="Dashboard"
-        description="Aggregates over stored routing decisions, by policy and corridor."
-        actions={<StatusIndicator tone="neutral" label={live ? "Live data" : "Not connected"} />}
-        meta={<MandatoryLabel kind="placeholderWeights" />}
-      />
+      <DashboardHeader live={live} labels={<MandatoryLabel kind="placeholderWeights" />} />
 
       {live ? null : <PreviewNotice />}
 
-      <Card>
-        <DashboardFilters filters={filters} problems={problems} onChange={update} />
+      <Card surface="panel" className="p-5">
+        <DashboardFilters
+          filters={filters}
+          problems={problems}
+          onChange={update}
+          windowChip={
+            summary ? (
+              <p className="inline-flex items-center gap-1.5 rounded-pill border border-line-subtle bg-surface-panel/40 px-3 py-1 text-ui text-ink-secondary">
+                <span className="text-ink-muted">Window: </span>
+                <span data-testid="window">{describeWindow(summary.window)}</span>
+              </p>
+            ) : null
+          }
+        />
       </Card>
 
       {hasProblems ? (
-        <Notice tone="warning" title="The summary isn't shown">
+        <Notice tone="warning" role="alert" title="The summary isn't shown">
           A filter can&apos;t be applied. Fix the highlighted filters; nothing has been changed for you.
         </Notice>
       ) : summaryFailure && summaryQuery.status === "error" ? (
@@ -134,7 +170,13 @@ export function DashboardDesktop() {
             reference={summaryFailure.reference}
             action={
               summaryFailure.canRetry ? (
-                <Button variant="secondary" onClick={summaryQuery.retry}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    summaryQuery.retry();
+                    focusTitle();
+                  }}
+                >
                   Try again
                 </Button>
               ) : undefined
@@ -148,7 +190,13 @@ export function DashboardDesktop() {
             message="This is the preview of an error. With the live API, the server's message appears here."
             reference="preview"
             action={
-              <Button variant="secondary" onClick={clear}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  clear();
+                  focusTitle();
+                }}
+              >
                 Try again
               </Button>
             }
@@ -156,20 +204,13 @@ export function DashboardDesktop() {
         </Card>
       ) : summary || summaryLoading ? (
         <>
-          {summary ? (
-            <p className="text-ui text-ink-secondary">
-              <span className="text-ink-muted">Window: </span>
-              <span data-testid="window">{describeWindow(summary.window)}</span>
-            </p>
-          ) : null}
-
           {state === "loading" || summaryLoading ? (
             <section aria-labelledby="totals-heading" className="space-y-4">
               <h2 id="totals-heading" className="sr-only">
                 Totals
               </h2>
               <LoadingState label="Loading dashboard" rows={0} />
-              <KpiGrid totals={null} />
+              <KpiOverview totals={null} />
             </section>
           ) : !summary ? null : isEmpty ? (
             <Card padded={false}>
@@ -178,7 +219,13 @@ export function DashboardDesktop() {
                 title={filtersActive && state !== "empty" ? "No transactions in this window" : "No transactions yet"}
                 actions={
                   filtersActive && state !== "empty" ? (
-                    <Button variant="secondary" onClick={() => update({})}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        update({});
+                        focusFirstFilter();
+                      }}
+                    >
                       Clear filters
                     </Button>
                   ) : (
@@ -194,91 +241,105 @@ export function DashboardDesktop() {
               </EmptyState>
             </Card>
           ) : (
-            <>
-              <section aria-labelledby="totals-heading" className="space-y-4">
-                <h2 id="totals-heading" className="sr-only">
-                  Totals
-                </h2>
-                <KpiGrid totals={summary.totals} />
-              </section>
+            <div
+              // A refresh keeps the figures readable and marks them stale, rather than replacing them with
+              // skeletons: opacity only, so nothing moves and nothing is re-laid out.
+              className="space-y-10"
+            >
+              {/* Headline: the four totals and how everything ended, as one band. */}
+              <div className="overflow-hidden rounded-card border border-line-subtle bg-line-subtle">
+                <section aria-labelledby="totals-heading">
+                  <h2 id="totals-heading" className="sr-only">
+                    Totals
+                  </h2>
+                  <KpiOverview totals={summary.totals} embedded />
+                </section>
+                {composition ? (
+                  <div className="mt-px">
+                    <OutcomeMix composition={composition} embedded />
+                  </div>
+                ) : null}
+              </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              {/* Activity: where the transactions went. */}
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
                 <Card aria-label="Activity by corridor">
                   <CardHeader
                     title="Activity by corridor"
-                    description="Routed transactions per corridor. Failed transactions have no corridor."
+                    description={<span className="block text-pretty">Routed transactions per corridor. Failed transactions have no corridor.</span>}
                   />
                   {summary.byCorridor.length === 0 ? (
                     <p className="text-ui text-ink-muted">No routed transactions in this window.</p>
                   ) : (
-                    <ActivityBars
-                      caption="Routed transactions"
-                      categoryHeader="Corridor"
-                      items={summary.byCorridor.map((c) => ({
-                        key: c.corridor,
-                        label: formatCorridor(c.corridor),
-                        value: c.routed,
-                        completionRate: c.completionRate,
-                      }))}
-                    />
+                    <div className="space-y-4">
+                      <SegmentLegend kinds={activitySegments} labels={{ allowed: "Allowed routed" }} />
+                      <OutcomeBars caption="Routed transactions" categoryHeader="Corridor" rows={corridorRows} />
+                    </div>
                   )}
                 </Card>
                 <Card aria-label="Activity by policy">
                   <CardHeader
                     title="Activity by policy"
-                    description="Requests per policy, failed and rejected ones included."
+                    description={<span className="block text-pretty">Requests per policy, failed and rejected ones included. The rates are shown side by side, not as a ranking.</span>}
                   />
-                  <ActivityBars
-                    caption="Requests by policy"
-                    categoryHeader="Policy"
-                    items={summary.byPolicy.map((p) => ({
-                      key: p.policy,
-                      label: POLICY_NAMES[p.policy] ?? p.policy,
-                      value: p.count,
-                      completionRate: p.completionRate,
-                    }))}
-                  />
+                  <div className="space-y-4">
+                    <SegmentLegend kinds={activitySegments} labels={{ allowed: "Allowed routed", notAllowed: "Not allowed or call failed" }} />
+                    <OutcomeBars caption="Requests by policy" categoryHeader="Policy" rows={policyRows} />
+                    <p className="max-w-prose text-pretty text-meta text-ink-muted">
+                      A policy&apos;s requests include failed calls and rejections, and the summary does not separate those two.
+                    </p>
+                  </div>
                 </Card>
               </div>
 
-              <Card aria-label="Policy metrics">
-                <CardHeader
-                  title="Policy metrics"
-                  description="One row per policy that was requested in this window."
-                  actions={<MandatoryLabel kind="placeholderWeights" />}
-                />
-                {/* The eight columns need the wider layout; below 1280px the table scrolls inside its card. */}
-                <p className="mb-3 text-meta text-ink-muted xl:hidden">Scroll sideways to see every column.</p>
-                <PolicyMetricsTable rows={summary.byPolicy} />
-                <div className="mt-5 space-y-2 border-t border-line-subtle pt-4 text-meta text-ink-muted">
-                  <p>
-                    <strong className="font-medium text-ink-secondary">Requests</strong> counts every transaction that
-                    asked for the policy, failed and rejected ones included.{" "}
-                    <strong className="font-medium text-ink-secondary">Allowed routed</strong> counts routed decisions
-                    the feasibility rules allowed: it is the denominator of the completion rate and of every mean.
-                  </p>
-                  {live ? (
-                    <p>A dash means the value isn&apos;t available.</p>
-                  ) : (
-                    <p>
-                      A dash means the value isn&apos;t available. The preview data has no fee cost, reward, latency or
-                      risk values, so those columns stay empty here. Reward, latency and risk use placeholder weights:
-                      the table is not a ranking.
-                    </p>
-                  )}
-                </div>
-              </Card>
+              {/* Metrics: the same figures as tables, with their denominators. */}
+              <div className="space-y-6">
+                <Card aria-label="Corridor metrics">
+                  <CardHeader title="Corridor metrics" description="Routed decisions per corridor, with the completion denominator." />
+                  <CorridorMetricsTable rows={summary.byCorridor} />
+                </Card>
 
-              <Card aria-label="Corridor metrics">
-                <CardHeader title="Corridor metrics" description="Routed decisions per corridor, with the completion denominator." />
-                <CorridorMetricsTable rows={summary.byCorridor} />
-              </Card>
-
-              <p className="text-meta text-ink-muted">
-                <span className="font-medium text-ink-secondary">Note: </span>
-                {summary.note}
-              </p>
-            </>
+                <Card aria-label="Policy metrics">
+                  <CardHeader
+                    title="Policy metrics"
+                    description="One row per policy that was requested in this window."
+                    actions={
+                      <Tooltip content="Reward, latency and risk use placeholder weights. The table does not rank policies.">
+                        {(trigger) => (
+                          <span {...trigger} tabIndex={0} className="inline-flex cursor-help rounded-pill">
+                            <MandatoryLabel kind="placeholderWeights" />
+                          </span>
+                        )}
+                      </Tooltip>
+                    }
+                  />
+                  <p className="mb-3 text-meta text-ink-muted xl:hidden">Scroll sideways to see every column.</p>
+                  <PolicyMetricsTable rows={summary.byPolicy} />
+                  <div className="mt-5 border-t border-line-subtle pt-4">
+                    <div className="max-w-[56ch] space-y-2 text-pretty text-meta text-ink-muted xl:max-w-none xl:columns-2 xl:gap-x-10 min-[1400px]:columns-3 xl:space-y-0 [&>p]:break-inside-avoid xl:[&>p]:mb-2">
+                      <p>
+                        <strong className="font-medium text-ink-secondary">Requests</strong> counts every transaction that
+                        asked for the policy, failed and rejected ones included.{" "}
+                        <strong className="font-medium text-ink-secondary">Allowed routed</strong> counts routed decisions
+                        the feasibility rules allowed: it is the denominator of the completion rate and of every mean.
+                      </p>
+                      {live ? (
+                        <p>A dash means the value isn&apos;t available.</p>
+                      ) : (
+                        <p>
+                          A dash means the value isn&apos;t available. The preview data has no fee cost, reward, latency or
+                          risk values. Reward, latency and risk use placeholder weights: the table is not a ranking.
+                        </p>
+                      )}
+                      <p>
+                        <span className="font-medium text-ink-secondary">Note: </span>
+                        {summary.note}
+                      </p>
+                    </div>
+                  </div>
+                </Card>
+              </div>
+            </div>
           )}
 
         </>
@@ -286,7 +347,7 @@ export function DashboardDesktop() {
 
       {showTail ? (
         <>
-          <Card aria-label="Recent transactions">
+          <Card id="recent-transactions" tabIndex={-1} aria-label="Recent transactions" className="focus-visible:ring-offset-0">
             <CardHeader
               title="Recent transactions"
               description="The newest transactions overall, from the transaction history. The filters above apply to the summary only."
@@ -308,7 +369,14 @@ export function DashboardDesktop() {
                     </p>
                   ) : null}
                   <div className="mt-3">
-                    <Button variant="secondary" size="sm" onClick={recentQuery.retry}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        recentQuery.retry();
+                        document.getElementById("recent-transactions")?.focus();
+                      }}
+                    >
                       Try again
                     </Button>
                   </div>

@@ -3,18 +3,27 @@ import { cx } from "../../lib/cx";
 
 type CardProps = HTMLAttributes<HTMLElement> & {
   as?: "section" | "div" | "article";
-  /** DESIGN.md "Surfaces": "card" is Onyx (level 1), "panel" is Carbon (level 2). */
-  surface?: "card" | "panel";
+  /**
+   * "card" is Onyx (level 1), "panel" is Carbon (level 2). "glass" is the blurred
+   * surface (see .glass in globals.css): use it on top-level cards only, never
+   * nested inside another glass surface or on rows.
+   */
+  surface?: "card" | "panel" | "glass";
   padded?: boolean;
+  /** Marks a selected or active card with the single glow level. Resting cards never glow. */
+  glow?: boolean;
 };
 
-/** 10px radius, 1px Graphite hairline, 24px padding, no shadow. */
-export function Card({ as: Tag = "section", surface = "card", padded = true, className, ...rest }: CardProps) {
+/** 10px radius, 1px hairline, 24px padding. */
+export function Card({ as: Tag = "section", surface = "card", padded = true, glow = false, className, ...rest }: CardProps) {
   return (
     <Tag
       className={cx(
-        "rounded-card border border-line-subtle",
-        surface === "card" ? "bg-surface-card" : "bg-surface-panel",
+        "rounded-card border transition-[border-color,box-shadow] duration-panel ease-command",
+        surface === "glass"
+          ? "glass"
+          : cx("border-line-subtle", surface === "card" ? "bg-surface-card" : "bg-surface-panel"),
+        glow ? "border-signal/40 shadow-glow" : "shadow-[inset_0_1px_0_rgb(var(--c-paper-white)/0.04)]",
         padded && "p-card",
         className,
       )}

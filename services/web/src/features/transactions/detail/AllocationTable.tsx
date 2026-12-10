@@ -18,9 +18,23 @@ const columns: TableColumn<AllocationView>[] = [
   },
   { key: "fee", header: "Fee", numeric: true, cell: (a) => formatFeeFraction(a.feePct) },
   { key: "liquidity", header: "Liquidity", numeric: true, cell: (a) => formatUsd(a.liquidityUsd) },
-  { key: "share", header: "Share requested", numeric: true, cell: (a) => formatPercent(a.shareRequested) },
+  {
+    key: "share",
+    header: "Share requested",
+    numeric: true,
+    // The percentage is the value; the thin bar beside it is only a picture of it, on one 0 to 100% scale.
+    cell: (a) => (
+      <span className="block">
+        <span className="block">{formatPercent(a.shareRequested)}</span>
+        <span aria-hidden="true" className="mt-1 ml-auto block h-1 w-16 overflow-hidden rounded-pill bg-surface-floating">
+          <span className="block h-full rounded-pill bg-iris" style={{ width: `${Math.min(1, Math.max(0, a.shareRequested)) * 100}%` }} />
+        </span>
+      </span>
+    ),
+  },
   { key: "requested", header: "Requested", numeric: true, cell: (a) => formatUsd(a.amountRequestedUsd) },
-  { key: "executed", header: "Executed", numeric: true, cell: (a) => formatUsd(a.amountExecutedUsd) },
+  // The executed amount is the headline money figure of a row, so it is the champagne one.
+  { key: "executed", header: "Executed", numeric: true, cell: (a) => <span className="text-accent">{formatUsd(a.amountExecutedUsd)}</span> },
   { key: "clipped", header: "Clipped", numeric: true, cell: (a) => formatUsd(a.amountClippedUsd) },
 ];
 

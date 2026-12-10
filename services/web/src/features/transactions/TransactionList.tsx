@@ -29,14 +29,18 @@ const columns: TableColumn<TransactionRow>[] = [
       </span>
     ),
   },
-  { key: "corridor", header: "Corridor", cell: (r) => <Corridor corridor={r.corridor} /> },
-  { key: "amount", header: "Amount", numeric: true, cell: (r) => formatUsd(r.amountUsd) },
+  { key: "corridor", header: "Corridor", cell: (r) => <span className="lg:whitespace-nowrap"><Corridor corridor={r.corridor} /></span> },
+  { key: "amount", header: "Amount", numeric: true, cell: (r) => <span className="text-accent">{formatUsd(r.amountUsd)}</span> },
   { key: "status", header: "Status", cell: (r) => <OutcomeBadge outcome={r.outcome} /> },
   { key: "policy", header: "Policy", cell: (r) => <PolicyCell policy={r.policy} tier={r.policyTier} /> },
   {
     key: "created",
     header: "Created",
-    cell: (r) => <span className="text-ink-secondary">{formatDateTime(r.createdAt)}</span>,
+    cell: (r) => (
+      <time dateTime={r.createdAt} className="text-ink-secondary">
+        {formatDateTime(r.createdAt)}
+      </time>
+    ),
   },
   {
     key: "view",
@@ -46,9 +50,10 @@ const columns: TableColumn<TransactionRow>[] = [
       <Link
         to={detailPath(r.id)}
         aria-label={`View transaction ${shortId(r.id)}`}
-        className="inline-flex items-center gap-1 rounded-pill text-ui font-medium text-ink-muted hover:text-paper-white"
+        className="inline-flex items-center gap-1 rounded-pill text-ui font-medium text-ink-muted transition-colors duration-hover hover:text-signal"
       >
-        View
+        {/* From 1024px to 1279px the word gives way to the arrow, so the column fits; the aria-label names the link. */}
+        <span className="lg:max-xl:sr-only">View</span>
         <Icon name="arrowRight" size={14} />
       </Link>
     ),
@@ -80,7 +85,7 @@ export function TransactionList({ rows, caption, empty }: TransactionListProps) 
             <Link
               to={detailPath(r.id)}
               aria-label={`Transaction ${shortId(r.id)}, ${r.corridor ? formatCorridor(r.corridor) : "corridor not confirmed"}, ${formatUsd(r.amountUsd)}, ${r.outcome}, ${POLICY_NAMES[r.policy]}`}
-              className="block rounded-card border border-line-subtle bg-surface-card p-4 transition-colors hover:border-line"
+              className="block rounded-card border border-line-subtle bg-surface-card p-4 transition-colors duration-hover hover:border-line-control"
             >
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono text-meta text-ink-secondary">{shortId(r.id)}</span>

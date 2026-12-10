@@ -9,16 +9,22 @@ type StatProps = {
   size?: "sm" | "md";
   /** Optional line under the label, e.g. a denominator or a provenance badge. */
   meta?: ReactNode;
+  /**
+   * "default" is the standard heading colour, for counts and rates. "financial" is champagne,
+   * for monetary figures only: an amount, a fee, a cost. Never use it for a plain count.
+   */
+  variant?: "default" | "financial";
 };
 
-/** DESIGN.md "Stat Display": serif number in white, 14px Inter caption in Fog. */
-export function Stat({ value, label, size = "md", meta }: StatProps) {
+/** Stat display: serif figure, 14px Inter caption in Fog. Champagne only for the "financial" variant. */
+export function Stat({ value, label, size = "md", meta, variant = "default" }: StatProps) {
   return (
     <div className="space-y-1.5">
       <p
         className={cx(
           // No tabular-nums: equal-width digits look uneven on a large standalone number.
-          "font-serif-display text-ink-primary",
+          "font-serif-display",
+          variant === "financial" ? "text-accent" : "text-ink-primary",
           size === "md" ? "text-heading-sm" : "text-title",
         )}
       >

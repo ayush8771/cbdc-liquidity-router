@@ -5,7 +5,7 @@ import { PolicyCell } from "../transactions/PolicyCell";
 import type { PolicyKey, PolicyTier } from "../transactions/types";
 import type { CorridorSummary, PolicySummary } from "./summaryTypes";
 
-const TIER: Record<PolicyKey, PolicyTier> = { waterfall: "default", cheapestFeasible: "baseline", ppoProjected: "experimental" };
+export const POLICY_TIER: Record<PolicyKey, PolicyTier> = { waterfall: "default", cheapestFeasible: "baseline", ppoProjected: "experimental" };
 
 const feeCost = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const plainMean = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
@@ -41,19 +41,23 @@ function Unavailable() {
 const orUnavailable = (text: string | null): ReactNode => (text === null ? <Unavailable /> : text);
 const rate = (value: number | null): ReactNode => orUnavailable(value === null ? null : formatPercent(value));
 
+// Below 1280px the eight columns scroll sideways; letting the mean headers wrap keeps more of them in view.
+const MEAN_WRAP = "max-xl:!whitespace-normal max-xl:!px-1.5";
+
 const policyColumns: TableColumn<PolicySummary>[] = [
   {
     key: "policy",
     header: "Policy",
-    cell: (p) => <PolicyCell policy={p.policy} tier={TIER[p.policy] ?? null} />,
+    className: "w-[28%]",
+    cell: (p) => <PolicyCell policy={p.policy} tier={POLICY_TIER[p.policy] ?? null} />,
   },
   { key: "count", header: "Requests", numeric: true, cell: (p) => formatCount(p.count) },
   { key: "allowed", header: "Allowed routed", numeric: true, cell: (p) => formatCount(p.allowedRouted) },
   { key: "completion", header: "Completion rate", numeric: true, cell: (p) => rate(p.completionRate) },
-  { key: "fee", header: "Mean fee cost", numeric: true, cell: (p) => orUnavailable(formatMeanFeeCostPct(p.meanFeeCostPct)) },
-  { key: "reward", header: "Mean reward", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanRewardAmountBased)) },
-  { key: "latency", header: "Mean latency", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanLatencyTerm)) },
-  { key: "risk", header: "Mean risk", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanRiskTerm)) },
+  { key: "fee", className: MEAN_WRAP, header: "Mean fee cost", numeric: true, cell: (p) => orUnavailable(formatMeanFeeCostPct(p.meanFeeCostPct)) },
+  { key: "reward", className: MEAN_WRAP, header: "Mean reward", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanRewardAmountBased)) },
+  { key: "latency", className: MEAN_WRAP, header: "Mean latency", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanLatencyTerm)) },
+  { key: "risk", className: MEAN_WRAP, header: "Mean risk", numeric: true, cell: (p) => orUnavailable(formatMean(p.meanRiskTerm)) },
 ];
 
 /**
@@ -74,10 +78,10 @@ export function PolicyMetricsTable({ rows }: { rows: PolicySummary[] }) {
 }
 
 const corridorColumns: TableColumn<CorridorSummary>[] = [
-  { key: "corridor", header: "Corridor", cell: (c) => c.corridor.replace("->", " → ") },
-  { key: "routed", header: "Routed", numeric: true, cell: (c) => formatCount(c.routed) },
-  { key: "allowed", header: "Allowed routed", numeric: true, cell: (c) => formatCount(c.allowedRouted) },
-  { key: "completion", header: "Completion rate", numeric: true, cell: (c) => rate(c.completionRate) },
+  { key: "corridor", header: "Corridor", className: "w-[40%]", cell: (c) => c.corridor.replace("->", " → ") },
+  { key: "routed", header: "Routed", numeric: true, className: "w-[20%]", cell: (c) => formatCount(c.routed) },
+  { key: "allowed", header: "Allowed routed", numeric: true, className: "w-[20%]", cell: (c) => formatCount(c.allowedRouted) },
+  { key: "completion", header: "Completion rate", numeric: true, className: "w-[20%]", cell: (c) => rate(c.completionRate) },
 ];
 
 /** Corridor counts with their completion denominator. Failed transactions have no corridor and are not here. */
