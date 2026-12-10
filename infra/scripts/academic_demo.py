@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import secrets
+import sys
 from pathlib import Path
 
 import p3_stack as p3
@@ -53,10 +55,52 @@ def configure_ppo(state: dict) -> None:
     images.write_text(original.replace(inference, overlay), encoding="utf-8")
 
 
+def configure_oidc(state: dict) -> None:
+    work = Path(state["work"])
+    directory = work / "secrets"
+    directory.mkdir()
+    pg = next(line.split("=", 1)[1] for line in (work / "env/postgres.env").read_text().splitlines()
+              if line.startswith("POSTGRES_PASSWORD="))
+    roles = ("app", "retention", "seed", "obs_reader", "review_reader")
+    passwords = {role: secrets.token_hex(24) for role in roles}
+    files = {f"db_{role}_password": password for role, password in passwords.items()}
+    files.update(database_url=f"postgresql://cbdc:{pg}@postgres:5432/cbdc",
+                 oidc_client_secret=secrets.token_hex(32), keycloak_admin_password=secrets.token_hex(24))
+    for role in ("app", "obs_reader", "review_reader"):
+        account = f"cbdc_{role}" + ("_observed" if role.endswith("_reader") else "")
+        files[f"database_url_{role}"] = f"postgresql://{account}:{passwords[role]}@postgres:5432/cbdc"
+    for name, value in files.items():
+        path = directory / name
+        path.write_text(value, encoding="utf-8")
+        path.chmod(0o644)  # Compose file secrets must be readable by container users.
+    state.update(oidc=True, web_args=["VITE_OBSERVATIONS=on", "VITE_AUTH_MODE=oidc"])
+    (work / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+def create_demo_accounts(state: dict) -> Path:
+    sys.path.insert(0, str(p3.REPO / "infra/testing/oidc_smoke"))
+    from run_smoke import admin_token, ensure_realm_user
+
+    work = Path(state["work"])
+    origin = f"http://localhost:{state['port']}"
+    token = admin_token(origin, "admin", (work / "secrets/keycloak_admin_password").read_text())
+    accounts = {}
+    for role in ("analyst", "viewer"):
+        username = f"u-{role}-1"
+        password = secrets.token_urlsafe(24)
+        ensure_realm_user(origin, "cbdc", token, username, password)
+        accounts[role] = {"username": username, "password": password}
+    path = work / "demo-accounts.json"
+    path.write_text(json.dumps(accounts, indent=2), encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--port", type=int)
+    parser.add_argument("--dev-token", action="store_true", help="use local development tokens instead of Keycloak")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify-ppo", action="store_true", help="verify the checkpoint without starting the web stack")
     mode.add_argument("--ppo", action="store_true", help="preflight and serve the approved experimental policy")
@@ -64,6 +108,8 @@ def main() -> None:
     root = args.root.resolve()
     state = p3.prepare_config(root, p3.new_suffix(), p3.pick_port(args.port), p3.git_commit(), fault=True, engine=True)
     try:
+        if not args.verify_ppo and not args.dev_token:
+            configure_oidc(state)
         if args.verify_ppo or args.ppo:
             configure_ppo(state)
         for command in p3.build_commands(state):
@@ -80,8 +126,13 @@ def main() -> None:
         p3.run(compose + ["up", "-d", "--no-build"], env=env)
         p3.wait_healthy(state)
         p3.seed(state)
-        print(f"Demo: http://127.0.0.1:{state['port']}")
-        print(f"Disposable analyst and viewer credentials: {Path(state['work']) / 'smoke-tokens.json'}")
+        credentials = Path(state["work"]) / "smoke-tokens.json"
+        host = "127.0.0.1"
+        if state.get("oidc"):
+            credentials = create_demo_accounts(state)
+            host = "localhost"
+        print(f"Demo: http://{host}:{state['port']}")
+        print(f"Disposable analyst and viewer credentials: {credentials}")
         print(f'Cleanup: python infra/scripts/p3_stack.py down --root "{root}" --project {state["project"]}')
     except BaseException:
         p3.cleanup(state, root)

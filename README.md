@@ -14,7 +14,7 @@ For the current completion scope and startup steps, see the [private academic de
 > - It processes no real CBDC transactions, moves no funds, and connects to no real CBDC ledger, bridge or payment system.
 > - Bridge liquidity and congestion are **synthetic**, because no real CBDC bridge telemetry exists.
 > - All results are simulation findings under stated assumptions.
-> - The private demo uses disposable local development credentials. Keep the demo on loopback.
+> - The private demo defaults to Keycloak sign-in with disposable local accounts. Keep the demo on loopback.
 
 ## Contents
 

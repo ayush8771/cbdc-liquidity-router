@@ -190,7 +190,7 @@ def compose_args(state: dict, *extra_profiles: str) -> list[str]:
     work = Path(state["work"])
     plain = state.get("observations", True) is False  # the Phase 2 stack alone: the baseline for "observations absent" (AD-6 T-1)
     profiles = ["full", *([] if plain else ["observations"]), *extra_profiles]
-    files = [COMPOSE] + ([] if plain else [OVERLAY] + ([FAULT_OVERLAY] if state.get("fault") else [])) +             ([TLS_OVERLAY] if state.get("tls") else []) +             ([ENGINE_OVERLAY] if state.get("engine") else []) + [work / "images.yaml"]  # images last: they win
+    files = [COMPOSE] + ([] if plain else [OVERLAY] + ([FAULT_OVERLAY] if state.get("fault") else [])) +             ([COMPOSE.with_name("compose.oidc.yaml")] if state.get("oidc") else []) +             ([TLS_OVERLAY] if state.get("tls") else []) +             ([ENGINE_OVERLAY] if state.get("engine") else []) + [work / "images.yaml"]  # images last: they win
     return ["docker", "compose", "-p", state["project"], *[a for f in files for a in ("-f", str(f))],
             *[a for p in profiles for a in ("--profile", p)]]
 
@@ -202,6 +202,10 @@ def compose_env(state: dict) -> dict:
         env.pop(k, None)  # the command line is the only source of files, project and profiles
     env.update(CBDC_ENV_DIR=str(work / "env"), CBDC_DEV_TOKENS_FILE=str(work / "dev-tokens.json"),
                WEB_HOST_PORT=str(state["port"]), CBDC_GIT_COMMIT=state.get("commit", ""))
+    if state.get("oidc"):
+        env.update(CBDC_SECRETS_DIR=str(work / "secrets"), CBDC_PUBLIC_ORIGIN=f"http://localhost:{state['port']}",
+                   CBDC_OIDC_REALM="cbdc", CBDC_OIDC_CLIENT_ID="cbdc-backend", CBDC_KEYCLOAK_ADMIN="admin",
+                   REVIEW_QUEUE="")
     tls = state.get("tls")
     if tls:
         env.update(CBDC_TLS_DIR=str(tls["dir"]), WEB_TLS_HOST_PORT=str(tls["port"]),
@@ -259,7 +263,7 @@ def build_commands(state: dict) -> list[list[str]]:
     t = lambda s: image_tag(s, sfx)  # noqa: E731
     return [cached_build(c, c[c.index("-t") + 1].split(":")[0].replace("cbdc-p3s-", "")) for c in [
         ["docker", "build", "-t", t("backend"), "services/backend"],
-        ["docker", "build", "--target", "migrate", "-t", t("migrate"), "services/backend"],
+        ["docker", "build", "--target", "build" if state.get("oidc") else "migrate", "-t", t("migrate"), "services/backend"],
         ["docker", "build", "--target", "build", "-t", t("seed"), "services/backend"],
         ["docker", "build", *[a for b in state.get("web_args", ["VITE_OBSERVATIONS=on"]) for a in ("--build-arg", b)], "-t", t("web"), "services/web"],
         ["docker", "build", "-f", "services/inference/Dockerfile", "--build-arg", f"CBDC_GIT_COMMIT={commit}", "-t", t("inference"), "."],
