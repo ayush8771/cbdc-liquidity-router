@@ -1,5 +1,7 @@
 # Release Readiness — the twelve official Phase 3 exit criteria
 
+**10 December 2026 scope update.** The owner chose private academic demonstration as the completion target. Use the [academic demo guide](PRIVATE_ACADEMIC_DEMO.md) for current acceptance and startup. This document retains the earlier Option B exposure assessment and the remaining requirements for any future change of scope.
+
 **Status: `[ASSESSMENT. Approves nothing, passes no gate, authorizes no
 deployment.]` v1.1, 8 December 2026.**
 Assessed against **`origin/main` = `5e243ac`** (PR #47, merged 7 December 2026).

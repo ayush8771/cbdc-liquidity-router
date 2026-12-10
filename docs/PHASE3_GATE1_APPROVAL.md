@@ -1,5 +1,7 @@
 # Gate 1 — PPO approval: decision pack
 
+**10 December 2026 scope update.** The owner superseded D-F9 for controlled experimental use in the private academic demo. The pinned seed42 / entropy000 checkpoint passed hash, model-load, and projected inference checks in an unpublished container. Served activation is available through the opt-in private demo launcher after preflight. The authorized T-7 checkpoint serializer correction passed live routing and comparison verification. The default registry stays empty. The earlier closed decision and D-19/D-20 findings below remain historical evidence. See the [current decision and demo instructions](PRIVATE_ACADEMIC_DEMO.md#decision-record).
+
 **Status: `[DECIDED — CLOSED. On 8 December 2026 the project owner recorded
 D-F9: Gate 1 is DECIDED-CLOSED for this pilot. G1-A is DECLINED, which makes
 G1-B and G1-C moot; `ppo_projected` stays DISABLED and

@@ -1,5 +1,7 @@
 # Gate 4 Decision Pack — exposure beyond the private development environment
 
+**10 December 2026 scope update.** Gate 4 authorizes only the disposable loopback academic demonstration described in the [current owner decision](PRIVATE_ACADEMIC_DEMO.md#decision-record). The separate G4-A decision for exposure beyond private development remains closed. G4-E is outstanding and D-25 remains in force. This pack below remains the historical exposure assessment.
+
 **Status: `[GATE 4 IS NOT OPEN, NOT APPROVED AND NOT CONDITIONALLY APPROVED.
 Nothing here exposes, deploys, activates or authorizes anything. G4-B, G4-C and
 G4-D were DECIDED by the owner on 8 December 2026 (see §7) and none of those

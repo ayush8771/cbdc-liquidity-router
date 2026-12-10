@@ -153,6 +153,11 @@ async def _run(request: Request, fn, *args):
 
 def route_response(r, static: dict, meta: dict, device: str) -> dict:
     """RouteResult -> contract §2.8 RouteResponse, in the contract's field order."""
+    checkpoint = None
+    if r.checkpoint_sha256 is not None:
+        checkpoint = meta.get("checkpoint")
+        if checkpoint is None or checkpoint["sha256"] != r.checkpoint_sha256:
+            raise EngineNotReady("Service is not ready: checkpoint metadata does not match the result.")
     return {
         "decision_id": r.decision_id,
         "policy": r.policy,
@@ -181,7 +186,7 @@ def route_response(r, static: dict, meta: dict, device: str) -> dict:
                        # /v1/version reports and decision_id hashes (§2.2, §2.11).
                        "knowledge_sha256": meta["artefacts"]["knowledge_sha256"],
                        "daily_state_sha256": r.daily_state_sha256, "state_frame_sha256": r.state_frame_sha256,
-                       "checkpoint": r.checkpoint_sha256, "device": device, "platform": static["platform"]},
+                       "checkpoint": checkpoint, "device": device, "platform": static["platform"]},
         "warnings": [{"code": w.code, "message": w.message} for w in r.warnings],
     }
 

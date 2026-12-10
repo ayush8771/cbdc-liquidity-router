@@ -41,7 +41,7 @@ def test_an_addition_is_authorized_only_by_name():
 
 # --- the Phase 3.2 modification allowlist (docs/PHASE3_T7_EXCEPTION.md) -------------------------------------------
 
-@pytest.mark.parametrize("path", sorted(sg.AUTHORIZED_MODIFICATIONS.keys() - sg.PINNED_OPENAPI_MODIFICATIONS.keys()))
+@pytest.mark.parametrize("path", sorted(sg.AUTHORIZED_MODIFICATIONS.keys() - sg.PINNED_MODIFICATIONS.keys()))
 def test_each_authorized_modification_passes_as_a_modification_only(path):
     """The exception is narrow in BOTH directions: modifying is allowed, nothing else is."""
     assert sg.protected_problems([("M", path)]) == []
@@ -87,8 +87,9 @@ def git(cwd, *a):
 @pytest.mark.parametrize(("path", "has_legacy"), [
     ("contracts/openapi/app.v1.yaml", True),
     ("contracts/openapi/inference.v1.yaml", False),
+    ("services/inference/cbdc_inference/api/routers/route.py", False),
 ])
-def test_openapi_exception_checks_actual_content_and_mode(tmp_path, monkeypatch, path, has_legacy):
+def test_pinned_exception_checks_actual_content_and_mode(tmp_path, monkeypatch, path, has_legacy):
     git(tmp_path, "init", "-q")
     target = tmp_path / path
     target.parent.mkdir(parents=True)
@@ -100,7 +101,7 @@ def test_openapi_exception_checks_actual_content_and_mode(tmp_path, monkeypatch,
     for content in (b"prior auth only\n", b"reviewed completion ratio only\n"):
         target.write_bytes(content)
         hashes.append(sg.git("hash-object", "--", path).strip())
-    monkeypatch.setitem(sg.PINNED_OPENAPI_MODIFICATIONS, path, tuple(hashes if has_legacy else hashes[1:]))
+    monkeypatch.setitem(sg.PINNED_MODIFICATIONS, path, tuple(hashes if has_legacy else hashes[1:]))
 
     git(tmp_path, "add", "--", path)
     assert sg.protected_problems(sg.changes_since(base)) == []
@@ -109,7 +110,7 @@ def test_openapi_exception_checks_actual_content_and_mode(tmp_path, monkeypatch,
     git(tmp_path, "add", "--", path)
     target.write_bytes(b"reviewed completion ratio only\n")
     assert sg.protected_problems(sg.changes_since(base)) == [
-        f"{path}: modification does not match reviewed OpenAPI content and mode"
+        f"{path}: modification does not match reviewed content and mode"
     ]
     target.write_bytes(b"baseline\n")
     assert sg.protected_problems(sg.changes_since(base))

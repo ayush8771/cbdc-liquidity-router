@@ -2,6 +2,8 @@
 
 A research prototype for routing cross-border CBDC-style transactions across several liquidity venues ("bridges") with reinforcement learning. It is built on a simulation environment anchored to real historical financial data, and served through a full-stack web application.
 
+For the current completion scope and startup steps, see the [private academic demonstration guide](docs/PRIVATE_ACADEMIC_DEMO.md). The demonstrated implementation is based on merged PR #50 at `3e84fa4`.
+
 [![tests](https://github.com/ayush8771/cbdc-liquidity-router/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ayush8771/cbdc-liquidity-router/actions/workflows/tests.yml)
 [![phase2-integration](https://github.com/ayush8771/cbdc-liquidity-router/actions/workflows/phase2-integration.yml/badge.svg?branch=main)](https://github.com/ayush8771/cbdc-liquidity-router/actions/workflows/phase2-integration.yml)
 [![phase2-docker](https://github.com/ayush8771/cbdc-liquidity-router/actions/workflows/phase2-docker.yml/badge.svg?branch=main)](https://github.com/ayush8771/cbdc-liquidity-router/actions/workflows/phase2-docker.yml)
@@ -12,7 +14,7 @@ A research prototype for routing cross-border CBDC-style transactions across sev
 > - It processes no real CBDC transactions, moves no funds, and connects to no real CBDC ledger, bridge or payment system.
 > - Bridge liquidity and congestion are **synthetic**, because no real CBDC bridge telemetry exists.
 > - All results are simulation findings under stated assumptions.
-> - The web application uses **development-only authentication** and is **not production-ready**.
+> - The private demo uses disposable local development credentials. Keep the demo on loopback.
 
 ## Contents
 
@@ -35,7 +37,7 @@ A research prototype for routing cross-border CBDC-style transactions across sev
 
 ## Project status
 
-Status as of 27 November 2026.
+Historical baseline as of 27 November 2026. The [private demo decision](docs/PRIVATE_ACADEMIC_DEMO.md) supersedes the scope and readiness claims in this snapshot.
 
 | Major phase | What it covers | Status |
 |---|---|---|

@@ -68,24 +68,26 @@ AUTHORIZED_MODIFICATIONS = {
 
 
 # Approved bytes only, including the app specification's prior D-27/D-28 state.
-# Decision and exact PR #51 diff: docs/reviews/PR51_T7_OPENAPI_DISPOSITION.md.
-PINNED_OPENAPI_MODIFICATIONS = {
+# OpenAPI: docs/reviews/PR51_T7_OPENAPI_DISPOSITION.md.
+# PPO response serializer: docs/reviews/ACADEMIC_PPO_T7_DISPOSITION.md.
+PINNED_MODIFICATIONS = {
     "contracts/openapi/app.v1.yaml": (
         "7b3bfed409b22f5d58a80a7668a25356fbddd6ad",
         "60b33fafe47f177f32ef832233060347bda0da82",
     ),
     "contracts/openapi/inference.v1.yaml": ("73869fc0c82771ade636e4ac453be11ab06260e6",),
+    "services/inference/cbdc_inference/api/routers/route.py": ("81f7c3db5792079839563aa6a57355262e246ae1",),
 }
 
 
-def matches_openapi_pin(path: str) -> bool:
+def matches_content_pin(path: str) -> bool:
     entry = git("ls-files", "--stage", "--", path).split()
     if len(entry) != 4 or entry[0] != "100644" or entry[2] != "0":
         return False
     if git("diff", "--summary", "--", path):
         return False
     blob = git("hash-object", f"--path={path}", "--", path).strip()
-    return entry[1] == blob and blob in PINNED_OPENAPI_MODIFICATIONS[path]
+    return entry[1] == blob and blob in PINNED_MODIFICATIONS[path]
 
 
 def is_protected(path: str) -> bool:
@@ -105,9 +107,9 @@ def protected_problems(changes: list, allowed=AUTHORIZED_ADDITIONS, modified=AUT
             continue
         if status == "A" and path in allowed:
             continue
-        if status == "M" and path in PINNED_OPENAPI_MODIFICATIONS:
-            if not matches_openapi_pin(path):
-                out.append(f"{path}: modification does not match reviewed OpenAPI content and mode")
+        if status == "M" and path in PINNED_MODIFICATIONS:
+            if not matches_content_pin(path):
+                out.append(f"{path}: modification does not match reviewed content and mode")
             continue
         if status == "M" and path in modified:
             continue
@@ -134,7 +136,7 @@ def changes_since(baseline: str) -> list:
     out = [(r[0][0], r[1]) for r in rows]
     # A worktree restored to the baseline can hide a staged edit in the combined diff.
     seen = {path for _, path in out}
-    staged = git("diff", "--cached", "--name-status", "--no-renames", base, "--", *PINNED_OPENAPI_MODIFICATIONS)
+    staged = git("diff", "--cached", "--name-status", "--no-renames", base, "--", *PINNED_MODIFICATIONS)
     for row in staged.splitlines():
         status, path = row.split("\t", 1)
         if path not in seen:
