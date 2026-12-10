@@ -102,7 +102,7 @@ export function DashboardDesktop() {
   const showTail = live ? !hasProblems : summary !== null && state !== "error" && !hasProblems;
   const recentFailure = live && recentQuery.status === "error" ? describeHistoryError(recentQuery.error) : null;
 
-  // The chart rows, from the summary's own fields only (see features/dashboard/outcomes.ts).
+  // Reconcile completion figures once for the headline, charts and metrics tables.
   const outcomes = summary ? dashboardOutcomes(summary) : null;
   const composition = outcomes?.composition;
   const activitySegments: SegmentKind[] = composition?.completed == null ? ["allowed"] : ["completed", "partial", "notAllowed"];
@@ -296,7 +296,7 @@ export function DashboardDesktop() {
               <div className="space-y-6">
                 <Card aria-label="Corridor metrics">
                   <CardHeader title="Corridor metrics" description="Routed decisions per corridor, with the completion denominator." />
-                  <CorridorMetricsTable rows={summary.byCorridor} />
+                  <CorridorMetricsTable rows={outcomes?.corridorRows.map(({ group, completionRate }) => ({ ...group, completionRate })) ?? []} />
                 </Card>
 
                 <Card aria-label="Policy metrics">
@@ -314,7 +314,7 @@ export function DashboardDesktop() {
                     }
                   />
                   <p className="mb-3 text-meta text-ink-muted xl:hidden">Scroll sideways to see every column.</p>
-                  <PolicyMetricsTable rows={summary.byPolicy} />
+                  <PolicyMetricsTable rows={outcomes?.policyRows.map(({ group, completionRate }) => ({ ...group, completionRate })) ?? []} />
                   <div className="mt-5 border-t border-line-subtle pt-4">
                     <div className="max-w-[56ch] space-y-2 text-pretty text-meta text-ink-muted xl:max-w-none xl:columns-2 xl:gap-x-10 min-[1400px]:columns-3 xl:space-y-0 [&>p]:break-inside-avoid xl:[&>p]:mb-2">
                       <p>

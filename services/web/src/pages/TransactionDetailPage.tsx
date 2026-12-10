@@ -198,10 +198,10 @@ function DesktopTransactionDetail() {
         <>
           <DetailOverview detail={detail} />
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            <DecisionPanel decision={detail.decision} />
+            <DecisionPanel decision={detail.decision} amountUsd={detail.amountUsd} />
             <WarningsPanel decision={detail.decision} />
           </div>
-          <AllocationTable decision={detail.decision} />
+          <AllocationTable decision={detail.decision} amountUsd={detail.amountUsd} />
           {live ? <ExplanationCard key={detail.id} transactionId={detail.id} decision={detail.decision} /> : null}
         </>
       )}

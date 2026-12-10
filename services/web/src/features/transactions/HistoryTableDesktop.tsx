@@ -1,10 +1,11 @@
 import { Link } from "react-router-dom";
 import { Icon } from "../../components/ui/Icon";
 import { Table, type TableColumn } from "../../components/ui/Table";
-import { formatCorridor, formatDate, formatDateTime, formatPercent, formatUsd, shortId } from "../../lib/format";
-import { outcomeOf, type TransactionSummaryView } from "./historyTypes";
+import { formatCorridor, formatDate, formatDateTime, shortId } from "../../lib/format";
+import { historyDisplayOutcome, type TransactionSummaryView } from "./historyTypes";
 import { OutcomeBadge } from "./OutcomeBadge";
 import { PolicyCell } from "./PolicyCell";
+import { formatTransactionUsd, isTransactionAmount, transactionCompletionText } from "./transactionAmounts";
 import { STATE_MODE_NAMES } from "./types";
 
 /** "—" for a value that isn't available, with a text alternative for screen readers. */
@@ -34,8 +35,15 @@ const columns: TableColumn<TransactionSummaryView>[] = [
     cell: (r) => (r.corridor ? <span className="whitespace-nowrap">{formatCorridor(r.corridor)}</span> : <Unavailable label="Not confirmed" />),
   },
   // Money is champagne.
-  { key: "amount", header: "Amount", numeric: true, cell: (r) => <span className="text-accent">{formatUsd(r.amountUsd)}</span> },
-  { key: "status", header: "Status", cell: (r) => <OutcomeBadge outcome={outcomeOf(r)} /> },
+  { key: "amount", header: "Amount", numeric: true, cell: (r) => isTransactionAmount(r.amountUsd) ? <span className="text-accent">{formatTransactionUsd(r.amountUsd)}</span> : <Unavailable /> },
+  {
+    key: "status",
+    header: "Status",
+    cell: (r) => {
+      const outcome = historyDisplayOutcome(r);
+      return outcome === null ? <Unavailable label="Outcome unavailable" /> : <OutcomeBadge outcome={outcome} />;
+    },
+  },
   { key: "policy", header: "Policy", cell: (r) => <PolicyCell policy={r.policy} tier={r.policyStatus} /> },
   {
     key: "state",
@@ -51,15 +59,15 @@ const columns: TableColumn<TransactionSummaryView>[] = [
     key: "executed",
     header: "Executed",
     numeric: true,
-    // Zero is a real value (a rejection executes nothing); only a missing value is a dash.
+    // A rejection executes zero. An invalid or missing amount is unavailable.
     cell: (r) =>
-      r.executedUsd === null ? (
+      !isTransactionAmount(r.executedUsd) ? (
         <Unavailable />
       ) : (
         <span className="block">
-          <span className="block text-accent">{formatUsd(r.executedUsd)}</span>
+          <span className="block text-accent">{formatTransactionUsd(r.executedUsd)}</span>{" "}
           <span className="block text-meta text-ink-muted">
-            {r.completionRatio === null ? <Unavailable /> : formatPercent(Math.min(1, r.completionRatio))}
+            {transactionCompletionText(r.amountUsd, r.executedUsd, r.completionRatio) ?? <Unavailable />}
           </span>
         </span>
       ),

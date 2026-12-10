@@ -187,11 +187,14 @@ describe("Dashboard correction regressions", () => {
     expect(screen.queryByText("of all transactions completed")).not.toBeInTheDocument();
   });
 
-  it("hides contradictory counts from both charts and both accessible tables on the connected dashboard", async () => {
+  it.each([
+    ["contradictory rates", 9, 0],
+    ["incomplete corridor coverage", 8, 1],
+  ])("withholds unsupported completion figures across the connected dashboard for %s", async (_scenario, corridorTotal, corridorRate) => {
     desktop();
     const data = summary();
-    data.byPolicy[0]!.completionRate = 1;
-    data.byCorridor[0]!.completionRate = 0;
+    data.byPolicy[0] = { ...data.byPolicy[0]!, completionRate: 1, meanFeeCostPct: 1.56, meanRewardAmountBased: 0 };
+    data.byCorridor[0] = { ...data.byCorridor[0]!, routed: corridorTotal, completionRate: corridorRate };
     const fetchImpl: typeof fetch = async (input) => new URL(String(input)).pathname.endsWith("/dashboard/summary")
       ? Response.json(data)
       : Response.json({ items: [], page: 1, pageSize: 20, total: 0 });
@@ -199,7 +202,7 @@ describe("Dashboard correction regressions", () => {
 
     for (const [name, caption, total] of [
       ["Activity by policy", "Requests by policy", "10"],
-      ["Activity by corridor", "Routed transactions", "9"],
+      ["Activity by corridor", "Routed transactions", String(corridorTotal)],
     ]) {
       const chart = within(await screen.findByRole("region", { name }));
       const row = chart.getByRole("listitem");
@@ -215,6 +218,14 @@ describe("Dashboard correction regressions", () => {
       expect(cells.slice(1)).toEqual([total, "7", "—", "—", "—", "—"]);
     }
 
+    const corridorMetrics = screen.getByRole("table", { name: "Metrics by corridor" });
+    const policyMetrics = screen.getByRole("table", { name: "Metrics by policy" });
+    expect(within(corridorMetrics).getAllByRole("cell").slice(1, 3).map((cell) => cell.textContent)).toEqual([String(corridorTotal), "7"]);
+    expect(within(policyMetrics).getAllByRole("cell").slice(1, 3).map((cell) => cell.textContent)).toEqual(["10", "7"]);
+    expect(within(corridorMetrics).getAllByRole("cell")[3]).toHaveAccessibleName("Not available");
+    expect(within(policyMetrics).getAllByRole("cell")[3]).toHaveAccessibleName("Not available");
+    expect(within(policyMetrics).getByRole("cell", { name: "1.56%" })).toBeInTheDocument();
+    expect(within(policyMetrics).getByRole("cell", { name: "0" })).toBeInTheDocument();
     expect(screen.queryByText("of all transactions completed")).not.toBeInTheDocument();
   });
 

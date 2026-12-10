@@ -12,6 +12,7 @@
  * `policyStatus`, `allowed`, `completed`, `completionRatio` and `executedUsd`.
  * A null is "not available", never zero.
  */
+import { transactionCompletionText } from "./transactionAmounts";
 import type { Outcome, PolicyKey, PolicyTier, StateModeKey } from "./types";
 
 export type TransactionSummaryView = {
@@ -55,4 +56,12 @@ export function outcomeOf(row: Pick<TransactionSummaryView, "status" | "allowed"
   if (row.status === "failed") return "failed";
   if (row.allowed === false) return "rejected";
   return row.completed === true ? "completed" : "partial";
+}
+
+/** Present completion outcomes only when the summary corroborates its executed share. */
+export function historyDisplayOutcome(row: TransactionSummaryView): Outcome | null {
+  const outcome = outcomeOf(row);
+  if (outcome === "failed" || outcome === "rejected") return outcome;
+  if (row.allowed !== true || row.completed === null) return null;
+  return transactionCompletionText(row.amountUsd, row.executedUsd, row.completionRatio) === null ? null : outcome;
 }

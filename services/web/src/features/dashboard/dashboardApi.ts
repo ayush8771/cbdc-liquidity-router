@@ -12,8 +12,8 @@ import { ApiError, INVALID_RESPONSE, type ApiClient } from "../../api/client";
 import { isApiDashboardSummary, type ApiDashboardSummary } from "../../api/types";
 import { fetchTransactionPage } from "../transactions/historyApi";
 import { DEFAULT_PAGE_SIZE } from "../transactions/historyQuery";
-import { outcomeOf, type TransactionSummaryView } from "../transactions/historyTypes";
-import type { PolicyKey, TransactionRow } from "../transactions/types";
+import { historyDisplayOutcome, type TransactionSummaryView } from "../transactions/historyTypes";
+import type { PolicyKey, TransactionListRow } from "../transactions/types";
 import { toWindow, type DashboardFilters } from "./dashboardQuery";
 import type { DashboardSummaryView } from "./summaryTypes";
 
@@ -71,7 +71,7 @@ export async function fetchDashboardSummary(api: ApiClient, filters: DashboardFi
 }
 
 /** A history row as the recent-transactions list shows it. The outcome is derived as the History derives it. */
-export function toRecentRow(row: TransactionSummaryView): TransactionRow {
+export function toRecentRow(row: TransactionSummaryView): TransactionListRow {
   return {
     id: row.id,
     createdAt: row.createdAt,
@@ -79,7 +79,7 @@ export function toRecentRow(row: TransactionSummaryView): TransactionRow {
     amountUsd: row.amountUsd,
     policy: row.policy,
     policyTier: row.policyStatus,
-    outcome: outcomeOf(row),
+    outcome: historyDisplayOutcome(row),
     stateMode: row.stateMode,
     simulationDate: row.simulationDate,
   };
@@ -89,7 +89,7 @@ export function toRecentRow(row: TransactionSummaryView): TransactionRow {
  * The newest transactions overall: the first page of the History's own request
  * (no filters; the dashboard's filters apply to the summary only), at most `count` rows.
  */
-export async function fetchRecentTransactions(api: ApiClient, count: number): Promise<TransactionRow[]> {
+export async function fetchRecentTransactions(api: ApiClient, count: number): Promise<TransactionListRow[]> {
   const page = await fetchTransactionPage(api, { page: 1, pageSize: Math.min(count, DEFAULT_PAGE_SIZE) });
   return page.items.slice(0, count).map(toRecentRow);
 }

@@ -37,6 +37,8 @@ export type TransactionRow = {
   simulationDate: string;
 };
 
+export type TransactionListRow = Omit<TransactionRow, "outcome"> & { outcome: Outcome | null };
+
 export const POLICY_NAMES: Record<PolicyKey, string> = {
   waterfall: "Waterfall",
   cheapestFeasible: "Cheapest feasible",

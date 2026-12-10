@@ -1,12 +1,13 @@
 import { Badge } from "../../../components/ui/Badge";
 import { Card, CardHeader } from "../../../components/ui/Card";
 import { DescriptionList } from "../../../components/ui/DescriptionList";
-import { formatCount, formatPercent } from "../../../lib/format";
+import { formatCount } from "../../../lib/format";
 import { REGIME_NAMES, type DecisionView } from "../detailTypes";
 import { Dash, orDash } from "./dash";
+import { detailCompletionText } from "./detailCompletionText";
 
 /** Feasibility and decision facts. Every row is "—" when there is no decision. */
-export function DecisionPanel({ decision }: { decision: DecisionView | null }) {
+export function DecisionPanel({ decision, amountUsd }: { decision: DecisionView | null; amountUsd: number }) {
   const feasibility = decision?.feasibility;
   return (
     <Card aria-label="Decision">
@@ -32,7 +33,7 @@ export function DecisionPanel({ decision }: { decision: DecisionView | null }) {
           },
           { term: "Knowledge version", detail: orDash(feasibility?.knowledgeVersion) },
           { term: "Regime", detail: decision ? orDash(REGIME_NAMES[decision.regime] ?? decision.regime) : <Dash /> },
-          { term: "Completion", detail: decision ? formatPercent(Math.min(1, decision.totals.completionRatio)) : <Dash /> },
+          { term: "Completion", detail: orDash(detailCompletionText(amountUsd, decision?.totals)) },
           { term: "Bridges used", detail: decision ? formatCount(decision.totals.bridgesUsed) : <Dash /> },
           {
             term: "Decision ID",

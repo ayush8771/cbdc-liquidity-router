@@ -2,10 +2,11 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../../components/ui/Icon";
 import { Table, type TableColumn } from "../../components/ui/Table";
-import { formatCorridor, formatDateTime, formatUsd, shortId } from "../../lib/format";
+import { formatCorridor, formatDateTime, shortId } from "../../lib/format";
 import { OutcomeBadge } from "./OutcomeBadge";
 import { PolicyCell } from "./PolicyCell";
-import { POLICY_NAMES, type TransactionRow } from "./types";
+import { formatTransactionUsd, isTransactionAmount } from "./transactionAmounts";
+import { POLICY_NAMES, type TransactionListRow } from "./types";
 
 const detailPath = (id: string) => `/transactions/${id}`;
 
@@ -19,7 +20,16 @@ function Corridor({ corridor }: { corridor: string | null }) {
   );
 }
 
-const columns: TableColumn<TransactionRow>[] = [
+function displayOutcome({ amountUsd, outcome }: TransactionListRow): TransactionListRow["outcome"] {
+  if (outcome === "failed" || outcome === "rejected") return outcome;
+  return isTransactionAmount(amountUsd) && amountUsd > 0 ? outcome : null;
+}
+
+function RowOutcome({ outcome }: { outcome: TransactionListRow["outcome"] }) {
+  return outcome === null ? <span className="text-ink-muted">Outcome unavailable</span> : <OutcomeBadge outcome={outcome} />;
+}
+
+const columns: TableColumn<TransactionListRow>[] = [
   {
     key: "id",
     header: "Transaction",
@@ -30,8 +40,8 @@ const columns: TableColumn<TransactionRow>[] = [
     ),
   },
   { key: "corridor", header: "Corridor", cell: (r) => <span className="lg:whitespace-nowrap"><Corridor corridor={r.corridor} /></span> },
-  { key: "amount", header: "Amount", numeric: true, cell: (r) => <span className="text-accent">{formatUsd(r.amountUsd)}</span> },
-  { key: "status", header: "Status", cell: (r) => <OutcomeBadge outcome={r.outcome} /> },
+  { key: "amount", header: "Amount", numeric: true, cell: (r) => <span className={isTransactionAmount(r.amountUsd) ? "text-accent" : "text-ink-muted"}>{formatTransactionUsd(r.amountUsd)}</span> },
+  { key: "status", header: "Status", cell: (r) => <RowOutcome outcome={displayOutcome(r)} /> },
   { key: "policy", header: "Policy", cell: (r) => <PolicyCell policy={r.policy} tier={r.policyTier} /> },
   {
     key: "created",
@@ -61,7 +71,7 @@ const columns: TableColumn<TransactionRow>[] = [
 ];
 
 type TransactionListProps = {
-  rows: TransactionRow[];
+  rows: TransactionListRow[];
   caption: string;
   empty?: ReactNode;
 };
@@ -84,18 +94,18 @@ export function TransactionList({ rows, caption, empty }: TransactionListProps) 
           <li key={r.id}>
             <Link
               to={detailPath(r.id)}
-              aria-label={`Transaction ${shortId(r.id)}, ${r.corridor ? formatCorridor(r.corridor) : "corridor not confirmed"}, ${formatUsd(r.amountUsd)}, ${r.outcome}, ${POLICY_NAMES[r.policy]}`}
+              aria-label={`Transaction ${shortId(r.id)}, ${r.corridor ? formatCorridor(r.corridor) : "corridor not confirmed"}, ${formatTransactionUsd(r.amountUsd)}, ${displayOutcome(r) ?? "outcome unavailable"}, ${POLICY_NAMES[r.policy]}`}
               className="block rounded-card border border-line-subtle bg-surface-card p-4 transition-colors duration-hover hover:border-line-control"
             >
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono text-meta text-ink-secondary">{shortId(r.id)}</span>
-                <OutcomeBadge outcome={r.outcome} />
+                <RowOutcome outcome={displayOutcome(r)} />
               </div>
               <div className="mt-3 flex items-baseline justify-between gap-3">
                 <span className="text-ui text-ink-body">
                   <Corridor corridor={r.corridor} />
                 </span>
-                <span className="text-ui font-medium tabular-nums text-ink-primary">{formatUsd(r.amountUsd)}</span>
+                <span className="text-ui font-medium tabular-nums text-ink-primary">{formatTransactionUsd(r.amountUsd)}</span>
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-meta text-ink-muted">
                 <PolicyCell policy={r.policy} tier={r.policyTier} />

@@ -2,20 +2,11 @@ import type { ReactNode } from "react";
 import { Card, CardHeader } from "../../../components/ui/Card";
 import { Icon, type IconName } from "../../../components/ui/Icon";
 import { cx } from "../../../lib/cx";
-import { formatDateTime, formatUsd } from "../../../lib/format";
+import { formatDateTime } from "../../../lib/format";
 import type { TransactionDetailView } from "../detailTypes";
 import { OutcomeBadge } from "../OutcomeBadge";
-
-const preciseUsd = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 2,
-});
-
-function formatJourneyUsd(amount: number): string {
-  if (amount > 0 && amount < 0.01) return "<$0.01";
-  return amount > 0 && amount < 1 ? preciseUsd.format(amount) : formatUsd(amount);
-}
+import { detailCompletionText } from "./detailCompletionText";
+import { formatTransactionUsd, isTransactionAmount } from "../transactionAmounts";
 
 /**
  * How a step ended.
@@ -58,12 +49,14 @@ export function buildJourney(detail: TransactionDetailView): Step[] {
   // A failed call has no decision. Even if a decision object were ever attached to a failed record, nothing from it
   // is shown: the status says the call failed, so no step after the request can be established.
   const decision = detail.outcome === "failed" ? null : detail.decision;
+  const completion = detailCompletionText(detail.amountUsd, decision?.totals);
+  const outcomeUnavailable = (detail.outcome === "completed" || detail.outcome === "partial") && completion === null;
   const steps: Step[] = [
     {
       key: "requested",
       title: "Requested",
-      state: "done",
-      status: formatJourneyUsd(detail.amountUsd),
+      state: isTransactionAmount(detail.amountUsd) ? "done" : "unknown",
+      status: formatTransactionUsd(detail.amountUsd),
       detail: (
         <>
           <span>
@@ -106,9 +99,10 @@ export function buildJourney(detail: TransactionDetailView): Step[] {
       status: "Allowed",
       detail: decision.feasibility.reason ?? undefined,
     });
-    const requested = allocations.filter((venue) => venue.amountRequestedUsd > 0);
+    const requestsAvailable = allocations.every((venue) => isTransactionAmount(venue.amountRequestedUsd));
+    const requested = requestsAvailable ? allocations.filter((venue) => venue.amountRequestedUsd > 0).length : null;
     const hasExecution = totals.executedUsd > 0;
-    const fullAmount = hasExecution
+    const fullAmount = completion !== null && hasExecution
       && totals.unroutedAmountBasedUsd === 0
       && totals.executedUsd >= detail.amountUsd;
 
@@ -116,19 +110,19 @@ export function buildJourney(detail: TransactionDetailView): Step[] {
       {
         key: "allocation",
         title: "Allocation",
-        state: requested.length ? "done" : "warning",
-        status: requested.length ? "Requested allocations recorded" : "No positive allocations requested",
+        state: requested === null ? "unknown" : requested > 0 ? "done" : "warning",
+        status: requested === null ? "Allocation amounts unavailable" : requested > 0 ? "Requested allocations recorded" : "No positive allocations requested",
         detail: (
           <>
             <span className="block">{allocations.length} feasible candidates</span>
-            <span className="block">{requested.length} with a positive request</span>
+            {requested !== null ? <span className="block">{requested} with a positive request</span> : null}
             {allocations.map((venue) => (
               <p key={venue.bridgeUid} className="break-words">
                 <span className="block font-mono text-meta">{venue.bridgeUid}</span>
                 <span className="block">
-                  {venue.amountRequestedUsd > 0 ? <>Requested {formatJourneyUsd(venue.amountRequestedUsd)}</> : "No allocation requested"}
+                  {venue.amountRequestedUsd === 0 ? "No allocation requested" : <>Requested {formatTransactionUsd(venue.amountRequestedUsd)}</>}
                 </span>
-                <span className="block">Simulated execution {formatJourneyUsd(venue.amountExecutedUsd)}</span>
+                <span className="block">Simulated execution {formatTransactionUsd(venue.amountExecutedUsd)}</span>
               </p>
             ))}
           </>
@@ -137,16 +131,16 @@ export function buildJourney(detail: TransactionDetailView): Step[] {
       {
         key: "execution",
         title: "Simulated execution",
-        state: fullAmount ? "done" : "warning",
-        status: !hasExecution
+        state: completion === null ? "unknown" : fullAmount ? "done" : "warning",
+        status: completion === null ? "Simulated execution unavailable" : !hasExecution
           ? "No simulated execution recorded"
           : fullAmount
             ? "Executed in full in simulation"
             : "Executed in part in simulation",
         detail: (
           <>
-            <span className="block">{formatJourneyUsd(totals.executedUsd)} of {formatJourneyUsd(detail.amountUsd)} simulated</span>
-            <span className="block">{formatJourneyUsd(totals.unroutedAmountBasedUsd)} unrouted</span>
+            <span className="block">{formatTransactionUsd(totals.executedUsd)} of {formatTransactionUsd(detail.amountUsd)} simulated</span>
+            <span className="block">{formatTransactionUsd(totals.unroutedAmountBasedUsd)} unrouted</span>
           </>
         ),
       },
@@ -156,12 +150,12 @@ export function buildJourney(detail: TransactionDetailView): Step[] {
   steps.push({
     key: "outcome",
     title: "Outcome",
-    state: detail.outcome === "completed" ? "done" : detail.outcome === "partial" ? "warning" : "stopped",
+    state: outcomeUnavailable ? "unknown" : detail.outcome === "completed" ? "done" : detail.outcome === "partial" ? "warning" : "stopped",
     tone: detail.outcome === "failed" ? "danger" : "neutral",
     status: "",
     detail: (
       <>
-        <OutcomeBadge outcome={detail.outcome} />
+        {outcomeUnavailable ? "Completion outcome unavailable" : <OutcomeBadge outcome={detail.outcome} />}
         {detail.outcome === "failed" ? <span className="mt-1 block">The routing call failed.</span> : null}
       </>
     ),

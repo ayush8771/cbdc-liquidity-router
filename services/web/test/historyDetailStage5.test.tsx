@@ -3,6 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TransactionList } from "../src/features/transactions/TransactionList";
 import { AllocationTable } from "../src/features/transactions/detail/AllocationTable";
+import { DetailOverview } from "../src/features/transactions/detail/DetailOverview";
+import { formatTransactionUsd } from "../src/features/transactions/transactionAmounts";
 import { JourneyTimeline, buildJourney } from "../src/features/transactions/detail/JourneyTimeline";
 import { PREVIEW_TRANSACTION_DETAILS } from "../src/preview/previewDetail";
 import { PREVIEW_TRANSACTIONS } from "../src/preview/previewData";
@@ -95,9 +97,10 @@ describe("Journey timeline: only what the record says", () => {
 
   it("does not infer an allowed check from a routed record that has no decision", () => {
     const detail = { ...byOutcome("completed"), decision: null };
-    expect(buildJourney(detail).map((s) => s.state)).toEqual(["done", "unknown", "unknown", "unknown", "done"]);
+    expect(buildJourney(detail).map((s) => s.state)).toEqual(["done", "unknown", "unknown", "unknown", "unknown"]);
     render(<JourneyTimeline detail={detail} />);
     expect(journey()).not.toHaveTextContent(/Allowed|Executed in/);
+    expect(journey()).toHaveTextContent("Completion outcome unavailable");
   });
 
   it("keeps the four outcomes' step states distinct", () => {
@@ -132,18 +135,18 @@ describe("Journey timeline: only what the record says", () => {
 
 describe("Allocation table with missing or empty data", () => {
   it("handles no decision", () => {
-    render(<AllocationTable decision={null} />);
+    render(<AllocationTable decision={null} amountUsd={125} />);
     expect(screen.getByText("There is no decision for this transaction, so nothing was allocated.")).toBeInTheDocument();
   });
 
   it("handles a decision with no allocations", () => {
-    render(<AllocationTable decision={byOutcome("rejected").decision} />);
+    render(<AllocationTable decision={byOutcome("rejected").decision} amountUsd={byOutcome("rejected").amountUsd} />);
     expect(screen.getByText("The transaction wasn't allowed, so nothing was allocated.")).toBeInTheDocument();
   });
 
   it("shows the share requested as text first, with a decorative bar beside it", () => {
     const d = byOutcome("completed");
-    render(<AllocationTable decision={d.decision} />);
+    render(<AllocationTable decision={d.decision} amountUsd={d.amountUsd} />);
     const table = screen.getByRole("table", { name: "Allocations by venue" });
     const header = within(table).getByRole("columnheader", { name: "Share requested" });
     expect(header).toBeInTheDocument();
@@ -187,6 +190,7 @@ describe("Transaction detail page", () => {
     const amounts = within(screen.getByRole("region", { name: "Amounts" }));
     expect(amounts.queryByRole("meter")).not.toBeInTheDocument();
     expect(amounts.getAllByText("—")).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Allocations" })).getByText("No allocations")).toBeInTheDocument();
     // A dash is not a money figure, so it is not champagne.
     for (const dash of amounts.getAllByText("—")) expect(dash).not.toHaveClass("text-accent");
   });
@@ -299,22 +303,75 @@ it("renders a visible UTC year in the desktop Created cell, including across a y
 it.each([
   [0.25, "$0.25"],
   [0, "$0"],
+  [-0, "$0"],
   [125, "$125"],
   [0.001, "<$0.01"],
-])("shows recorded journey amounts accurately at %s USD", (amount, formatted) => {
+])("uses the same money format across transaction detail at %s USD", (amount, formatted) => {
   const detail = byOutcome("partial");
   const decision = detail.decision!;
-  const venue = { ...decision.allocations[0]!, amountRequestedUsd: amount, amountExecutedUsd: amount };
-  render(<JourneyTimeline detail={{
-    ...detail,
-    decision: {
-      ...decision,
-      allocations: [venue],
-      totals: { ...decision.totals, requestedUsd: amount, executedUsd: amount, unroutedAmountBasedUsd: detail.amountUsd - amount },
-    },
-  }} />);
+  const venue = {
+    ...decision.allocations[0]!,
+    feePct: 0.015,
+    shareRequested: amount === 0 ? 0 : 0.5,
+    liquidityUsd: amount,
+    amountRequestedUsd: amount,
+    amountExecutedUsd: amount,
+    amountClippedUsd: 0,
+  };
+  const recordedDecision = {
+    ...decision,
+    allocations: [venue],
+    totals: { ...decision.totals, requestedUsd: amount, executedUsd: amount, unroutedAmountBasedUsd: amount, completionRatio: amount === 0 ? 0 : 0.5 },
+  };
+  render(
+    <>
+      <DetailOverview detail={{ ...detail, amountUsd: 2 * amount, decision: recordedDecision }} />
+      <AllocationTable decision={recordedDecision} amountUsd={2 * amount} />
+    </>,
+  );
+
+  const amounts = within(screen.getByRole("region", { name: "Amounts" }));
+  if (amount === 0.25) expect(amounts.getByText("Requested").previousElementSibling?.textContent).toBe("$0.50");
+  expect(amounts.getByText("Executed").previousElementSibling?.textContent).toBe(formatted);
+  expect(amounts.getByText("Unrouted").previousElementSibling?.textContent).toBe(formatted);
+  if (amount > 0) expect(screen.getByText(/ is unrouted\./)).toHaveTextContent(formatted + " is unrouted.");
+  const cells = within(screen.getByRole("table", { name: "Allocations by venue" })).getAllByRole("cell");
+  expect(cells[1]?.textContent).toBe("1.50%");
+  expect(cells[2]?.textContent).toBe(formatted);
+  expect(cells[3]?.textContent).toBe(amount === 0 ? "Not available" : "50.0%");
+  expect(cells.slice(4).map((cell) => cell.textContent)).toEqual([formatted, formatted, "$0"]);
   const steps = within(journey()).getAllByRole("listitem");
   expect(within(steps[2]!).getByText(amount > 0 ? "Requested " + formatted : "No allocation requested")).toBeInTheDocument();
   expect(within(steps[2]!).getByText("Simulated execution " + formatted)).toBeInTheDocument();
   expect(steps[3]).toHaveTextContent(formatted + " of ");
+  expect(steps[3]).toHaveTextContent(formatted + " unrouted");
+});
+
+
+it.each([
+  [0, "$0"], [-0, "$0"], [-0.25, "Not available"], [-1, "Not available"],
+  [-0.0001, "Not available"], [0.0001, "<$0.01"], [0.009, "<$0.01"], [0.01, "$0.01"],
+  [0.25, "$0.25"], [0.994, "$0.99"], [0.995, "$1.00"], [0.999, "$1.00"],
+  [1, "$1"], [125, "$125"], [1_000_000_000_000, "$1,000,000,000,000"],
+  [null, "Not available"], [undefined, "Not available"], [NaN, "Not available"],
+  [Infinity, "Not available"], [-Infinity, "Not available"],
+])("formats transaction detail money %s as %s", (amount, expected) => {
+  expect(formatTransactionUsd(amount)).toBe(expected);
+});
+
+it.each([0, 0.0000001])("does not round a short execution into 100%% with a recorded unrouted balance of %s", (unroutedAmountBasedUsd) => {
+  const detail = byOutcome("partial");
+  const decision = detail.decision!;
+  render(<DetailOverview detail={{
+    ...detail,
+    amountUsd: 1,
+    decision: {
+      ...decision,
+      totals: { ...decision.totals, requestedUsd: 1, executedUsd: 0.9999999, unroutedAmountBasedUsd, completionRatio: 0.9999999 },
+    },
+  }} />);
+  expect(screen.getByText(/of the amount was executed/)).toHaveTextContent("<100% of the amount was executed");
+  expect(screen.getByRole("meter")).toHaveAttribute("aria-valuetext", "<100%");
+  expect(journey()).toHaveTextContent("Executed in part in simulation");
+  expect(journey()).toHaveTextContent(unroutedAmountBasedUsd > 0 ? "<$0.01 unrouted" : "$0 unrouted");
 });

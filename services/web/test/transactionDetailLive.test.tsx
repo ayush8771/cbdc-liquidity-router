@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { TransactionRecord } from "../src/api/types";
+import { isTransactionRecord, type TransactionRecord } from "../src/api/types";
 import { SESSION_TOKEN_KEY } from "../src/auth/tokenStore";
 import { PREVIEW_TRANSACTIONS } from "../src/preview/previewData";
 import { server } from "./msw/server";
@@ -101,6 +101,81 @@ describe("Transaction Detail (desktop) on the live API: the transaction", () => 
     expect(rows).toHaveLength(raw.decision!.allocations.length);
     expect(within(rows[0]!).getByText(raw.decision!.allocations[0]!.bridgeUid)).toBeInTheDocument();
     expect(screen.getByLabelText("Warnings")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["requested amount", -0.25, 300_000, 0],
+    ["executed total", 300_000, -1, 0],
+    ["unrouted balance", 300_000, 300_000, -0.0001],
+  ])("withholds completion for an invalid %s accepted by the API validator", async (_field, amountUsd, executedUsd, unroutedAmountBasedUsd) => {
+    mockWidth(1280);
+    const raw = structuredClone(recordOf(ROUTED));
+    raw.transaction.amountUsd = amountUsd;
+    Object.assign(raw.decision!.totals, { executedUsd, unroutedAmountBasedUsd });
+    raw.decision!.allocations[0]!.amountRequestedUsd = -0.25;
+    raw.decision!.allocations[0]!.amountExecutedUsd = -0.25;
+    raw.decision!.allocations[0]!.amountClippedUsd = -0.0001;
+    expect(isTransactionRecord(raw)).toBe(true);
+    server.use(http.get(`*/api/v1/transactions/${ROUTED}`, () => HttpResponse.json(raw)));
+    live(ROUTED);
+
+    expect(await screen.findByText("Completion unavailable")).toBeInTheDocument();
+    const amounts = within(screen.getByRole("region", { name: "Amounts" }));
+    expect(amounts.getAllByText("Not available")).toHaveLength(1);
+    expect(amounts.queryByRole("meter")).not.toBeInTheDocument();
+    expect(valueOf("Completion")).toHaveTextContent("Not available");
+    expect(valueOf("Status")).toHaveTextContent("Completion outcome unavailable");
+    const journey = within(screen.getByRole("region", { name: "Journey" }));
+    expect(journey.getByText("Simulated execution unavailable")).toBeInTheDocument();
+    expect(journey.getByText("Allocation amounts unavailable")).toBeInTheDocument();
+    const venue = journey.getByText(raw.decision!.allocations[0]!.bridgeUid).parentElement!;
+    expect(within(venue).getByText("Requested Not available")).toBeInTheDocument();
+    expect(within(venue).queryByText("No allocation requested")).not.toBeInTheDocument();
+    expect(journey.queryByText(/Executed in (full|part) in simulation/)).not.toBeInTheDocument();
+    const row = within(screen.getByRole("table", { name: "Allocations by venue" })).getAllByRole("row")[1]!;
+    expect(within(row).getAllByRole("cell", { name: "Not available" })).toHaveLength(4);
+    expect(row).not.toHaveTextContent("-$0");
+  });
+
+  it("preserves valid aggregate completion when only a venue amount is invalid", async () => {
+    mockWidth(1280);
+    const raw = structuredClone(recordOf(ROUTED));
+    raw.decision!.allocations[0]!.amountRequestedUsd = -0.25;
+    server.use(http.get(`*/api/v1/transactions/${ROUTED}`, () => HttpResponse.json(raw)));
+    live(ROUTED);
+
+    expect(await screen.findByText("Allocation amounts unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("meter")).toHaveAttribute("aria-valuetext", "100.0%");
+    expect(valueOf("Completion")).toHaveTextContent("100.0%");
+  });
+
+  it("withholds a venue share that disagrees with its requested amount", async () => {
+    mockWidth(1280);
+    const raw = structuredClone(recordOf(ROUTED));
+    raw.decision!.allocations[0]!.shareRequested = 1;
+    expect(isTransactionRecord(raw)).toBe(true);
+    server.use(http.get(`*/api/v1/transactions/${ROUTED}`, () => HttpResponse.json(raw)));
+    live(ROUTED);
+
+    const table = await screen.findByRole("table", { name: "Allocations by venue" });
+    const cells = within(within(table).getAllByRole("row")[1]!).getAllByRole("cell");
+    expect(cells[3]).toHaveAccessibleName("Not available");
+    expect(cells[4]).toHaveTextContent("$150,000");
+    expect(valueOf("Completion")).toHaveTextContent("100.0%");
+  });
+
+  it("withholds a contradictory percentage from the partial notice, meter and decision panel", async () => {
+    mockWidth(1280);
+    const raw = structuredClone(recordOf(PARTIAL));
+    raw.decision!.totals.completionRatio = 1;
+    server.use(http.get(`*/api/v1/transactions/${PARTIAL}`, () => HttpResponse.json(raw)));
+    live(PARTIAL);
+
+    expect(await screen.findByText("Completion unavailable")).toBeInTheDocument();
+    expect(screen.queryByText(/of the amount was executed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+    expect(valueOf("Completion")).toHaveTextContent("Not available");
+    expect(screen.getByText("Simulated execution unavailable")).toBeInTheDocument();
   });
 
   it("is labelled live, with the simulated-data label, and not as preview data", async () => {

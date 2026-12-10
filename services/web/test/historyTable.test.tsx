@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { HistoryTableDesktop } from "../src/features/transactions/HistoryTableDesktop";
+import { TransactionList } from "../src/features/transactions/TransactionList";
 import type { TransactionSummaryView } from "../src/features/transactions/historyTypes";
 import { PREVIEW_TRANSACTIONS } from "../src/preview/previewData";
 import { toSummary } from "../src/preview/previewHistory";
@@ -125,6 +126,53 @@ describe("HistoryTableDesktop", () => {
     const executed = cell(bodyRows()[0]!, COL.executed);
     expect(executed).toHaveTextContent("$1,000");
     expect(executed).toHaveTextContent("—");
+  });
+
+  it.each([
+    [0.5, 0.25, 0.5, "$0.50", "$0.25", "50.0%"],
+    [0.002, 0.001, 0.5, "<$0.01", "<$0.01", "50.0%"],
+    [1, -0, -0, "$1", "$0", "0.0%"],
+    [1, 0.9999, 0.9999, "$1", "$1.00", "<100%"],
+    [-0.25, 0.25, 1, "Not available", "$0.25", "Not available"],
+    [1, -0.25, 1, "$1", "Not available", "Not available"],
+    [1, 0.25, 1, "$1", "$0.25", "Not available"],
+    [1, null, 1, "$1", "Not available", "Not available"],
+  ])("renders a History amount of %s and execution of %s without misleading percentages", (amountUsd, executedUsd, completionRatio, amount, executed, ratio) => {
+    renderTable([summary({ amountUsd, executedUsd, completionRatio, completed: false })]);
+    const row = bodyRows()[0]!;
+    expect(cell(row, COL.amount)).toHaveAccessibleName(amount);
+    const executionCell = cell(row, COL.executed);
+    expect(executionCell).toHaveAccessibleName(executed === "Not available" ? executed : `${executed} ${ratio}`);
+    expect(cell(row, COL.status)).toHaveAccessibleName(ratio === "Not available" ? "Outcome unavailable" : "Partial");
+  });
+
+  it.each([
+    [0.25, "$0.25"],
+    [0.001, "<$0.01"],
+    [-0, "$0"],
+    [-0.25, "Not available"],
+    [Infinity, "Not available"],
+    [125, "$125"],
+  ])("uses the same amount for the recent table and mobile card for %s", (amountUsd, expected) => {
+    const row = { ...PREVIEW_TRANSACTIONS[0]!, amountUsd, outcome: "completed" as const };
+    render(<MemoryRouter><TransactionList rows={[row]} caption="Recent transactions" /></MemoryRouter>);
+    const table = within(screen.getByRole("table", { name: "Recent transactions" }));
+    expect(table.getByRole("cell", { name: expected })).toBeInTheDocument();
+    const mobile = within(screen.getByRole("list", { name: "Recent transactions" }));
+    const link = mobile.getByRole("link");
+    expect(within(link).getByText(expected)).toBeInTheDocument();
+    expect(link.getAttribute("aria-label")).toContain(`, ${expected},`);
+    if (expected === "Not available") {
+      expect(link.getAttribute("aria-label")).toContain("outcome unavailable");
+      expect(table.getByRole("cell", { name: "Outcome unavailable" })).toBeInTheDocument();
+    }
+  });
+
+  it("keeps a corroborated amount and rate when routing outcome fields are missing", () => {
+    renderTable([summary({ allowed: null, completed: null, executedUsd: 150000, completionRatio: 0.5 })]);
+    const row = bodyRows()[0]!;
+    expect(cell(row, COL.status)).toHaveAccessibleName("Outcome unavailable");
+    expect(cell(row, COL.executed)).toHaveAccessibleName("$150,000 50.0%");
   });
 
   it("keeps the four outcomes distinct", () => {

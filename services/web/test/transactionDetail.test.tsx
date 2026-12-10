@@ -272,8 +272,9 @@ describe("DecisionPanel's defensive fallback", () => {
   // The contract forbids a decision without an ID, so this can't be produced by the preview data or
   // by the types. It checks that the panel still doesn't break or show a blank, if one ever arrives.
   it("shows a dash for the ID, and still shows the rest of the decision", () => {
-    const decision = firstWhere((x) => x.outcome === "completed").decision!;
-    render(<DecisionPanel decision={{ ...decision, decisionId: null as unknown as string }} />);
+    const detail = firstWhere((x) => x.outcome === "completed");
+    const decision = detail.decision!;
+    render(<DecisionPanel decision={{ ...decision, decisionId: null as unknown as string }} amountUsd={detail.amountUsd} />);
     const cell = within(screen.getByRole("region", { name: "Decision" })).getByText("Decision ID").nextElementSibling as HTMLElement;
     expect(cell).toHaveTextContent("—");
     expect(within(cell).getByText("Not available")).toBeInTheDocument();
@@ -282,20 +283,20 @@ describe("DecisionPanel's defensive fallback", () => {
   });
 
   it("shows a dash for an empty-string ID too, never a blank", () => {
-    const decision = firstWhere((x) => x.outcome === "partial").decision!;
-    render(<DecisionPanel decision={{ ...decision, decisionId: "" }} />);
+    const detail = firstWhere((x) => x.outcome === "partial");
+    render(<DecisionPanel decision={{ ...detail.decision!, decisionId: "" }} amountUsd={detail.amountUsd} />);
     const cell = within(screen.getByRole("region", { name: "Decision" })).getByText("Decision ID").nextElementSibling as HTMLElement;
     expect(cell).toHaveTextContent("—");
   });
 
   it("shows the ID when there is one", () => {
-    const decision = firstWhere((x) => x.outcome === "rejected").decision!;
-    render(<DecisionPanel decision={decision} />);
-    expect(screen.getByText(decision.decisionId)).toBeInTheDocument();
+    const detail = firstWhere((x) => x.outcome === "rejected");
+    render(<DecisionPanel decision={detail.decision} amountUsd={detail.amountUsd} />);
+    expect(screen.getByText(detail.decision!.decisionId)).toBeInTheDocument();
   });
 
   it("shows a dash on every row when there is no decision at all", () => {
-    render(<DecisionPanel decision={null} />);
+    render(<DecisionPanel decision={null} amountUsd={125} />);
     expect(within(screen.getByRole("region", { name: "Decision" })).getAllByText("Not available")).toHaveLength(8);
   });
 });

@@ -43,6 +43,12 @@ const live = (search = "") => renderRoute(`/${search}`, { data: "live" });
 const fixture = fixtureSummary();
 const totalsRegion = () => screen.getByRole("region", { name: "Totals" });
 const recentCard = () => screen.getByRole("region", { name: "Recent transactions" });
+function useReconciledSummary() {
+  const body = fixtureSummary();
+  body.byPolicy[0] = { ...body.byPolicy[0]!, completionRate: 2 / 3 };
+  server.use(dashboardHandler(body));
+}
+
 const policyTable = () => screen.getByRole("table", { name: "Metrics by policy" });
 // The loading skeleton is also a region named "Totals", so wait until its status is gone.
 const findTotals = () =>
@@ -121,6 +127,7 @@ describe("Dashboard (desktop) on the live API: the summary", () => {
 
   it("shows the policy metrics from the API: counts, completion, and the means, with the fee cost as the percentage it is", async () => {
     mockWidth(1280);
+    useReconciledSummary();
     live();
     await findTotals();
     const rows = within(policyTable()).getAllByRole("row").slice(1);
@@ -128,7 +135,7 @@ describe("Dashboard (desktop) on the live API: the summary", () => {
     const waterfall = within(rows[0]!).getAllByRole("cell");
     expect(waterfall[1]).toHaveTextContent("5"); // requests
     expect(waterfall[2]).toHaveTextContent("3"); // allowed routed
-    expect(waterfall[3]).toHaveTextContent("66.7%"); // 0.666667
+    expect(waterfall[3]).toHaveTextContent("66.7%"); // two of three allowed decisions
     expect(waterfall[4]).toHaveTextContent("1.56%"); // 1.563333, already a percentage: not multiplied
     expect(waterfall[5]).toHaveTextContent("-0.2514");
     expect(waterfall[6]).toHaveTextContent("0.2571");
@@ -139,6 +146,7 @@ describe("Dashboard (desktop) on the live API: the summary", () => {
 
   it("shows the corridor metrics and the summary's note", async () => {
     mockWidth(1280);
+    useReconciledSummary();
     live();
     await findTotals();
     const rows = within(screen.getByRole("table", { name: "Metrics by corridor" })).getAllByRole("row").slice(1);
